@@ -382,7 +382,7 @@
         </div>
         <div class="header-info">
           <h2 class="card-title gold-gradient-text">资源管理</h2>
-          <p class="card-subtitle">下载游戏素材到本地，加速加载并支持离线游玩</p>
+          <p class="card-subtitle">下载游戏素材到本地，加速加载</p>
         </div>
       </div>
       <div class="card-body">

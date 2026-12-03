@@ -15,6 +15,7 @@ vi.mock('../auth', () => ({
 }))
 
 const { usePlayerStore } = await import('../player')
+const { encryptData, decryptData } = await import('../../plugins/crypto')
 
 const seedStore = (store) => {
   store.sectMembers = [
@@ -57,4 +58,28 @@ describe('灵宠 存档→读档→卸下 全链路（修复：卸下直接消�
     expect(back, '卸下后灵宠必须回到背包').toBeTruthy()
     expect(reloaded.sectMembers[0].equippedPet).toBeNull()
   })
+})
+
+it('旧档加载只保留已到账收益，不复活挂机会话或补灵力', async () => {
+  setActivePinia(createPinia())
+  const original = usePlayerStore()
+  original.spirit = 12
+  original.spiritStones = 1234
+  original.cultivationPool = 567
+  await original.saveData()
+  const old = decryptData(mem.get('playerData'))
+  old.idleExploration = { isActive: true, zoneId: 'forest_edge', duration: 300000, startTime: Date.now() - 86400000 }
+  old.lastSpiritUpdate = old.idleExploration.startTime
+  mem.set('playerData', encryptData(old))
+
+  setActivePinia(createPinia())
+  const restored = usePlayerStore()
+  await restored.initializePlayer()
+  expect(restored.spirit).toBe(12)
+  expect(restored.spiritStones).toBe(1234)
+  expect(restored.cultivationPool).toBe(567)
+  await restored.saveData()
+  const saved = decryptData(mem.get('playerData'))
+  expect(saved).not.toHaveProperty('idleExploration')
+  expect(saved).not.toHaveProperty('lastSpiritUpdate')
 })

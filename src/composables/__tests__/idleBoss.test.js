@@ -17,17 +17,10 @@ vi.mock('../../stores/player', () => {
       baseAttributes: { attack: 100, health: 100, defense: 50, speed: 30 },
       spiritStones: 999999,
       cultivationPool: 1000,
-      // 关键：duration=300000（5 分钟=1 轮），剩余=10000 ⇒ 已过 290s ⇒ 落入本轮 BOSS 窗口（第 240s 起）
-      idleExploration: { isActive: true, zoneId: 'z', duration: 300000, startTime: Date.now() },
       items: [], itemsFound: 0, phantomCrystals: 0, petFragments: 0, pillRecipes: [], pillBuffs: [],
       getActivePillEffects: () => [],
-      regenerateSpirit: vi.fn(),
       getCharacterBuildStrength: () => 1,
       getTeamTotalBuild: () => 1,
-      startIdleExploration: vi.fn(),
-      stopIdleExploration: vi.fn(),
-      updateIdleExploration: vi.fn(),
-      getIdleRemainingTime: () => 10000,
       queueSave: vi.fn(),
       saveData: vi.fn(),
       saveToCurrentSlot: () => Promise.resolve(),
@@ -43,7 +36,7 @@ const fakeDiff = {
   recommendedStats: { attack: 100, health: 100 },
 }
 // 含 bosses 的秘境（与 setSelectedZone 使用的 zoneStub 形状一致）
-const bossZone = { id: 'z', name: '测试秘境', monsters: ['测试妖兽'], minLevel: 1, bosses: [{ id: 'b1', name: '测试BOSS', stats: { health: 5000, attack: 80, defense: 30, speed: 15 } }] }
+const bossZone = { id: 'z', name: '测试秘境', monsters: ['测试妖兽'], minLevel: 1, rewards: [], bosses: [{ id: 'b1', name: '测试BOSS', stats: { health: 5000, attack: 80, defense: 30, speed: 15 } }] }
 vi.mock('../../plugins/zones', () => ({
   zones: [],
   getZoneById: () => bossZone,
@@ -59,17 +52,30 @@ const { startIdle, stopIdle, setSelectedZone, currentEncounter, bossSpawned, idl
 
 describe('挂机 BOSS 调度：按轮后段刷新限时 BOSS（核心玩法）', () => {
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance'] })
+    vi.spyOn(Math, 'random').mockReturnValue(0.5)
     setSelectedZone(bossZone)
   })
 
   afterEach(() => {
     // 停止挂机以清除 setInterval / 日志定时器，避免测试进程挂起
     try { stopIdle() } catch (e) { /* 忽略清理异常 */ }
+    vi.useRealTimers()
+    vi.restoreAllMocks()
   })
 
-  it('进入本轮 BOSS 窗口（已过 4 分钟）时刷新秘境 BOSS，且只刷一次', () => {
-    // startIdle 同步触发首场遭遇；因 elapsed=290s 落入本轮 BOSS 窗口（第 240s 起），runIdleEncounter 直接刷新 BOSS
+  it('累计在线到达窗口才刷新秘境 BOSS，断网期间不扣挑战时间', async () => {
     startIdle(5)
+    expect(bossSpawned.value).toBe(false)
+    while (!bossSpawned.value && performance.now() < 250000) {
+      // 保留弱队与真实战斗的首轮路径，再让小怪在下一回合结束，防止测试提前团灭。
+      const { enemy, players } = currentEncounter.value
+      if (enemy && enemy.tier !== 'boss') {
+        enemy.currentHealth = 0
+        for (const player of players) player.currentHealth = player.stats.maxHealth
+      }
+      await vi.advanceTimersByTimeAsync(500)
+    }
 
     // 已刷新 BOSS
     expect(bossSpawned.value).toBe(true)
@@ -78,6 +84,12 @@ describe('挂机 BOSS 调度：按轮后段刷新限时 BOSS（核心玩法）',
     expect(currentEncounter.value.enemy.name).toBe('测试BOSS')
 
     // 完整战斗日志中以 BOSS 分隔符标记该场决战
-    expect(idleCombatLog.value.some(l => l.includes('BOSS'))).toBe(true)
+    expect(idleCombatLog.value.some(l => l.includes('BOSS')), JSON.stringify(idle.idleDiag.value)).toBe(true)
+    const countdown = idle.bossTimeRemaining.value
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    window.dispatchEvent(new Event('offline'))
+    await vi.advanceTimersByTimeAsync(120000)
+    expect(bossSpawned.value, JSON.stringify(idle.idleDiag.value)).toBe(true)
+    expect(idle.bossTimeRemaining.value).toBe(countdown)
   })
 })

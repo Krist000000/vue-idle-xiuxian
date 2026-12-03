@@ -6,14 +6,14 @@
         <div class="char-modal-content">
           <div class="char-portrait-large">
             <!-- 加载占位：图片/视频未就绪且未出错时显示 -->
-            <div v-if="!avatarLoaded && !avatarError" class="char-portrait-loading">
+            <div v-if="avatar && !avatarLoaded && !avatarError" class="char-portrait-loading">
               <div class="loading-spinner"></div>
             </div>
             <!-- 加载失败占位：显示角色名，不让用户对着空 spinner 发呆 -->
-            <div v-if="avatarError" class="char-portrait-fallback">
+            <div v-if="!avatar || avatarError" class="char-portrait-fallback">
               <span class="fallback-icon">🖼️</span>
               <span class="fallback-text">{{ character?.name || '角色' }}</span>
-              <span class="fallback-hint">立绘加载失败</span>
+              <span class="fallback-hint">{{ avatarError ? '立绘加载失败' : '暂无立绘' }}</span>
             </div>
             <!-- 静态立绘：始终作为底层；无视频时直接展示，有视频时作为首帧垫底 -->
             <img
@@ -63,16 +63,19 @@
             <button v-if="canSwitch" class="skin-arrow skin-arrow-left" @click.stop="prevSkin" aria-label="上一个皮肤">‹</button>
             <button v-if="canSwitch" class="skin-arrow skin-arrow-right" @click.stop="nextSkin" aria-label="下一个皮肤">›</button>
             <div v-if="canSwitch" class="skin-indicator">{{ skinLabel }}</div>
-            <div v-else-if="skinCount >= 2 && breakThrough < 1" class="skin-lock-hint">🔒 突破 1 次解锁皮肤切换</div>
-            <div v-if="canSwitch && maxSkinIndex < skinCount" class="skin-lock-hint">🔒 突破 {{ maxSkinIndex }} 次解锁更多皮肤</div>
+            <div v-if="hero && maxSkinIndex < skinCount" class="skin-lock-hint">🔒 突破至{{ HERO_REALMS[maxSkinIndex + 1] }}解锁下一套</div>
+            <div v-else-if="!hero && skinCount >= 2 && breakThrough < 1" class="skin-lock-hint">🔒 突破 1 次解锁皮肤切换</div>
+            <div v-else-if="!hero && canSwitch && maxSkinIndex < skinCount" class="skin-lock-hint">🔒 突破至第 {{ maxSkinIndex + 1 }} 阶解锁更多皮肤</div>
           </div>
           <div class="char-modal-footer">
             <h2 class="char-name-large">{{ character.name }}</h2>
             <div class="char-stars-large">{{ '⭐'.repeat(character.star || 1) }}</div>
+            <button v-if="hero && canSwitch" class="set-kill-portrait-btn" :disabled="character.heroSkin === currentSkin"
+              @click.stop="wearHeroSkin">{{ character.heroSkin === currentSkin ? '已穿戴' : '穿戴这套皮肤' }}</button>
             <!-- 设为击杀立绘：为本角色单独指定击杀BOSS时弹出的立绘（每个角色独立设置） -->
             <!-- 仅在当前皮肤已解锁（突破或购买）时才显示，避免商店预览未购买皮肤时被设为击杀立绘 -->
             <button
-              v-if="isSkinUnlocked(currentSkin)"
+              v-if="avatar && isSkinUnlocked(currentSkin)"
               class="set-kill-portrait-btn"
               :class="{ active: isCurrentKillPortrait }"
               @click.stop="setAsKillPortrait"
@@ -89,6 +92,8 @@
 <script setup>
 import { computed, ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { getCharacterAvatar, getCharacterVideo, getCharacterSkinUrl, getSkinCount } from '../plugins/characters'
+import { getHeroArt, getHeroDisplaySkin, getHeroSkinLimit, isHero } from '../plugins/heroArt'
+import { HERO_REALMS } from '../plugins/heroProgression'
 import { usePlayerStore } from '../stores/player'
 import { useIdleSystem } from '../composables/useIdleSystem'
 
@@ -112,7 +117,8 @@ const imgRetryCount = ref(0)
 const videoErrorRetries = ref(0)
 const videoReloadKey = ref(0)
 
-const avatar = computed(() => (props.character ? getCharacterAvatar(props.character) : null))
+const hero = computed(() => isHero(props.character))
+const avatar = computed(() => hero.value ? getHeroArt(props.character, 'portrait', 0) : getCharacterAvatar(props.character))
 const videoSrc = computed(() => (props.character ? getCharacterVideo(props.character) : null))
 // 含重试缓存破坏参数的有效视频源
 const effectiveVideoSrc = computed(() =>
@@ -126,9 +132,10 @@ const shouldShowVideo = computed(() => !!playerStore.dynamicPortrait && !!effect
 // skin1/skin2：突破 >=1 次解锁；skin3：突破 >=2 次解锁
 const breakThrough = computed(() => (props.character && props.character.breakThrough) || 0)
 const skinCount = computed(() => getSkinCount(props.character))
-const canSwitch = computed(() => breakThrough.value >= 1 && skinCount.value >= 2)
+const canSwitch = computed(() => hero.value ? getHeroSkinLimit(props.character) > 0 : breakThrough.value >= 1 && skinCount.value >= 2)
 // currentSkin: 0 = 原立绘；1 = skin1；2 = skin2
 const currentSkin = ref(0)
+const wearHeroSkin = () => playerStore.setHeroSkin(props.character.id, currentSkin.value)
 // 当前展示的立绘：选中皮肤则取皮肤图，否则回退原立绘
 // 含图片重试缓存破坏参数：imgRetryCount > 0 时追加 ?r=N
 const displaySrc = computed(() => {
@@ -266,7 +273,7 @@ watch(
       // 商店场景：直接展示指定皮肤，不受 isSkinUnlocked 限制
       currentSkin.value = initSkin
     } else {
-      currentSkin.value = 0
+      currentSkin.value = hero.value ? getHeroDisplaySkin(props.character) : 0
     }
   },
   { immediate: true }
@@ -278,6 +285,7 @@ watch(
 //   - 皮肤 6、皮肤 7 → 通过灵石阁商店购买解锁（记录在 playerStore.unlockedShopSkins）
 //   - 旧的"突破1解锁 skin1+skin2 两个"逻辑已废弃
 const maxSkinIndex = computed(() => {
+  if (hero.value) return getHeroSkinLimit(props.character)
   if (!canSwitch.value) return 0
   // 已购皮肤集合：{ [characterId]: [skinIndex, ...] }，由灵石阁购买写入
   const charId = (props.character && (props.character.templateId || props.character.id)) || null
@@ -293,6 +301,7 @@ const maxSkinIndex = computed(() => {
 })
 // 判断某个皮肤索引是否已解锁（用于 UI 标识"未解锁"状态）
 const isSkinUnlocked = (skinIdx) => {
+  if (hero.value) return skinIdx >= 0 && skinIdx <= getHeroSkinLimit(props.character)
   if (skinIdx === 0) return true // 原立绘永远可用
   if (skinIdx <= breakThrough.value) return true // 突破 N 解锁 skin 1~N
   const charId = (props.character && (props.character.templateId || props.character.id)) || null
@@ -306,6 +315,7 @@ const getSkinUnlockSource = (skinIdx) => {
   return '灵石阁购买解锁'
 }
 const skinLabel = computed(() => {
+  if (hero.value) return HERO_REALMS[currentSkin.value]
   if (currentSkin.value === 0) return '原立绘'
   return `皮肤 ${currentSkin.value}/${skinCount.value}`
 })
@@ -344,7 +354,7 @@ const isCurrentKillPortrait = computed(() => {
   if (!characterId.value) return false
   const saved = playerStore.characterKillSkins?.[characterId.value]
   // 未设置（undefined）默认等价于 0（原立绘）
-  return (saved === undefined ? 0 : saved) === currentSkin.value
+  return (saved ?? (hero.value ? getHeroDisplaySkin(props.character) : 0)) === currentSkin.value
 })
 // 设为本角色击杀立绘：把当前选中皮肤保存为该角色的击杀立绘索引
 // 三个出战角色可分别设置自己的击杀立绘，击杀BOSS时按实际斩杀者取用

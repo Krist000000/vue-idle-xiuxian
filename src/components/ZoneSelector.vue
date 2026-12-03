@@ -1,5 +1,5 @@
 <template>
-  <div class="zone-selector">
+  <div class="zone-selector" :class="{ 'is-idling': isIdling }">
     <!-- 标题 -->
     <div class="exploration-header">
       <div class="header-icon">探索</div>
@@ -57,7 +57,7 @@
     </div>
 
     <!-- 选中区域详情 -->
-    <div v-if="selectedZone" class="zone-detail glass-card">
+    <div v-if="selectedZone" class="zone-detail glass-card" :class="{ 'is-idling': isIdling }">
       <div class="detail-header">
         <div>
           <h3 class="detail-title">
@@ -218,13 +218,14 @@
         </button>
       </div>
 
-      <!-- 实时战斗舞台（挂机与手动探索共用，实时渲染 currentEncounter） -->
+      <!-- 实时战斗舞台（在线挂机与 Boss 挑战共用） -->
       <!-- 战斗结束后保留显示胜利/败北 badge，直到下一场遭遇或停止挂机 -->
-      <BattleStage v-if="currentEncounter && currentEncounter.enemy && currentEncounter.players && currentEncounter.players.length" :encounter="currentEncounter" />
+      <BattleStage v-if="!showBossChallengePanel && currentEncounter?.enemy && currentEncounter.players?.length" :encounter="currentEncounter" />
 
       <!-- 挂机探索区域（开始探索/气血条 已并入挂机面板，简化交互） -->
-      <div v-if="!combatState.inCombat" class="idle-section">
-        <div class="idle-title">挂机探索</div>
+      <div v-if="!isBossChallengeInProgress" class="idle-section">
+        <div class="idle-title">在线挂机</div>
+        <p v-if="!isIdling" class="idle-count">{{ idleNetworkAvailable ? '请保持页面可见且联网。切到后台会暂停，关闭或刷新页面会结束本次挂机。' : '网络已断开，请联网后开始挂机。' }}</p>
         <div v-if="!isIdling" class="idle-options">
           <div
             v-for="dur in idleDurations"
@@ -288,11 +289,12 @@
         <!-- 挂机进行中 -->
         <div v-if="isIdling" class="idle-running" :class="{ 'in-boss-phase': bossSpawned }">
           <div class="idle-status">
-            <div class="idle-timer">{{ idleTimeRemaining }}</div>
+            <div class="idle-timer">{{ onlineIdlePaused ? '已暂停 · ' : '' }}{{ idleTimeRemaining }}</div>
+            <div v-if="onlineIdlePaused" class="idle-count">回到游戏并联网后继续当前战斗</div>
             <div class="idle-progress-bar">
               <div class="idle-progress-fill" :style="{ width: idleProgress + '%' }"></div>
             </div>
-            <div class="idle-count">已完成 {{ idleEncounterCount }} 次探索</div>
+            <div class="idle-count">已完成 {{ idleDashboard.victories + idleDashboard.defeats }} 次探索</div>
             <!-- BOSS 决战阶段提示（核心玩法：最后 1/5 时间击杀 BOSS） -->
             <div v-if="bossSpawned" class="boss-phase-banner">
               <div class="bp-icon">👑</div>
@@ -1167,6 +1169,8 @@ import { qualityTierLabel, qualityTierClass } from '../utils/affixQuality'
 import { getPillsByZone, pillRecipes } from '../plugins/pills'
 import { BOSS_TICKETS, getBossTicketByBossId, CHARACTER_BOSS_TICKETS } from '../plugins/cultivationSystem'
 import { characterList, characterDefMap } from '../plugins/characters'
+import { getHeroBoss, heroBosses } from '../plugins/heroBosses'
+import { getHeroArt } from '../plugins/heroArt'
 import { getIconUrl } from '../plugins/icons'
 import BattleStage from './BattleStage.vue'
 
@@ -1193,19 +1197,15 @@ const {
   selectedZone,
   selectedDifficultyKey,
   isIdling,
-  idleEncounterCount,
+  onlineIdlePaused,
+  idleNetworkAvailable,
   idleProgress,
   idleTimeRemaining,
   lastSummary,
-  combatState,
-  animState,
   canStartIdle,
   playerBuildStrength,
   currentRecommendedBuild,
   buildRatio,
-  idlePlayerHP,
-  idlePlayerMaxHP,
-  idlePlayerDefeated,
   idleDashboard,
   activePillBuffList,
   getPillBuffMultiplier,
@@ -1213,10 +1213,6 @@ const {
   setDifficulty,
   startIdle,
   stopIdle,
-  runManualBattle,
-  grantReward,
-  showTreasureFlash,
-  buildEffectiveZone,
   getZoneDifficulty,
   currentEncounter,
   idleDiag,
@@ -1522,17 +1518,19 @@ const starColor = (star) => {
 const characterBossGroups = computed(() => {
   const materials = playerStore.materials || []
   const groups = {}
-  for (const c of characterList) {
-    const ticketDef = CHARACTER_BOSS_TICKETS[c.id]
+  const candidates = playerStore.heroRosterVersion ? [...heroBosses, ...characterList] : characterList
+  for (const c of candidates) {
+    const ticketDef = c.ticket || CHARACTER_BOSS_TICKETS[c.id]
     if (!ticketDef) continue
     const ticketCount = materials.filter(m => m && m.kind === 'boss_ticket' && m.id === ticketDef.id).length
+    if (playerStore.heroRosterVersion && !c.ticket && ticketCount === 0) continue
     if (!groups[c.star]) groups[c.star] = { star: c.star, characters: [] }
     groups[c.star].characters.push({
       characterId: c.id,
-      name: c.name,
+      name: c.ticket ? `${c.name}·道影` : playerStore.heroRosterVersion ? `${c.name}（旧券）` : c.name,
       star: c.star,
       school: c.school,
-      avatar: getCharacterAvatar({ id: c.id }, 'thumbnail'),
+      avatar: c.ticket ? getHeroArt({ templateId: c.id, heroProgression: { unlockedRealm: 2 } }, 'card') : getCharacterAvatar({ id: c.id }, 'thumbnail'),
       ticketId: ticketDef.id,
       ticketName: ticketDef.name,
       ticketCount
@@ -1544,7 +1542,8 @@ const characterBossGroups = computed(() => {
 // 当前选中人物 BOSS 的挑战券持有数量
 const selectedCharBossTicketCount = computed(() => {
   if (!selectedCharBossTarget.value) return 0
-  const ticketDef = CHARACTER_BOSS_TICKETS[selectedCharBossTarget.value.characterId]
+  const id = selectedCharBossTarget.value.characterId
+  const ticketDef = getHeroBoss(id)?.ticket || CHARACTER_BOSS_TICKETS[id]
   if (!ticketDef) return 0
   const materials = playerStore.materials || []
   return materials.filter(m => m && m.kind === 'boss_ticket' && m.id === ticketDef.id).length
@@ -1566,10 +1565,6 @@ const executeCharBossChallenge = async () => {
 }
 
 // 血条百分比
-const idleHpPercent = computed(() => {
-  if (!idlePlayerMaxHP.value) return 0
-  return Math.max(0, Math.min(100, (idlePlayerHP.value / idlePlayerMaxHP.value) * 100))
-})
 
 // 筛选（按秘境等级）
 const filters = [
@@ -1814,33 +1809,6 @@ const idleStoneEstimate = computed(() =>
   currentDifficulty.value ? currentDifficulty.value.spiritCost * idleEncounterEstimate.value : 0
 )
 
-// 手动探索（实时战斗：逐回合结算并实时反馈，状态跨场保留）
-const startExplore = async () => {
-  if (!selectedZone.value || combatState.value.inCombat || isIdling.value) return
-  playerStore.regenerateSpirit()
-  playerStore.explorationCount++
-  playerStore.queueSave()
-  const diff = getZoneDifficulty(selectedZone.value, selectedDifficultyKey.value)
-  const effectiveZone = buildEffectiveZone(selectedZone.value, diff)
-  // runManualBattle 内部已实时推进战斗并写回角色血量，这里只负责发放奖励
-  const result = await runManualBattle(effectiveZone)
-  if (result.victory) {
-    const rewards = grantReward(effectiveZone, false)
-    if (result.drops && result.drops.length) {
-      result.drops.forEach(d => rewards.push({ type: 'core', amount: 1, name: d.name, material: d }))
-    }
-    playerStore.dungeonTotalKills++
-    playerStore.queueSave()
-    rewards.forEach(showTreasureFlash)
-  } else {
-    const loss = Math.floor(playerStore.cultivation * 0.1)
-    playerStore.cultivation = Math.max(0, playerStore.cultivation - loss)
-    playerStore.dungeonDeathCount++
-    playerStore.queueSave()
-  }
-  combatState.value = { inCombat: false, combatManager: null }
-}
-
 // 战斗丹药（实时战斗：作用于 currentEncounter 中的存活队员实体）
 const useBattlePill = (pill) => {
   const enc = currentEncounter.value
@@ -1886,7 +1854,6 @@ const closeBattleRewardEquipDetail = () => {
 }
 
 onMounted(() => {
-  playerStore.regenerateSpirit()
   if (selectedZone.value && !selectedDifficultyKey.value) {
     setDifficulty(selectedZone.value.difficulties[2].key)
   }
@@ -5376,6 +5343,78 @@ html.fx-medium .dash-equipment-item.is-mythic {
   .boss-phase-banner,
   .idle-hp-bar .hp-fill.hp-low,
   .log-line.combat,
-  .log-line.fortune { animation: none; }
+  .log-line.fortune {
+    animation: none;
+  }
+}
+
+/* ===== 挂机中：战斗优先布局 =====
+   挂机时秘境列表与筛选已锁定，隐藏它们；把战斗舞台提到详情卡最顶部，
+   仪表盘紧随其后，配置信息下沉，减少玩家滚动与信息干扰。 */
+.zone-selector.is-idling .filter-bar,
+.zone-selector.is-idling .zones-grid {
+  display: none;
+}
+
+.zone-detail.is-idling {
+  display: flex;
+  flex-direction: column;
+}
+
+.zone-detail.is-idling .battle-stage {
+  order: 0;
+}
+
+.zone-detail.is-idling .battle-pills {
+  order: 1;
+}
+
+.zone-detail.is-idling .idle-section {
+  order: 2;
+}
+
+.zone-detail.is-idling .detail-header {
+  order: 3;
+}
+
+.zone-detail.is-idling .team-selector {
+  order: 4;
+}
+
+.zone-detail.is-idling .difficulty-selector {
+  order: 5;
+}
+
+.zone-detail.is-idling .detail-stats {
+  order: 6;
+}
+
+.zone-detail.is-idling .build-hint {
+  order: 7;
+}
+
+.zone-detail.is-idling .rewards-preview {
+  order: 8;
+}
+
+.zone-detail.is-idling .pill-unlock-hint {
+  order: 9;
+}
+
+/* 挂机中隐藏大图，避免把战斗推到屏幕外（zone-image 是详情卡直接子元素） */
+.zone-detail.is-idling > .zone-image,
+.zone-detail.is-idling .detail-header .zone-image {
+  display: none;
+}
+
+.zone-detail.is-idling .detail-header {
+  margin-bottom: 0;
+  padding-bottom: 6px;
+}
+
+/* 挂机中详情标题弱化，把视觉重心让给战斗 */
+.zone-detail.is-idling .detail-title {
+  font-size: 15px;
+  color: rgba(233, 207, 149, 0.75);
 }
 </style>

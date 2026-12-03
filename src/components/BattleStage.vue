@@ -2,29 +2,46 @@
   <div
     v-if="encounter && encounter.players && encounter.players.length && encounter.enemy"
     class="battle-stage"
-    :class="{ 'impact-punch': impactPunch }"
-    ref="stageRef"
+    :class="[battleView, 'quality-' + playerStore.fxQuality, 'tier-' + encounter.enemy.tier, { 'is-boss': isBossFight }]"
+    :style="{ '--enemy-accent': enemyAccent }"
   >
-    <!-- 暴击屏幕震动层 -->
-    <div v-if="screenShake" class="screen-shake" :class="screenShake"></div>
 
-    <!-- 暴击刀光：全屏白色斜劈 + 局部白闪，强化暴击与非暴击的视觉差距 -->
-    <div
-      v-if="critSlash.show"
-      :key="`cs-${critSlash.key}`"
-      class="crit-slash-layer"
-      aria-hidden="true"
-    >
-      <div class="crit-slash-line"></div>
-      <div class="crit-flash-radial"></div>
-    </div>
-
-    <!-- 顶部回合信息 -->
+    <!-- 顶部信息条：回合 / 秘境 / 状态 -->
     <div class="stage-header">
-      <span class="round-badge">第 {{ encounter.round || 0 }} 回合</span>
-      <span v-if="effectBadge" class="effect-badge" :class="effectBadge.cls">{{ effectBadge.text }}</span>
-      <span v-if="!encounter.inProgress && encounter.enemy.currentHealth <= 0" class="result-badge victory">胜利</span>
-      <span v-else-if="!encounter.inProgress" class="result-badge defeat">败北</span>
+      <div class="round-chip">
+        <span class="round-chip-label">回合</span>
+        <span class="round-chip-num">{{ displayedRound }}</span>
+      </div>
+      <div class="stage-heading">
+        <span class="stage-zone">{{ encounter.zoneName || '秘境' }}</span>
+        <span class="stage-dot">·</span>
+        <span class="stage-enemy-name">{{ encounter.enemy?.name }}</span>
+      </div>
+      <div class="stage-badges">
+        <span v-if="effectBadge" class="effect-badge" :class="effectBadge.cls">{{ effectBadge.text }}</span>
+        <span v-if="!encounter.inProgress && !playing && encounter.enemy.currentHealth <= 0" class="result-badge victory">胜利</span>
+        <span v-else-if="!encounter.inProgress && !playing" class="result-badge defeat">{{ encounter.players.every(p => p.currentHealth <= 0) ? '败北' : '战斗结束' }}</span>
+      </div>
+      <!-- 视角切换：俯视演武场 / 圆徽对决 -->
+      <div class="view-switch" role="group" aria-label="战斗视角">
+        <button
+          type="button"
+          class="view-switch-btn"
+          :class="{ active: battleView === 'arena' }"
+          :aria-pressed="battleView === 'arena'"
+          @click="setBattleView('arena')"
+        >演武场</button>
+        <button
+          type="button"
+          class="view-switch-btn"
+          :class="{ active: battleView === 'duel' }"
+          :aria-pressed="battleView === 'duel'"
+          @click="setBattleView('duel')"
+        >对决</button>
+      </div>
+      <button type="button" class="view-switch-btn sound-switch" :aria-pressed="soundEnabled"
+        :aria-label="soundEnabled ? '关闭战斗音效' : '开启战斗音效'" :title="soundEnabled ? '关闭战斗音效' : '开启战斗音效'"
+        @click="toggleSound">{{ soundEnabled ? '音效开' : '音效关' }}</button>
     </div>
 
     <!-- 胜负全屏演出：胜利金光斜射+大字砸下，败北暗化 vignette+大字砸下 -->
@@ -48,118 +65,136 @@
       </div>
     </div>
 
-    <!-- 战斗舞台 -->
-    <div class="stage-arena">
-      <!-- 左侧：队伍成员 -->
-      <div class="team-side">
+    <!-- 战斗舞台：俯视演武场（默认） / 圆徽对决 -->
+    <div class="battle-field" ref="fieldRef" :class="beatFrame && `style-${beatFrame.styleId}`"
+      :style="{ '--beat-ms': `${beatFrame?.step || 330}ms` }">
+    <div v-if="entrance && isBossFight" :key="sceneKey" class="boss-entrance">
+      <span>首领现身</span><strong>{{ encounter.enemy.name }}</strong>
+    </div>
+    <TopDownStage
+      v-if="battleView === 'arena'"
+      :encounter="encounter"
+      :fx="topDownFx"
+      :enemy-avatar="enemyAvatar"
+      :enemy-portrait="enemyPortrait"
+      :enemy-accent="enemyAccent"
+      :tier-text="tierText"
+      :has-pet-assist="hasPetAssist"
+    />
+
+    <!-- 对决视角：我方三角阵型（底边对敌） vs 敌方大立绘 -->
+    <div v-else class="stage-arena">
+      <!-- 左侧：三角阵型。尖角朝左后，底边（B/C 连线）朝向敌人 -->
+      <div class="team-formation" :class="{ 'is-many': encounter.players.length > 3 }">
+        <div class="formation-caption">
+          <span class="side-caption-dot"></span>
+          <span>我方</span>
+          <span class="side-caption-count">{{ encounter.players.length }}</span>
+        </div>
         <div
-          v-for="m in encounter.players"
+          v-for="(m, mi) in encounter.players"
           :key="m.memberId"
           class="fighter member"
-          :class="getMemberClasses(m.memberId)"
+          :data-battle-actor="m.memberId"
+          :class="[getMemberClasses(m.memberId), formationClass(mi, encounter.players.length)]"
         >
-          <div class="avatar-wrap">
-            <img v-if="m.avatar" :src="m.avatar" class="fighter-avatar" :alt="m.name" decoding="async" />
-            <div v-else class="fighter-avatar placeholder">{{ (m.name || '?')[0] }}</div>
-            <!-- 灵宠助战灵光环绕：当前出战队伍有灵宠时显示，2 颗灵光呼吸脉冲 -->
-            <div v-if="hasPetAssist" class="pet-aura" aria-hidden="true">
-              <span class="pet-aura-orb o1"></span>
-              <span class="pet-aura-orb o2"></span>
+          <div class="medallion">
+            <BattleRing class="medallion-ring" :pct="memberHpPct(m)" :size="104" :stroke="5" gap="right" />
+            <div class="avatar-wrap">
+               <img v-if="m.portrait || m.avatar" :src="m.portrait || m.avatar" class="fighter-avatar" :class="{ 'hero-portrait': m.portrait }" :alt="m.name" decoding="async" />
+              <div v-else class="fighter-avatar placeholder">{{ (m.name || '?')[0] }}</div>
+              <!-- 灵宠助战灵光环绕：当前出战队伍有灵宠时显示，2 颗灵光呼吸脉冲 -->
+              <div v-if="hasPetAssist" class="pet-aura" aria-hidden="true">
+                <span class="pet-aura-orb o1"></span>
+                <span class="pet-aura-orb o2"></span>
+              </div>
+              <div v-if="stunTarget === 'member-' + m.memberId" class="stun-stars">💫</div>
+              <div v-if="frozenTarget === 'member-' + m.memberId" class="frozen-overlay"></div>
+              <div v-if="burningTargets.includes('member-' + m.memberId)" class="burn-overlay"></div>
+              <div v-if="bleedingTargets.includes('member-' + m.memberId)" class="bleed-overlay"></div>
+              <div v-if="poisonTargets.includes('member-' + m.memberId)" class="poison-overlay"></div>
+              <div v-if="shockedTarget === 'member-' + m.memberId" class="shock-overlay"></div>
+               <div v-if="shieldTargets.includes('member-' + m.memberId)" class="shield-overlay"></div>
+              <div v-if="healingTargets.includes('member-' + m.memberId)" class="heal-overlay"></div>
+              <div v-if="comboShadows.includes(m.memberId)" class="combo-shadow"></div>
             </div>
-            <div v-if="stunTarget === 'member-' + m.memberId" class="stun-stars">💫</div>
-            <div v-if="frozenTarget === 'member-' + m.memberId" class="frozen-overlay"></div>
-            <div v-if="burningTargets.includes('member-' + m.memberId)" class="burn-overlay"></div>
-            <div v-if="bleedingTargets.includes('member-' + m.memberId)" class="bleed-overlay"></div>
-            <div v-if="poisonTargets.includes('member-' + m.memberId)" class="poison-overlay"></div>
-            <div v-if="shockedTarget === 'member-' + m.memberId" class="shock-overlay"></div>
-            <div v-if="shieldTarget === 'member-' + m.memberId" class="shield-overlay"></div>
-            <div v-if="healingTargets.includes('member-' + m.memberId)" class="heal-overlay"></div>
-            <div v-if="floaters['m-' + m.memberId]" class="float-damage" :class="[floaters['m-' + m.memberId].cls, floaters['m-' + m.memberId].tier]">
-              {{ floaters['m-' + m.memberId].text }}
-            </div>
-            <!-- 护盾吸收伤害飘字：怪物攻击玩家被护盾吸收时显示，独立于主伤害飘字 -->
-            <div v-if="floaters['shield-' + m.memberId]" class="float-damage shield-floater" :class="floaters['shield-' + m.memberId].cls">
-              {{ floaters['shield-' + m.memberId].text }}
-            </div>
-            <div v-if="comboShadows.includes(m.memberId)" class="combo-shadow"></div>
           </div>
           <div class="fighter-info">
             <div class="fighter-name" :title="m.name">{{ m.name }}</div>
-            <div class="hp-bar">
-              <div class="hp-fill" :style="{ width: memberHpPct(m) + '%', background: hpBarColor(memberHpPct(m)) }"></div>
-            </div>
             <div class="hp-text">{{ formatNumber(Math.round(displayMemberHp[m.memberId] !== undefined ? displayMemberHp[m.memberId] : m.currentHealth)) }}/{{ formatNumber(displayMemberMaxHp[m.memberId] > 0 ? displayMemberMaxHp[m.memberId] : m.stats.maxHealth) }}</div>
           </div>
         </div>
       </div>
 
-      <!-- 中间 VS -->
-      <div class="vs-zone">
-        <div class="vs-icon">⚔️</div>
+      <!-- 中间分隔：战场中轴 -->
+      <div class="stage-divider" aria-hidden="true">
+        <span class="divider-line"></span>
+        <span class="divider-glyph">战</span>
+        <span class="divider-line"></span>
       </div>
 
-      <!-- 右侧：怪物 -->
+      <!-- 右侧：敌方大立绘 -->
       <div class="enemy-side">
-        <div class="fighter enemy" :class="getEnemyClasses()">
-          <div class="avatar-wrap">
-            <div
-              class="fighter-avatar enemy-avatar"
-              :class="{ 'clickable-portrait': isImageUrl(enemyAvatar) }"
-              @click="openMonsterPortrait"
-            >
-              <img
-                v-if="isImageUrl(enemyAvatar)"
-                :src="enemyAvatar"
-                class="enemy-avatar-img"
-                :alt="encounter.enemy?.name"
-                decoding="async"
-              />
-              <span v-else class="enemy-emoji">{{ enemyEmoji }}</span>
+        <div class="fighter enemy" data-battle-actor="enemy" :class="getEnemyClasses()">
+          <div class="medallion enemy-medallion">
+            <BattleRing
+              class="medallion-ring"
+              :pct="enemyHpPct"
+              :size="190"
+              :stroke="6"
+              gap="left"
+              :tier="encounter.enemy?.tier || 'normal'"
+            />
+            <div class="avatar-wrap enemy-avatar-wrap">
+              <div
+                class="fighter-avatar enemy-avatar"
+                :class="{ 'clickable-portrait': isImageUrl(enemyAvatar) }"
+                @click="openMonsterPortrait"
+              >
+                <img
+                  v-if="isImageUrl(enemyAvatar)"
+                  :src="enemyAvatar"
+                  class="enemy-avatar-img"
+                  :alt="encounter.enemy?.name"
+                  decoding="async"
+                />
+                <span v-else class="enemy-emoji">{{ enemyEmoji }}</span>
+              </div>
+              <div v-if="stunTarget === 'enemy'" class="stun-stars">💫</div>
+              <div v-if="frozenTarget === 'enemy'" class="frozen-overlay"></div>
+              <div v-if="burningTargets.includes('enemy')" class="burn-overlay"></div>
+              <div v-if="bleedingTargets.includes('enemy')" class="bleed-overlay"></div>
+              <div v-if="poisonTargets.includes('enemy')" class="poison-overlay"></div>
+              <div v-if="shockedTarget === 'enemy'" class="shock-overlay"></div>
+               <div v-if="shieldTargets.includes('enemy')" class="shield-overlay"></div>
+              <div v-if="healingTargets.includes('enemy')" class="heal-overlay"></div>
+              <div v-if="comboShadowEnemy" class="combo-shadow"></div>
             </div>
-            <span class="tier-badge" :class="'tier-' + (encounter.enemy?.tier || 'normal')">{{ tierText }}</span>
-            <div v-if="stunTarget === 'enemy'" class="stun-stars">💫</div>
-            <div v-if="frozenTarget === 'enemy'" class="frozen-overlay"></div>
-            <div v-if="burningTargets.includes('enemy')" class="burn-overlay"></div>
-            <div v-if="bleedingTargets.includes('enemy')" class="bleed-overlay"></div>
-            <div v-if="poisonTargets.includes('enemy')" class="poison-overlay"></div>
-            <div v-if="shockedTarget === 'enemy'" class="shock-overlay"></div>
-            <div v-if="shieldTarget === 'enemy'" class="shield-overlay"></div>
-            <div v-if="healingTargets.includes('enemy')" class="heal-overlay"></div>
-            <div v-if="floaters.enemy" class="float-damage" :class="[floaters.enemy.cls, floaters.enemy.tier]">
-              {{ floaters.enemy.text }}
-            </div>
-            <div v-if="comboShadowEnemy" class="combo-shadow"></div>
           </div>
-          <div class="fighter-info">
-            <div class="fighter-name">{{ encounter.enemy?.name }}</div>
-            <div class="hp-bar">
-              <div class="hp-fill enemy-hp" :style="{ width: enemyHpPct + '%', background: hpBarColor(enemyHpPct) }"></div>
-            </div>
-            <div class="hp-text">{{ formatNumber((encounter.inProgress === false && encounter.enemy.currentHealth <= 0) ? 0 : Math.round(displayEnemyHp > 0 ? displayEnemyHp : encounter.enemy.currentHealth)) }}/{{ formatNumber(displayEnemyMaxHp > 0 ? displayEnemyMaxHp : (encounter.enemy.stats.maxHealth || 0)) }}</div>
+          <div class="fighter-info enemy-info">
+            <span class="tier-badge" :class="'tier-' + (encounter.enemy?.tier || 'normal')">{{ tierText }}</span>
+            <div class="fighter-name enemy-name">{{ encounter.enemy?.name }}</div>
+            <div class="hp-text enemy-hp-text">{{ formatNumber(Math.round(displayEnemyHp ?? encounter.enemy.currentHealth)) }}/{{ formatNumber(displayEnemyMaxHp || encounter.enemy.stats.maxHealth || 0) }}</div>
           </div>
         </div>
       </div>
     </div>
 
-    <!-- 技能释放特写演出：嵌入战斗窗口内，按技能类型分方位（攻击/debuff靠敌方一侧，治疗/buff/防御靠我方一侧） -->
-    <SkillCinematic />
-
-    <!-- 吸血血链特效 -->
-    <svg v-if="vampireChain.show" class="vampire-chain" viewBox="0 0 100 100" preserveAspectRatio="none">
-      <path class="chain-path" d="M10,50 Q50,10 90,50" />
-    </svg>
-
-    <!-- 闪避虚影 -->
-    <div v-if="dodgeGhost.show" class="dodge-ghost" :style="dodgeGhost.style">
-      <img v-if="dodgeGhost.avatar" :src="dodgeGhost.avatar" class="ghost-avatar" decoding="async" />
-      <div v-else class="ghost-avatar placeholder">{{ (dodgeGhost.name || '?')[0] }}</div>
+      <BattleImpactLayer :frame="beatFrame" :field="fieldRef" :view="battleView" :quality="playerStore.fxQuality" />
     </div>
+    <SkillCinematic :key="sceneKey" :event="spotlight" embedded />
 
     <!-- 实时日志（最多3条） -->
     <div class="battle-log-zone">
+      <div class="battle-action-strip" :style="{ '--action-color': beatFrame?.style.color }">
+        <span class="action-seal">{{ beatFrame?.style.seal || '戰' }}</span>
+        <span class="action-source">{{ beatFrame?.beat.attacker || '战斗纪要' }}</span>
+        <strong>{{ beatFrame?.beat.skillName || (beatFrame?.beat.kind === 'hit' ? '普攻' : beatFrame?.beat.kind === 'shield' ? '结盾' : beatFrame?.beat.kind === 'heal' ? '调息' : '临阵') }}</strong>
+        <span v-if="beatFrame?.beat.defender && beatFrame.beat.defenderId !== beatFrame.beat.attackerId" class="action-target">› {{ beatFrame.beat.events.length > 1 ? '多名队友' : beatFrame.beat.defender }}</span>
+      </div>
       <div class="battle-log-header">
-        <span class="battle-log-title">实时战报</span>
-        <button class="view-full-log-btn" @click="showFullLog = true">查看完整日志</button>
+        <span class="battle-log-title"><i class="log-live-dot"></i>实时战报</span>
+        <button class="view-full-log-btn" @click="showFullLog = true">战报全文</button>
       </div>
       <div class="battle-log-list">
         <TransitionGroup name="log-fade" tag="div" class="battle-log-list-inner">
@@ -175,13 +210,6 @@
         </TransitionGroup>
       </div>
     </div>
-
-    <!-- 掉落光球动画 -->
-    <transition name="drop-fly">
-      <div v-if="dropOrb.show" class="drop-orb" :class="dropOrb.rarity">
-        {{ dropOrb.emoji }}
-      </div>
-    </transition>
 
     <!-- 实时战斗日志弹窗（旧版 logs 系统，按场次累积；含时间戳/类型彩色/清空按钮） -->
     <teleport to="body">
@@ -258,6 +286,12 @@ import { usePlayerStore } from '../stores/player.js'
 import { getMonsterAvatarSync, monsterManifestVersion } from '../plugins/monsters'
 import { formatNumber } from '../utils/formatNumber.js'
 import SkillCinematic from './SkillCinematic.vue'
+import BattleRing from './BattleRing.vue'
+import TopDownStage from './TopDownStage.vue'
+import BattleImpactLayer from './BattleImpactLayer.vue'
+import { useBattleView } from '../composables/useBattleView.js'
+import { useBattleSound } from '../composables/useBattleSound.js'
+import { battleStyles, getBattleStyle, getBattleTiming, makeBattleBeats } from '../plugins/battlePresentation.js'
 
 const props = defineProps({
   encounter: { type: Object, default: null }
@@ -276,52 +310,50 @@ const isBossFight = computed(() => props.encounter?.enemy?.tier === 'boss')
 // 现已切换回旧版「实时战斗日志」系统（logs/displayLogs），保留时间戳与彩色分类
 const { displayLogs, clearIdleLogs } = useIdleSystem()
 
-const stageRef = ref(null)
+const fieldRef = ref(null)
+const { battleView, setBattleView } = useBattleView()
+const { enabled: soundEnabled, toggle: toggleSound, unlock: unlockSound, play: playSound } = useBattleSound()
 
 // 动画状态
 const activeAttacker = ref('')
 const activeDefender = ref('')
 const hurtLevel = ref('')
+// 事件序号：俯视演武场用它强制重启攻击弧光 / 飘字动画
+const eventSeq = ref(0)
 const stunTarget = ref('')
 const frozenTarget = ref('')
 const burningTargets = reactive([])
 const bleedingTargets = reactive([])
 const poisonTargets = reactive([])
 const shockedTarget = ref('')
-const shieldTarget = ref('')
+const shieldTargets = reactive([])
 const healingTargets = reactive([])
-const floaters = reactive({})
+const dodgeTarget = ref(null)
 const effectBadge = ref(null)
-const screenShake = ref('')
 const comboShadows = reactive([])
 const comboShadowEnemy = ref(false)
-const vampireChain = reactive({ show: false })
-const dodgeGhost = reactive({ show: false, avatar: '', name: '', style: {} })
+const beatFrame = ref(null)
+const spotlight = ref(null)
+const playing = ref(false)
+const displayedRound = ref(0)
+const sceneKey = ref(0)
+const entrance = ref(false)
+let entranceTimer
+const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)')
 
 // 正向展示血量：血条绑定这些显示血量，而非实体实时血量
 // 回合开始时设为实体当前血量（上回合结束值），showEvent 中按事件快照逐步推进
 // 这样血量会随攻击动画逐步扣除，而非一回合瞬间跳到终值
-const displayEnemyHp = ref(0)
+const displayEnemyHp = ref(null)
 const displayEnemyMaxHp = ref(0)
 const displayMemberHp = reactive({})  // { memberId: hp }
 const displayMemberMaxHp = reactive({})  // { memberId: maxHp }
-
-// 掉落动画
-const dropOrb = reactive({ show: false, rarity: '', emoji: '' })
 
 // 胜负全屏演出：战斗结束时触发（胜利金光斜射/败北暗化 vignette + 大字砸下）
 // resultKey 用作 :key 强制重建 DOM 让 CSS 动画可靠重启（与 BossKillCinematic 同模式）
 const resultCinematic = ref({ show: false, type: '', key: 0 })
 let resultHideTimer = null
-let lastInProgress = false
-
-// 暴击刀光：暴击时全屏斜劈白光 + 局部白闪，强化暴击与非暴击的视觉差距
-// critSlashKey 用作 :key 强制重建 DOM 让动画可靠重启
-const critSlash = ref({ show: false, key: 0 })
-let critSlashTimer = null
-// 高伤冲击：伤害≥目标最大HP 30% 时给舞台加冲击效果（短暂放大+亮度提升，模拟"慢镜头"冲击感）
-const impactPunch = ref(false)
-let impactPunchTimer = null
+let lastResultScene = -1
 
 // 日志
 const showFullLog = ref(false)
@@ -357,16 +389,8 @@ function isImageUrl(str) {
 
 const enemyHpPct = computed(() => {
   const e = props.encounter?.enemy
-  const enc = props.encounter
   if (!e || !e.stats) return 0
-  // 战斗已结束（inProgress=false）：executeRound 同步跑完后 currentHealth 已是终值，
-  // 若 enemy 已死则强制归零，避免动画追赶值 displayEnemyHp 残留高血量导致"立绘已弹血条还满"。
-  if (enc && enc.inProgress === false && e.currentHealth <= 0) return 0
-  // 战斗进行中（inProgress=true）或未开始：走正向展示逻辑，用 displayEnemyHp 随动画推进。
-  // 注意：executeRound 在 while 循环中同步跑完所有回合，currentHealth 可能已归零但 inProgress
-  // 仍为 true（结算代码在 while 之后才置 false），此时 displayEnemyHp 还在追赶，应让它继续播放
-  // 逐回合掉血动画，而不是立即跳到 0——否则玩家会看到"一上来就 0 血"。
-  const hp = displayEnemyHp.value > 0 ? displayEnemyHp.value : e.currentHealth
+  const hp = displayEnemyHp.value ?? e.currentHealth
   const max = displayEnemyMaxHp.value > 0 ? displayEnemyMaxHp.value : (e.stats.maxHealth || 1)
   return Math.max(0, Math.min(100, (hp / (max || 1)) * 100))
 })
@@ -490,344 +514,228 @@ const tierText = computed(() => {
   if (t === 'elite') return '精英'
   return '普通'
 })
+// 敌方品阶强调色：BOSS 赤金、精英 紫、普通 青蓝。用于战斗舞台的氛围光与描边
+const enemyAccent = computed(() => {
+  const t = props.encounter?.enemy?.tier
+  if (t === 'boss') return '#e0756b'
+  if (t === 'elite') return '#b18cff'
+  return '#7fb6e8'
+})
 
-// ============ 实时战斗：监听 currentEncounter 的回合推进，播放最新一回合 ============
-function delay(ms) { return new Promise(r => setTimeout(r, ms)) }
+let playback = 0
+let waitTimer
+let releaseWait
+const waitBeat = ms => new Promise(resolve => {
+  releaseWait = resolve
+  waitTimer = setTimeout(() => { releaseWait = null; resolve() }, ms)
+})
+
+function cancelPlayback() {
+  playback++
+  clearTimeout(waitTimer)
+  releaseWait?.()
+  releaseWait = null
+  playing.value = false
+  beatFrame.value = null
+  spotlight.value = null
+  clearTransient()
+}
 
 function clearTransient() {
-  activeAttacker.value = ''
-  activeDefender.value = ''
-  hurtLevel.value = ''
+  activeAttacker.value = activeDefender.value = hurtLevel.value = ''
   stunTarget.value = ''
-  frozenTarget.value = ''
-  poisonTargets.splice(0, poisonTargets.length)
-  shockedTarget.value = ''
-  shieldTarget.value = ''
-  healingTargets.splice(0, healingTargets.length)
-  comboShadows.splice(0, comboShadows.length)
+  dodgeTarget.value = null
+  burningTargets.length = healingTargets.length = comboShadows.length = shieldTargets.length = 0
   comboShadowEnemy.value = false
-  screenShake.value = ''
-  vampireChain.show = false
-  dodgeGhost.show = false
-  for (const k in floaters) delete floaters[k]
   effectBadge.value = null
 }
 
-function showVampireChain() {
-  vampireChain.show = true
-  setTimeout(() => { vampireChain.show = false }, 500)
+function syncHp(hp) {
+  if (!hp) return
+  if (Number.isFinite(hp.enemy)) displayEnemyHp.value = Math.max(0, hp.enemy)
+  for (const p of props.encounter?.players || []) {
+    if (Number.isFinite(hp[p.memberId])) displayMemberHp[p.memberId] = Math.max(0, hp[p.memberId])
+  }
 }
 
-const roundWatched = ref(0)
-
-function memberIdByName(name) {
-  const p = props.encounter?.players?.find(x => x.name === name)
-  return p ? (p.memberId || p.name) : name
+function applyImpact(beat) {
+  const marks = []
+  const mark = (id, lead, value, tone) => marks.push({ id, lead, value, tone })
+  const target = id => id === 'enemy' ? id : `member-${id}`
+  for (const event of beat.events) {
+    syncHp({ [event.attackerId]: event.attackerHP, [event.defenderId]: event.defenderHP })
+    if (event.kind === 'heal') {
+      mark(event.defenderId, '回春', `+${formatNumber(event.amount)}`, 'heal')
+      healingTargets.push(target(event.defenderId))
+    } else if (event.kind === 'shield') {
+      mark(event.defenderId, '护盾', `+${formatNumber(event.amount)}`, 'shield')
+      shieldTargets.push(target(event.defenderId))
+    } else if (event.isDodged) {
+      dodgeTarget.value = event.defenderId
+      mark(event.defenderId, '', '闪避', 'dodge')
+    } else {
+      const loss = event.hpLost ?? event.damage
+      if (loss > 0) mark(event.defenderId, event.isCrit ? '暴击' : event.kind === 'dot' ? '持续' : beat.isCombo ? '连击' : '', `−${formatNumber(loss)}`, event.isCrit ? 'crit' : event.kind === 'dot' ? 'dot' : 'hit')
+      if (event.shieldAbsorbed > 0) {
+        mark(event.defenderId, '挡下', formatNumber(event.shieldAbsorbed), 'shield')
+        shieldTargets.push(target(event.defenderId))
+      }
+      if (event.recovered > 0) mark(event.attackerId, '吸血', `+${formatNumber(event.recovered)}`, 'heal')
+      if (event.isStun) stunTarget.value = target(event.defenderId)
+      if (event.kind === 'dot' && event.skillName?.includes('灼烧')) burningTargets.push(target(event.defenderId))
+    }
+  }
+  if (beat.damage > 0 && beat.kind !== 'dot' && beat.kind !== 'followup') {
+    activeDefender.value = target(beat.defenderId)
+    hurtLevel.value = beat.isCrit || beat.damage / Math.max(1, beat.defenderMaxHP) >= .25 ? 'strong' : 'mild'
+  }
+  if (beat.isCombo && !beat.isDodged) {
+    if (beat.attackerId === 'enemy') comboShadowEnemy.value = true
+    else comboShadows.push(beat.attackerId)
+  }
+  const status = beat.isDodged ? ['闪避', 'dodge'] : beat.isCrit ? ['暴击', 'crit'] : beat.isStun ? ['眩晕', 'stun'] : beat.shieldAbsorbed > 0 ? ['护盾吸收', 'shield'] : beat.isCombo ? ['连击', 'combo'] : beat.skillName?.includes('反击') ? ['反击', 'counter'] : null
+  if (status) effectBadge.value = { text: status[0], cls: `badge-${status[1]}` }
+  return marks
 }
 
-// 渲染单条战斗事件（实时血量由模板直接绑定 encounter 实体，无需手动扣血）
-function showEvent(e) {
+let previousPacket
+watch(() => props.encounter?.enemy, enemy => {
+  cancelPlayback()
+  previousPacket = null
+  sceneKey.value++
+  clearTimeout(resultHideTimer)
+  clearTimeout(entranceTimer)
+  entrance.value = enemy?.tier === 'boss' && props.encounter?.inProgress && !props.encounter?.round && !document.hidden
+  if (entrance.value) entranceTimer = setTimeout(() => { entrance.value = false }, 980)
+  resultCinematic.value.show = false
+  displayedRound.value = props.encounter?.round || 0
+  displayEnemyMaxHp.value = enemy?.stats?.maxHealth || 0
+  displayEnemyHp.value = enemy?.currentHealth ?? null
+  for (const key in displayMemberHp) delete displayMemberHp[key]
+  for (const key in displayMemberMaxHp) delete displayMemberMaxHp[key]
+  for (const actor of props.encounter?.players || []) {
+    displayMemberHp[actor.memberId] = actor.currentHealth
+    displayMemberMaxHp[actor.memberId] = actor.stats.maxHealth
+  }
+}, { immediate: true, flush: 'sync' })
+
+watch(() => props.encounter?.presentation, async (packet, prior) => {
+  if (!packet) { previousPacket = null; return }
+  if (playing.value && prior) syncHp(prior.hp)
+  cancelPlayback()
+  previousPacket = packet
+  displayedRound.value = packet.round
+  if (prior === undefined && performance.now() - packet.createdAt > 200) { syncHp(packet.hp); return }
+  if (document.hidden || navigator.onLine === false) { syncHp(packet.hp); return }
+  syncHp(packet.startHp)
+  const token = playback
+  const beats = makeBattleBeats(packet.events)
+  const reduced = motionPreference.matches
+  const quality = playerStore.fxQuality
+  const { step, windup } = getBattleTiming(quality, props.encounter.enemy.tier, beats.length, reduced, packet.finished)
+  playing.value = true
+  let featured = false
+  for (const beat of beats) {
+    clearTransient()
+    const actor = props.encounter.players.find(p => p.memberId === beat.attackerId)
+    const styleId = getBattleStyle(beat.attackerId, actor?.heroCombat?.id, beat.kind)
+    const style = battleStyles[styleId]
+    const key = ++eventSeq.value
+    const hasWindup = windup > 0 && ['hit', 'cast', 'shield', 'heal'].includes(beat.kind)
+    const frame = { key, beat, styleId, style, step, reduced }
+    if (!featured && isBossFight.value && actor && beat.skillName && ['hit', 'cast', 'shield', 'heal'].includes(beat.kind)) {
+      spotlight.value = {
+        isBoss: true, ts: Date.now(), casterId: actor.memberId, casterName: actor.name, portrait: actor.portrait,
+        style, skillName: beat.skillName, skillType: beat.kind === 'hit' ? 'skill_attack' : beat.kind === 'cast' ? (beat.defenderId === 'enemy' ? 'debuff' : 'buff') : beat.kind
+      }
+      featured = true
+    }
+    if (hasWindup) {
+      activeAttacker.value = beat.attackerId
+      beatFrame.value = { ...frame, phase: 'windup', marks: [] }
+      await waitBeat(windup)
+      if (token !== playback) return
+    }
+    beatFrame.value = { ...frame, phase: 'impact', marks: applyImpact(beat) }
+    playSound(beat, styleId, isBossFight.value)
+    await waitBeat(step - (hasWindup ? windup : 0))
+    if (token !== playback) return
+  }
+  syncHp(packet.hp)
+  if (beatFrame.value) beatFrame.value = { ...beatFrame.value, phase: 'rest', marks: [] }
   clearTransient()
-  const enemyName = props.encounter?.enemy?.name
-  const atkIsPlayer = e.attacker !== enemyName
-  const defIsPlayer = e.defender !== enemyName
-  const atkMemberId = atkIsPlayer ? memberIdByName(e.attacker) : null
-  const defMemberId = defIsPlayer ? memberIdByName(e.defender) : null
-  // activeAttacker 用原始 memberId（与 getMemberClasses 比较）；defenderId/overlay 用 'member-' 前缀
-  const attackerId = atkIsPlayer ? atkMemberId : 'enemy'
-  const defenderId = defIsPlayer ? ('member-' + defMemberId) : 'enemy'
-  activeAttacker.value = attackerId
-  activeDefender.value = defenderId
-
-  if (e.isCombo) {
-    if (e.isPlayerAttack) comboShadows.push(memberIdByName(e.attacker))
-    else comboShadowEnemy.value = true
-  }
-  if (e.isDodged) {
-    floaters[defenderId === 'enemy' ? 'enemy' : 'm-' + memberIdByName(e.defender)] = { text: '闪避', cls: 'dodge' }
-    effectBadge.value = { text: '闪避！', cls: 'badge-dodge' }
-    return
-  }
-  // 修复 ratio 作用域 bug：原 const ratio 声明在 if(e.damage>0) 块内，
-  // 但 line 577 的 if(e.isCrit) 块引用 ratio 时已超出作用域 → ReferenceError: ratio is not defined
-  // 改为在函数顶层声明，确保整个 showEvent 函数内都可访问
-  const targetMax = e.defenderMaxHP || e.attackerMaxHP || 100
-  const ratio = targetMax > 0 ? (e.damage || 0) / targetMax : 0
-  if (e.damage > 0) {
-    // 伤害数值格式化：<1万显示原始数字，>=1万显示「万」，>=1亿显示「亿」
-    // 同时按数值量级分档（dmgTier），驱动飘字字体大小与颜色：
-    //   low  (<1万)：白色，基础字号
-    //   mid  (1万~1亿)：橙黄色，字号放大
-    //   high (>=1亿)：红色，字号最大，强爽感
-    const dmg = e.damage
-    const dmgText = formatNumber(dmg)
-    const dmgTier = dmg >= 1e8 ? 'high' : (dmg >= 10000 ? 'mid' : 'low')
-    floaters[defenderId === 'enemy' ? 'enemy' : 'm-' + memberIdByName(e.defender)] = {
-      text: dmgText,
-      cls: e.isCrit ? 'crit' : (e.isCounter ? 'counter' : 'normal'),
-      tier: dmgTier
-    }
-    if (e.isCrit || ratio > 0.25) hurtLevel.value = 'strong'
-    else if (ratio > 0.1) hurtLevel.value = 'medium'
-    else hurtLevel.value = 'mild'
-    // 暴击低概率触发状态特效（与旧表现一致）
-    if (e.isPlayerAttack && e.isCrit && Math.random() < 0.35) {
-      const roll = Math.random()
-      if (roll < 0.25) burningTargets.push(defenderId)
-      else if (roll < 0.5) frozenTarget.value = defenderId
-      else if (roll < 0.75) bleedingTargets.push(defenderId)
-      else poisonTargets.push(defenderId)
-    }
-  }
-  // 护盾吸收伤害飘字：怪物攻击玩家时若护盾吸收了伤害，在玩家头像上方显示「护盾-X」蓝色飘字
-  // 与主伤害飘字并存，让玩家清晰感知护盾的实战价值
-  if (!e.isPlayerAttack && (e.shieldAbsorbed || 0) > 0 && defIsPlayer) {
-    shieldTarget.value = defenderId
-    floaters['shield-' + memberIdByName(e.defender)] = { text: '🛡-' + e.shieldAbsorbed, cls: 'shield-absorb' }
-    if (!effectBadge.value) effectBadge.value = { text: '护盾吸收', cls: 'badge-shield' }
-  }
-  if (e.isCrit) {
-    effectBadge.value = { text: '暴击！', cls: 'badge-crit' }
-    screenShake.value = 'shake-strong'
-    setTimeout(() => { if (screenShake.value === 'shake-strong') screenShake.value = '' }, 500)
-    // 暴击刀光 + 高伤冲击：仅 BOSS 战触发，小怪战保持朴素（仅 badge + 屏震）
-    // 避免小怪战频繁触发全屏特效占用资源导致卡顿或设备过热
-    if (isBossFight.value) {
-      // 暴击刀光：全屏白色斜劈 + 局部白闪，强化暴击冲击力
-      // 通过 :key 递增强制重建 DOM，让 CSS 动画每次暴击都从 0% 重新播放
-      critSlash.value = { show: true, key: Date.now() }
-      if (critSlashTimer) clearTimeout(critSlashTimer)
-      // 刀光动画 0.3s 后清除
-      critSlashTimer = setTimeout(() => { critSlash.value.show = false; critSlashTimer = null }, 350)
-      // 高伤冲击（伤害≥目标最大HP 30%）：舞台短暂放大+亮度提升，模拟慢镜头冲击感
-      if (ratio >= 0.3) {
-        impactPunch.value = true
-        if (impactPunchTimer) clearTimeout(impactPunchTimer)
-        impactPunchTimer = setTimeout(() => { impactPunch.value = false; impactPunchTimer = null }, 200)
-      }
-    }
-  }
-  if (e.isCombo) effectBadge.value = effectBadge.value || { text: '连击！', cls: 'badge-combo' }
-  if (e.isStun) {
-    stunTarget.value = defenderId
-    shockedTarget.value = defenderId
-    if (!effectBadge.value) effectBadge.value = { text: '眩晕！', cls: 'badge-stun' }
-  }
-  if (e.isVampire && e.isPlayerAttack) {
-    const heal = Math.round(e.damage * 0.3)
-    if (heal > 0) {
-      floaters['m-' + atkMemberId] = { text: '+' + heal, cls: 'vampire' }
-      healingTargets.push('member-' + atkMemberId)
-      showVampireChain()
-      if (!effectBadge.value) effectBadge.value = { text: '吸血', cls: 'badge-vampire' }
-    }
-  }
-  if (!e.isPlayerAttack && e.damage > 0 && !e.isCrit) {
-    if (ratio < 0.06 && Math.random() < 0.25) {
-      shieldTarget.value = defenderId
-      if (!effectBadge.value) effectBadge.value = { text: '护盾', cls: 'badge-shield' }
-    }
-  }
-  if (e.isCounter) {
-    if (!effectBadge.value) effectBadge.value = { text: '反击！', cls: 'badge-counter' }
-  }
-}
-
-// 每个动作（攻击/buff/回复/技能/战场情况）的播放时长
-// BOSS 战固定 1 秒/动作：3 玩家 × 1秒 + 怪物 1秒 = 4 秒/回合，降低手机负担
-// 普通战斗根据特效档位动态调整：high: 1秒；medium: 0.6秒；low: 0.3秒
-const ACTION_DELAY = computed(() => {
-  // BOSS 战不降档：每个玩家攻击占 1 秒，确保回合节奏清晰且手机负担可控
-  if (isBossFight.value) return 1000
-  const q = playerStore.fxQuality
-  if (q === 'low') return 300
-  if (q === 'medium') return 600
-  return 1000
-})
-// 播放锁：防止上一回合动画未播完时下一回合重叠调用导致人物抖动
-let isPlayingRound = false
-
-// 播放某一回合的所有事件（实时反馈）
-// 修复 BOSS 不掉血 bug：原实现在 isPlayingRound=true 时直接 return，导致后续回合事件被丢弃，
-// 表现为血量只在第一回合可见衰减，后续回合血量"卡住"不动，直到 BOSS 突然暴死。
-// 改为：当前回合播完后，自动播放期间累积的所有未播回合，确保所有回合的血量快照都被应用到显示血量。
-const pendingRoundQueue = []  // 待播放回合队列（播放期间累积的请求）
-async function playLiveRound(roundNum) {
-  if (isPlayingRound) {
-    // 入队等待当前播放完成后处理（去重，避免同一回合被多次入队）
-    if (!pendingRoundQueue.includes(roundNum)) pendingRoundQueue.push(roundNum)
-    return
-  }
-  isPlayingRound = true
-  try {
-    await playOneRoundEvents(roundNum)
-    // 处理播放期间累积的所有待播回合（按回合号升序播放，保证血量快照按顺序应用）
-    while (pendingRoundQueue.length > 0) {
-      // 战斗可能已结束（enemy.currentHealth <= 0），剩余待播回合无意义，直接清空
-      if (props.encounter && props.encounter.enemy && props.encounter.enemy.currentHealth <= 0) {
-        pendingRoundQueue.length = 0
-        break
-      }
-      const next = pendingRoundQueue.shift()
-      await playOneRoundEvents(next)
-    }
-  } finally {
-    isPlayingRound = false
-  }
-}
-
-// 实际播放某一回合所有事件的核心逻辑
-async function playOneRoundEvents(roundNum) {
-  const cs = props.encounter?.combatStats || {}
-  const events = []
-  for (const pid of Object.keys(cs)) {
-    const details = cs[pid]?.roundDetails || []
-    for (const d of details) if (d.round === roundNum) events.push(d)
-  }
-  // 玩家先手、敌人后手，顺序更自然
-  events.sort((a, b) => (a.isPlayerAttack === b.isPlayerAttack ? 0 : a.isPlayerAttack ? -1 : 1))
-
-  // 正向展示：回合开始时不重置显示血量，保持上一回合结束时的值
-  // 第一回合的初始值由 encounter watch 设置（initialEnemyHp = 满血）
-  // 后续回合的起点 = 上一回合最后一个事件推进到的血量，无需重置
-  // 仅确保 maxHp 字段已初始化
-  const enemy = props.encounter?.enemy
-  if (enemy && enemy.stats) {
-    displayEnemyMaxHp.value = enemy.stats.maxHealth || enemy.currentHealth
-    // 若 displayHp 未初始化（首轮且 watch 未触发的兜底），用 initialEnemyHp
-    if (displayEnemyHp.value <= 0 && props.encounter.initialEnemyHp) {
-      displayEnemyHp.value = props.encounter.initialEnemyHp
-    }
-  }
-  for (const p of (props.encounter?.players || [])) {
-    if (p && p.stats) {
-      displayMemberMaxHp[p.memberId] = p.stats.maxHealth || p.currentHealth
-      // 若玩家显示血量未初始化，用 initialPlayerHp 快照
-      if (displayMemberHp[p.memberId] === undefined && props.encounter.initialPlayerHp) {
-        displayMemberHp[p.memberId] = props.encounter.initialPlayerHp[p.memberId] !== undefined
-          ? props.encounter.initialPlayerHp[p.memberId]
-          : p.currentHealth
-      }
-    }
-  }
-
-  // 兜底：若该回合没有事件（如纯防御回合），不做任何显示更新
-  if (events.length === 0) return
-
-  for (const e of events) {
-    showEvent(e)
-    // 正向展示：每播放一个事件后，根据事件快照推进显示血量
-    // defenderHP/attackerHP 是事件发生后的血量快照，逐步推进实现血条渐变
-    advanceDisplayHp(e)
-    await delay(ACTION_DELAY.value)
-  }
-}
-
-// 根据事件快照推进显示血量（正向展示核心）
-function advanceDisplayHp(e) {
-  if (!e) return
-  const enemyName = props.encounter?.enemy?.name
-  // 防守方是敌人 → 更新敌人显示血量
-  if (e.defender === enemyName && typeof e.defenderHP === 'number') {
-    displayEnemyHp.value = Math.max(0, e.defenderHP)
-  }
-  // 防守方是玩家 → 更新对应玩家显示血量
-  if (e.defender !== enemyName) {
-    const defMember = props.encounter?.players?.find(p => p.name === e.defender)
-    if (defMember && typeof e.defenderHP === 'number') {
-      displayMemberHp[defMember.memberId] = Math.max(0, e.defenderHP)
-    }
-  }
-  // 攻击方血量也可能变化（如吸血回血、反伤扣血）
-  if (e.attacker !== enemyName) {
-    const atkMember = props.encounter?.players?.find(p => p.name === e.attacker)
-    if (atkMember && typeof e.attackerHP === 'number') {
-      displayMemberHp[atkMember.memberId] = Math.max(0, e.attackerHP)
-    }
-  } else if (typeof e.attackerHP === 'number') {
-    // 攻击方是敌人（敌人吸血等）
-    displayEnemyHp.value = Math.max(0, e.attackerHP)
-  }
-}
-
-// 监听遭遇对象变化（新的一场战斗）：重置瞬态动画
-watch(() => props.encounter, (nc) => {
-  clearTransient()
-  roundWatched.value = nc ? (nc.round || 0) : 0
-  // 正向血量播放：新战斗时用 initialEnemyHp 快照初始化显示血量（满血）
-  // 不能用 enemy.currentHealth，因为 executeRound 可能已同步跑完，currentHealth 已是终值
-  if (nc && nc.enemy && nc.enemy.stats) {
-    displayEnemyHp.value = nc.initialEnemyHp || nc.enemy.stats.maxHealth
-    displayEnemyMaxHp.value = nc.enemy.stats.maxHealth || nc.enemy.currentHealth
-  } else {
-    displayEnemyHp.value = 0
-    displayEnemyMaxHp.value = 0
-  }
-  for (const p of (nc?.players || [])) {
-    if (p && p.stats) {
-      // 用 initialPlayerHp 快照初始化玩家显示血量（战斗开始时的血量）
-      displayMemberHp[p.memberId] = (nc.initialPlayerHp && nc.initialPlayerHp[p.memberId] !== undefined)
-        ? nc.initialPlayerHp[p.memberId]
-        : p.currentHealth
-      displayMemberMaxHp[p.memberId] = p.stats.maxHealth || p.currentHealth
-    }
-  }
+  playing.value = false
 }, { immediate: true })
 
-// 监听 inProgress 变化：true → false 时触发胜负全屏演出
-// 仅 BOSS 战触发：小怪战保持朴素（顶部 result-badge 小文字标签即可），避免频繁演出占用资源
-// lastInProgress 防御 inProgress 在同一 tick 内多次切换导致重复触发
-watch(() => props.encounter?.inProgress, (now) => {
-  if (lastInProgress && now === false && props.encounter) {
-    // 非BOSS战不触发全屏演出，仅保留顶部小文字标签（result-badge）
-    if (!isBossFight.value) {
-      lastInProgress = !!now
-      return
-    }
-    const isVictory = (props.encounter.enemy?.currentHealth ?? 0) <= 0
-    resultCinematic.value = {
-      show: true,
-      type: isVictory ? 'victory' : 'defeat',
-      key: Date.now()
-    }
-    if (resultHideTimer) clearTimeout(resultHideTimer)
-    // 演出时长 1.8s，2s 后自动隐藏
-    resultHideTimer = setTimeout(() => {
-      resultCinematic.value.show = false
-      resultHideTimer = null
-    }, 2000)
-  }
-  lastInProgress = !!now
-})
+function handleVisibility() {
+  if (!document.hidden && navigator.onLine !== false) return
+  cancelPlayback()
+  syncHp(previousPacket?.hp)
+  entrance.value = false
+}
+document.addEventListener('visibilitychange', handleVisibility)
+window.addEventListener('offline', handleVisibility)
+window.addEventListener('click', unlockSound, { once: true })
 
-// 监听回合推进：先结算、再实时反馈本回合结果
-watch(() => props.encounter?.round, (newRound) => {
-  if (!newRound || !props.encounter || !props.encounter.inProgress) return
-  if (newRound === roundWatched.value) return
-  roundWatched.value = newRound
-  playLiveRound(newRound)
+watch([() => props.encounter?.inProgress, playing], ([inProgress, busy]) => {
+  const encounter = props.encounter
+  if (!encounter?.enemy || !encounter.round || inProgress !== false || busy || lastResultScene === sceneKey.value) return
+  lastResultScene = sceneKey.value
+  const victory = encounter.enemy.currentHealth <= 0
+  if (!isBossFight.value || victory && playerStore.bossKillAnimation || document.hidden) return
+  if (!victory && encounter.players.some(p => p.currentHealth > 0)) return
+  resultCinematic.value = { show: true, type: victory ? 'victory' : 'defeat', key: sceneKey.value }
+  resultHideTimer = setTimeout(() => { resultCinematic.value.show = false }, 1400)
 })
 
 function getMemberClasses(memberId) {
   const classes = []
   if (activeAttacker.value === memberId) classes.push('attacking')
+  if (dodgeTarget.value === memberId) classes.push('evading')
   if (activeDefender.value === 'member-' + memberId) {
     classes.push('hurt', 'hurt-' + hurtLevel.value)
   }
   const p = props.encounter?.players?.find(x => (x.memberId || x.name) === memberId)
-  if (p && p.currentHealth <= 0) classes.push('dead')
+  if (p && (displayMemberHp[memberId] ?? p.currentHealth) <= 0) classes.push('dead')
   return classes.join(' ')
 }
 
 function getEnemyClasses() {
   const classes = []
   if (activeAttacker.value === 'enemy') classes.push('attacking')
+  if (dodgeTarget.value === 'enemy') classes.push('evading')
   if (activeDefender.value === 'enemy') {
     classes.push('hurt', 'hurt-' + hurtLevel.value)
   }
-  if (props.encounter?.enemy && props.encounter.enemy.currentHealth <= 0) classes.push('dead')
+  if ((displayEnemyHp.value ?? props.encounter?.enemy?.currentHealth) <= 0) classes.push('dead')
   return classes.join(' ')
 }
+
+// 俯视演武场：把演出状态打包给呈现组件，避免它直接依赖本组件的内部 ref
+const topDownFx = computed(() => ({
+  activeAttacker: activeAttacker.value,
+  activeDefender: activeDefender.value,
+  hurtLevel: hurtLevel.value,
+  dodgeTarget: dodgeTarget.value,
+  comboShadows: [...comboShadows],
+  comboShadowEnemy: comboShadowEnemy.value,
+  status: {
+    stunTarget: stunTarget.value,
+    frozenTarget: frozenTarget.value,
+    burningTargets: [...burningTargets],
+    bleedingTargets: [...bleedingTargets],
+    poisonTargets: [...poisonTargets],
+    shockedTarget: shockedTarget.value,
+    shieldTargets: [...shieldTargets],
+    healingTargets: [...healingTargets]
+  },
+  hp: {
+    members: { ...displayMemberHp },
+    memberMax: { ...displayMemberMaxHp },
+    enemy: displayEnemyHp.value,
+    enemyMax: displayEnemyMaxHp.value
+  }
+}))
 
 function memberHpPct(m) {
   if (!m || !m.stats) return 0
@@ -839,14 +747,23 @@ function memberHpPct(m) {
   return Math.max(0, Math.min(100, (hp / (max || 1)) * 100))
 }
 
-function hpBarColor(pct) {
-  if (pct > 60) return 'linear-gradient(90deg, #4ade80, #22c55e)'
-  if (pct > 30) return 'linear-gradient(90deg, #fbbf24, #f59e0b)'
-  return 'linear-gradient(90deg, #f87171, #ef4444)'
+// 三角阵型站位：尖角朝左后（apex），底边两端（base-top / base-bottom）朝向敌人。
+// 1 人居中；2 人直接构成底边；>3 人回退为竖排（is-many），避免阵型溢出。
+function formationClass(index, count) {
+  if (count > 3) return 'pos-many'
+  if (count === 1) return 'pos-solo'
+  if (count === 2) return index === 0 ? 'pos-base-top' : 'pos-base-bottom'
+  if (index === 0) return 'pos-apex'
+  return index === 1 ? 'pos-base-top' : 'pos-base-bottom'
 }
 
 onUnmounted(() => {
-  clearTransient()
+  cancelPlayback()
+  clearTimeout(resultHideTimer)
+  clearTimeout(entranceTimer)
+  document.removeEventListener('visibilitychange', handleVisibility)
+  window.removeEventListener('offline', handleVisibility)
+  window.removeEventListener('click', unlockSound)
 })
 </script>
 
@@ -2385,7 +2302,1057 @@ html.fx-medium .crit-slash-line, html.fx-medium .crit-flash-radial { will-change
   .frozen-overlay,
   .burn-overlay,
   .shock-overlay::before,
-  .shield-overlay::after,
-  .screen-shake { animation: none; }
+  .shield-overlay::after { animation: none !important; }
+}
+
+/* =========================================================
+   v3 战斗界面重制：暗墨战场 + 金线中轴 + 立绘卡框
+   原则：只使用 transform / opacity / box-shadow 的轻量动画，
+   不使用整块 filter: brightness()（会触发大面积重绘）
+   ========================================================= */
+
+.battle-stage {
+  position: relative;
+  padding: 12px 14px 12px;
+  margin-bottom: 14px;
+  border-radius: 18px;
+  border: 1px solid rgba(201, 168, 94, 0.16);
+  background:
+    radial-gradient(120% 90% at 84% 0%, rgba(224, 117, 107, 0.12), transparent 62%),
+    radial-gradient(90% 70% at 6% 100%, rgba(64, 96, 132, 0.2), transparent 62%),
+    linear-gradient(160deg, #101520 0%, #0a0d14 55%, #070a0f 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045), 0 22px 50px -34px rgba(0, 0, 0, 0.95);
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.battle-stage::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -58%;
+  width: 130%;
+  height: 90%;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  background: radial-gradient(ellipse at center, rgba(201, 168, 94, 0.1), transparent 62%);
+  border-top: 1px solid rgba(201, 168, 94, 0.09);
+  pointer-events: none;
+  z-index: -1;
+}
+
+.battle-stage.is-boss {
+  border-color: rgba(224, 117, 107, 0.32);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 0 0 1px rgba(224, 117, 107, 0.08),
+    0 26px 60px -34px rgba(0, 0, 0, 0.95),
+    0 0 46px -18px rgba(224, 117, 107, 0.28);
+}
+
+/* 冲击顿帧：不再对整块使用 filter brightness，改为一次性白光叠层 */
+.battle-stage.impact-punch {
+  transform: scale(1.004);
+  filter: none;
+}
+
+.battle-stage.impact-punch::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  pointer-events: none;
+  background: radial-gradient(circle at 72% 46%, rgba(255, 248, 230, 0.18), transparent 58%);
+  animation: stageImpactFlash 0.18s ease-out forwards;
+}
+
+@keyframes stageImpactFlash {
+  0% { opacity: 0; }
+  30% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+/* ---------- 顶部信息条 ---------- */
+.stage-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  min-height: 26px;
+}
+
+.round-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(201, 168, 94, 0.08);
+  border: 1px solid rgba(201, 168, 94, 0.22);
+  color: #d9b56a;
+  font-size: 10px;
+  letter-spacing: 0.12em;
+}
+
+.round-chip-num {
+  font-family: 'Ma Shan Zheng', 'KaiTi', serif;
+  font-size: 17px;
+  line-height: 1;
+  color: #fff3d4;
+}
+
+.stage-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11px;
+  color: #b3aa95;
+}
+
+.stage-zone {
+  color: #9a927f;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+
+.stage-dot {
+  opacity: 0.45;
+}
+
+.stage-enemy-name {
+  color: #efe3c8;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 16em;
+}
+
+.stage-badges {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.stage-badges .result-badge {
+  margin-left: 0;
+}
+
+.effect-badge,
+.result-badge {
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+}
+
+/* ---------- 战场布局 ---------- */
+.stage-arena {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 54px minmax(190px, 37%);
+  gap: 10px;
+  align-items: stretch;
+  min-height: 196px;
+}
+
+.team-side {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  max-width: none;
+  min-width: 0;
+}
+
+.side-caption {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 2px 2px;
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  color: #9a927f;
+}
+
+.side-caption-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #7cd3a8;
+  box-shadow: 0 0 9px rgba(124, 211, 168, 0.85);
+}
+
+.side-caption-count {
+  margin-left: auto;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(201, 168, 94, 0.18);
+  color: #c9b98f;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 队员卡：头像 + 名字/血量 */
+.fighter.member {
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 14px;
+  background: linear-gradient(120deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.012));
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  min-height: 60px;
+}
+
+.fighter.member .avatar-wrap {
+  width: 44px;
+  height: 44px;
+}
+
+.fighter.member .fighter-avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  border: 1px solid rgba(233, 207, 149, 0.3);
+  box-shadow: 0 7px 16px -10px rgba(0, 0, 0, 0.95);
+}
+
+.fighter-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.fighter-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 5px;
+}
+
+.fighter-name {
+  font-size: 12px;
+  color: #f0e6d2;
+  letter-spacing: 0.04em;
+  margin-bottom: 0;
+}
+
+.fighter-line .hp-text {
+  margin: 0 0 0 auto;
+  color: #a9a091;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.fighter-info .hp-bar {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  overflow: hidden;
+}
+
+.fighter-info .hp-fill {
+  border-radius: 999px;
+  box-shadow: 0 0 10px rgba(255, 255, 255, 0.14);
+}
+
+/* 中轴 */
+.stage-divider {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.divider-line {
+  flex: 1;
+  width: 1px;
+  background: linear-gradient(180deg, transparent, rgba(201, 168, 94, 0.3), transparent);
+}
+
+.divider-glyph {
+  width: 34px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  font-family: 'Ma Shan Zheng', 'KaiTi', serif;
+  font-size: 15px;
+  color: #e9cf95;
+  background: radial-gradient(circle at 34% 28%, rgba(246, 231, 193, 0.16), rgba(10, 13, 19, 0.9) 68%);
+  border: 1px solid rgba(201, 168, 94, 0.3);
+  box-shadow: 0 0 20px rgba(201, 168, 94, 0.2), inset 0 0 12px rgba(201, 168, 94, 0.12);
+}
+
+/* 敌方卡 */
+.enemy-side {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-width: none;
+  min-width: 0;
+}
+
+.enemy-card {
+  width: 100%;
+  gap: 10px;
+  padding: 12px 12px 14px;
+  border-radius: 16px;
+  background:
+    radial-gradient(120% 90% at 50% 0%, rgba(224, 117, 107, 0.14), transparent 64%),
+    linear-gradient(168deg, rgba(31, 24, 27, 0.78), rgba(9, 11, 16, 0.94));
+  border: 1px solid rgba(224, 117, 107, 0.24);
+  box-shadow: 0 18px 40px -30px rgba(0, 0, 0, 0.95), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.enemy-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+
+.enemy-name {
+  font-size: 12px;
+  color: #f2e8d4;
+  letter-spacing: 0.08em;
+}
+
+.enemy-card .tier-badge {
+  position: static;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  background: rgba(224, 117, 107, 0.2);
+  border: 1px solid rgba(224, 117, 107, 0.35);
+  color: #ffd9d2;
+}
+
+.enemy-card .tier-badge.tier-elite {
+  background: rgba(177, 140, 255, 0.16);
+  border-color: rgba(177, 140, 255, 0.32);
+  color: #e2d4ff;
+}
+
+.enemy-card .tier-badge.tier-normal {
+  background: rgba(127, 182, 232, 0.14);
+  border-color: rgba(127, 182, 232, 0.3);
+  color: #d3e7ff;
+}
+
+.avatar-wrap.enemy-avatar-wrap {
+  width: 116px;
+  height: 116px;
+  margin: 0 auto;
+}
+
+.enemy-card .enemy-avatar {
+  width: 116px;
+  height: 116px;
+  border-radius: 18px;
+  border: 1px solid rgba(224, 117, 107, 0.36);
+  box-shadow: 0 14px 30px -18px rgba(0, 0, 0, 0.95), inset 0 0 22px rgba(224, 117, 107, 0.08);
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.enemy-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+}
+
+.enemy-card .enemy-emoji {
+  font-size: 46px;
+}
+
+.enemy-hp {
+  width: 100%;
+}
+
+.enemy-hp-bar {
+  width: 100%;
+  height: 9px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  overflow: hidden;
+}
+
+.enemy-hp-text {
+  margin-top: 5px;
+  text-align: center;
+  color: #a9a091;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 受击闪光：头像区域快速白闪，强化打击感（纯 opacity/transform） */
+.fighter.hurt .avatar-wrap::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: 16px;
+  pointer-events: none;
+  z-index: 8;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0) 70%);
+  animation: hitFlash 0.22s ease-out forwards;
+}
+
+@keyframes hitFlash {
+  0% { opacity: 0; transform: scale(0.92); }
+  35% { opacity: 0.95; transform: scale(1.04); }
+  100% { opacity: 0; transform: scale(1.16); }
+}
+
+/* 伤害数字：更清晰的毛笔字 + 颜色光晕 */
+.float-damage {
+  font-family: 'Ma Shan Zheng', 'STKaiti', 'KaiTi', serif;
+  font-weight: 900;
+  letter-spacing: 0.02em;
+  text-shadow: 0 2px 0 rgba(0, 0, 0, 0.85), 0 0 16px currentColor;
+}
+
+/* ---------- 实时战报 ---------- */
+.battle-log-zone {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(201, 168, 94, 0.1);
+}
+
+.battle-log-header {
+  margin-bottom: 8px;
+}
+
+.battle-log-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  color: #b3aa95;
+}
+
+.log-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #7cd3a8;
+  box-shadow: 0 0 8px rgba(124, 211, 168, 0.85);
+  animation: livePulse 1.8s ease-in-out infinite;
+}
+
+@keyframes livePulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+.view-full-log-btn {
+  border-radius: 999px;
+  border: 1px solid rgba(201, 168, 94, 0.22);
+  background: rgba(201, 168, 94, 0.07);
+  color: #c9b98f;
+  font-size: 10px;
+  padding: 3px 10px;
+}
+
+.view-full-log-btn:hover {
+  background: rgba(201, 168, 94, 0.14);
+  color: #f0e2bf;
+}
+
+.battle-log-list {
+  min-height: 0;
+}
+
+.battle-log-list-inner {
+  gap: 3px;
+}
+
+.battle-log-item {
+  padding: 3px 8px;
+  font-size: 11px;
+  color: #c9c0ad;
+  background: transparent;
+  border-left: 2px solid rgba(201, 168, 94, 0.16);
+  border-radius: 3px;
+}
+
+.battle-log-avatar {
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+}
+
+/* 胜负大字：换用手写体，减弱廉价发光 */
+.result-cinematic-text {
+  font-family: 'Ma Shan Zheng', 'STKaiti', 'KaiTi', serif;
+  letter-spacing: 0.2em;
+  text-indent: 0.2em;
+}
+
+@media (max-width: 560px) {
+  .battle-stage {
+    padding: 10px;
+    border-radius: 16px;
+  }
+
+  .stage-arena {
+    grid-template-columns: minmax(0, 1fr) 28px minmax(116px, 36%);
+    gap: 4px;
+    min-height: 168px;
+  }
+
+  .stage-heading {
+    max-width: 9em;
+  }
+
+  .stage-enemy-name {
+    max-width: 7em;
+  }
+
+  .fighter.member {
+    padding: 6px;
+    gap: 8px;
+    min-height: 50px;
+  }
+
+  .fighter.member .avatar-wrap,
+  .fighter.member .fighter-avatar {
+    width: 36px;
+    height: 36px;
+  }
+
+  .fighter-name {
+    font-size: 11px;
+  }
+
+  .fighter-line .hp-text {
+    font-size: 9px;
+  }
+
+  .divider-glyph {
+    width: 26px;
+    height: 26px;
+    font-size: 12px;
+  }
+
+  .enemy-card {
+    padding: 9px;
+    gap: 7px;
+  }
+
+  .avatar-wrap.enemy-avatar-wrap {
+    width: 88px;
+    height: 88px;
+  }
+
+  .enemy-card .enemy-avatar {
+    width: 88px;
+    height: 88px;
+  }
+
+  .enemy-name {
+    font-size: 11px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .battle-stage::before,
+  .log-live-dot,
+  .pet-aura-orb,
+  .stun-stars,
+  .frozen-overlay,
+  .burn-overlay,
+  .bleed-overlay::before,
+  .bleed-overlay::after,
+  .poison-overlay,
+  .shock-overlay,
+  .shield-overlay {
+    animation: none !important;
+  }
+}
+
+/* ---------- 视角切换 ---------- */
+.view-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  flex: none;
+}
+
+.view-switch-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: #8f8879;
+  font-size: 10px;
+  line-height: 1;
+  padding: 4px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.view-switch-btn:hover {
+  color: #d8c9a4;
+}
+
+.view-switch-btn.active {
+  background: rgba(201, 168, 94, 0.2);
+  color: #f6e2b5;
+  box-shadow: inset 0 0 0 1px rgba(233, 207, 149, 0.22);
+}
+
+@media (max-width: 560px) {
+  .view-switch-btn {
+    font-size: 9px;
+    padding: 3px 6px;
+  }
+
+  .stage-header {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+
+  .stage-heading {
+    order: 4;
+    flex-basis: 100%;
+  }
+}
+
+/* =========================================================
+   v4.1 三角阵型 + 环形血条（同心圆徽修正版）
+   我方：尖角朝左后、底边对敌的三角；敌方：大立绘环徽
+   环与头像共享同一几何容器：SVG 100% 铺满，头像用 inset 内缩
+   旧版 .fighter.member .fighter-avatar 的 44px/12px 圆角优先级更高，
+   这里全部用 .battle-stage 前缀提高优先级并显式覆盖尺寸
+   ========================================================= */
+
+.battle-stage {
+  --medal: 132px;
+  --medal-gap: 13px;
+  --enemy-medal: 224px;
+  --enemy-medal-gap: 15px;
+}
+
+.battle-stage .stage-arena {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 16px;
+  align-items: center;
+  max-width: 1000px;
+  margin: 0 auto;
+  min-height: 430px;
+  padding: 30px 4px 6px;
+}
+
+.battle-stage .team-formation {
+  position: relative;
+  width: 300px;
+  height: 380px;
+}
+
+.formation-caption {
+  position: absolute;
+  left: 2px;
+  top: -26px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  color: #9a927f;
+}
+
+/* 成员节点：绝对定位成三角，不用 transform 定位（避免与受击抖动冲突） */
+.battle-stage .fighter.member {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: var(--medal);
+  padding: 0;
+  min-height: 0;
+  background: none;
+  border: none;
+  border-radius: 0;
+}
+
+.battle-stage .fighter.member.pos-apex {
+  left: 0;
+  top: calc(50% - 89px);
+}
+
+.battle-stage .fighter.member.pos-base-top {
+  right: 0;
+  top: 0;
+}
+
+.battle-stage .fighter.member.pos-base-bottom {
+  right: 0;
+  bottom: 0;
+}
+
+.battle-stage .fighter.member.pos-solo {
+  left: calc(50% - var(--medal) / 2);
+  top: calc(50% - 89px);
+}
+
+/* >3 人回退竖排 */
+.battle-stage .team-formation.is-many {
+  position: static;
+  width: auto;
+  height: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.battle-stage .team-formation.is-many .fighter.member {
+  position: static;
+  width: auto;
+}
+
+/* 圆徽：环 + 圆形立绘，同一个圆心 */
+.battle-stage .medallion {
+  position: relative;
+  width: var(--medal);
+  height: var(--medal);
+  flex: none;
+  border-radius: 50%;
+  filter: drop-shadow(0 12px 22px rgba(0, 0, 0, 0.55));
+}
+
+.battle-stage .medallion-ring {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+
+.battle-stage .medallion .avatar-wrap {
+  position: absolute;
+  inset: var(--medal-gap);
+  width: auto;
+  height: auto;
+  border-radius: 50%;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 35%, rgba(64, 76, 84, 0.9), rgba(10, 13, 18, 0.98));
+}
+
+.battle-stage .medallion .fighter-avatar {
+  width: 100%;
+  height: 100%;
+  display: block;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1px solid rgba(233, 207, 149, 0.28);
+  box-shadow: inset 0 0 24px rgba(0, 0, 0, 0.35);
+}
+
+.battle-stage .medallion .fighter-avatar.placeholder {
+  font-size: 34px;
+}
+
+.battle-stage .medallion .fighter-avatar.hero-portrait {
+  object-fit: contain;
+}
+
+/* 状态覆盖层跟随圆形裁切 */
+.battle-stage .medallion :is(.frozen-overlay, .burn-overlay, .bleed-overlay, .poison-overlay, .shock-overlay, .shield-overlay, .heal-overlay, .pet-aura) {
+  border-radius: 50%;
+}
+
+.battle-stage .medallion .combo-shadow {
+  border-radius: 50%;
+}
+
+.battle-stage .fighter.member .fighter-info {
+  flex: none;
+  width: 100%;
+  text-align: center;
+  margin-top: 0;
+}
+
+.battle-stage .fighter.member .fighter-name {
+  font-size: 12px;
+  line-height: 1.2;
+  margin-bottom: 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.battle-stage .fighter.member .hp-text {
+  margin: 0;
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  color: #a9a091;
+}
+
+/* 攻击位移改到圆徽整体，方向沿阵型→敌人 */
+.battle-stage .fighter.member.attacking .fighter-avatar,
+.battle-stage .fighter.enemy.attacking .fighter-avatar {
+  animation: none;
+}
+
+.battle-stage .fighter.member.attacking .medallion {
+  animation: attackRight 0.4s ease;
+}
+
+.battle-stage .fighter.enemy.attacking .medallion {
+  animation: attackLeft 0.4s ease;
+}
+
+.battle-stage .fighter.hurt .avatar-wrap::after {
+  border-radius: 50%;
+}
+
+/* 敌方大圆徽 */
+.battle-stage .enemy-side {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.battle-stage .fighter.enemy {
+  position: static;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+  background: none;
+  border: none;
+}
+
+.battle-stage .enemy-medallion {
+  width: var(--enemy-medal);
+  height: var(--enemy-medal);
+  filter: drop-shadow(0 20px 40px rgba(0, 0, 0, 0.6));
+}
+
+.battle-stage .enemy-medallion::before {
+  content: '';
+  position: absolute;
+  inset: -22px;
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--enemy-accent) 22%, transparent), transparent 68%);
+  opacity: 0.65;
+  pointer-events: none;
+  z-index: -1;
+}
+
+.battle-stage .enemy-medallion .avatar-wrap {
+  position: absolute;
+  inset: var(--enemy-medal-gap);
+  width: auto;
+  height: auto;
+  margin: 0;
+  border-radius: 50%;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 35%, rgba(76, 54, 50, 0.9), rgba(10, 13, 18, 0.98));
+}
+
+.battle-stage .enemy-medallion .enemy-avatar {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  border: 1px solid rgba(224, 117, 107, 0.35);
+  box-shadow: inset 0 0 34px rgba(224, 117, 107, 0.1);
+}
+
+.battle-stage .enemy-medallion .enemy-avatar-img {
+  border-radius: 50%;
+}
+
+.battle-stage .enemy-medallion .enemy-emoji {
+  font-size: 72px;
+}
+
+.battle-stage .enemy-info {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.battle-stage .enemy-info .tier-badge {
+  position: static;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 9px;
+  letter-spacing: 0.12em;
+}
+
+.battle-stage .enemy-info .enemy-name {
+  font-size: 14px;
+  letter-spacing: 0.1em;
+}
+
+.battle-stage .enemy-info .enemy-hp-text {
+  margin: 0;
+  font-size: 10px;
+  color: #a9a091;
+}
+
+@media (max-width: 760px) {
+  .battle-stage {
+    --medal: 96px;
+    --medal-gap: 10px;
+    --enemy-medal: 160px;
+    --enemy-medal-gap: 11px;
+  }
+
+  .battle-stage .stage-arena {
+    gap: 8px;
+    min-height: 340px;
+    padding-top: 26px;
+  }
+
+  .battle-stage .team-formation {
+    width: 220px;
+    height: 300px;
+  }
+
+  .battle-stage .fighter.member {
+    gap: 6px;
+  }
+
+  .battle-stage .fighter.member.pos-apex,
+  .battle-stage .fighter.member.pos-solo {
+    top: calc(50% - 67px);
+  }
+
+  .battle-stage .fighter.member .fighter-name {
+    font-size: 11px;
+  }
+}
+
+@media (max-width: 560px) {
+  .battle-stage {
+    --medal: 76px;
+    --medal-gap: 8px;
+    --enemy-medal: 132px;
+    --enemy-medal-gap: 9px;
+  }
+
+  .battle-stage .stage-arena {
+    gap: 4px;
+    min-height: 260px;
+    padding-top: 22px;
+  }
+
+  .battle-stage .team-formation {
+    width: 176px;
+    height: 238px;
+  }
+
+  .battle-stage .fighter.member.pos-apex,
+  .battle-stage .fighter.member.pos-solo {
+    top: calc(50% - 55px);
+  }
+
+  .battle-stage .fighter.member .fighter-name {
+    font-size: 10px;
+  }
+
+  .battle-stage .fighter.member .hp-text {
+    font-size: 8px;
+  }
+
+  .battle-stage .enemy-info .enemy-name {
+    font-size: 11px;
+  }
+
+  .battle-stage .enemy-medallion .enemy-emoji {
+    font-size: 44px;
+  }
+}
+.battle-field { position: relative; isolation: isolate; container-type: inline-size; }
+.battle-stage { background: linear-gradient(155deg, #1d292c, #10181e 62%, #161d24); border-color: #bdac7952; }
+.battle-stage.tier-elite { border-color: #ca9d6595; }
+.sound-switch { flex: none; color: #b9cbc7; font-size: 10px; }
+.sound-switch[aria-pressed='true'] { color: #f1d8a5; }
+@media (max-width: 560px) {
+  .stage-header { flex-wrap: wrap; gap: 5px; }
+  .sound-switch { padding: 4px 5px; }
+}
+.battle-stage.is-boss { border-color: #e08c6f9a; box-shadow: inset 0 0 32px #963d2a25; }
+.battle-action-strip {
+  display: flex; align-items: center; gap: 8px; min-height: 34px; min-width: 0;
+  margin-bottom: 6px; padding: 3px 8px; color: #d7cec0;
+  border: 1px solid #a595652e; border-radius: 4px;
+  background: linear-gradient(90deg, #c7b98917, transparent 82%);
+  font-size: 11px;
+}
+.battle-action-strip strong { color: var(--action-color, #efdbab); flex-shrink: 0; max-width: 49%; }
+.action-source, .action-target, .battle-action-strip strong { white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.action-target { color: #a6b7b8; }
+.action-seal { flex: none; border: 1px solid currentColor; color: var(--action-color, #d8bb82); border-radius: 3px; padding: 1px 3px; }
+.boss-entrance {
+  position: absolute; inset: 8% 4% auto auto; z-index: 17; pointer-events: none;
+  display: grid; justify-items: end; padding: 5px 10px 5px 24px;
+  color: #ffdbb8; background: linear-gradient(90deg, transparent, #321a20eb);
+  border-right: 2px solid #ef9779; animation: boss-arrival 980ms ease-out both;
+}
+.boss-entrance span { font-size: 10px; letter-spacing: .24em; }
+.boss-entrance strong { font: bold clamp(15px, 3vw, 29px)/1.35 'STKaiti', 'KaiTi', serif; }
+@keyframes boss-arrival { 0% { opacity: 0; transform: translateX(14px); } 22%, 78% { opacity: 1; transform: none; } 100% { opacity: 0; transform: none; } }
+
+.battle-field { --strike-x: 14px; --strike-y: -2px; --prep-x: -4px; --strike-turn: 0deg; }
+.battle-field.style-guard { --strike-x: 8px; --strike-y: 2px; --prep-x: -2px; --strike-turn: -3deg; }
+.battle-field.style-fire { --strike-x: 4px; --strike-y: -8px; --prep-x: 0px; --strike-turn: 3deg; }
+.battle-field.style-medicine { --strike-x: 2px; --strike-y: -6px; --prep-x: 0px; }
+.battle-field.style-array { --strike-x: 2px; --strike-y: -10px; --prep-x: 0px; --strike-turn: -3deg; }
+.battle-field.style-enemy { --strike-x: -18px; --strike-y: 4px; --prep-x: 5px; }
+.battle-stage .battle-field .fighter.attacking .medallion,
+.battle-stage .battle-field :deep(.td-unit.attacking .unit-art) {
+  animation: battle-strike var(--beat-ms) cubic-bezier(.22,.56,.29,1) both;
+}
+.battle-stage .battle-field .fighter.evading .medallion,
+.battle-stage .battle-field :deep(.td-unit.evading .unit-art) {
+  animation: battle-evade min(var(--beat-ms), 250ms) ease-out;
+}
+@keyframes battle-strike {
+  0% { transform: none; }
+  15% { transform: translateX(var(--prep-x)) scale(.985); }
+  35% { transform: translate(var(--strike-x), var(--strike-y)) rotate(var(--strike-turn)) scale(1.035); }
+  65%, 100% { transform: none; }
+}
+@keyframes battle-evade { 25% { transform: translateY(-7px) scale(.96); opacity: .48; } 100% { transform: none; } }
+.quality-low :is(.boss-entrance, .result-cinematic *) { animation: none; opacity: 1; }
+.quality-low :deep(.td-dust) { display: none; }
+.quality-low .fighter.hurt *, .quality-low :deep(.td-unit.hurt .unit-art), .quality-low :deep(.td-unit.hurt .unit-hitflash),
+.battle-stage.quality-low .battle-field .fighter.evading .medallion, .battle-stage.quality-low .battle-field :deep(.td-unit.evading .unit-art) { animation: none; }
+@container (max-width: 455px) {
+  .battle-stage .stage-arena {
+    --medal: clamp(46px, 21cqw, 78px);
+    --medal-gap: clamp(5px, 2.3cqw, 8px);
+    --enemy-medal: clamp(70px, 36cqw, 132px);
+    --enemy-medal-gap: clamp(6px, 2.5cqw, 10px);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 22px) minmax(0, 39%);
+    gap: 4px;
+  }
+  .battle-stage .team-formation { width: 100%; }
+  .battle-stage .enemy-side, .battle-stage .fighter.enemy { min-width: 0; }
+  .battle-stage .enemy-info { max-width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .boss-entrance, .battle-stage .battle-field .fighter.attacking .medallion, .battle-stage .battle-field .fighter.evading .medallion,
+  .battle-stage .battle-field :deep(.td-unit.attacking .unit-art), .battle-stage .battle-field :deep(.td-unit.evading .unit-art) { animation: none; opacity: 1; }
 }
 </style>

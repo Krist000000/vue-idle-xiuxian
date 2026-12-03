@@ -1,0 +1,260 @@
+import { getEffectiveHeroEquipment } from './buildSystem.js'
+import { getHeroGearEffects } from './heroGear.js'
+import { advancedSkills, advancedEffectText } from './heroAdvancedSkills.js'
+
+// 五主角的修炼轴独立于旧角色等级和账号境界。
+export const HERO_REALMS = [
+  '元婴', '出窍', '化神', '返虚', '合体', '大乘', '渡劫', '仙人', '真仙', '金仙'
+]
+const LEVELS_PER_REALM = 6
+const LAST_LEVEL = HERO_REALMS.length * LEVELS_PER_REALM
+
+export const HEROES = [
+  { id: 'shen-zhaoxue', name: '沈照雪', profession: '御剑师', role: 'vanguard', school: 'sword', gender: 'female', mechanic: '剑痕' },
+  { id: 'zhu-hongling', name: '祝红绫', profession: '火符师', role: 'blade', school: 'fire', gender: 'female', mechanic: '灼烧／引燃' },
+  { id: 'wen-qingheng', name: '闻青蘅', profession: '药师', role: 'herb', school: 'light', gender: 'female', mechanic: '治疗／净化' },
+  { id: 'pei-zhenyue', name: '裴镇岳', profession: '镇岳卫', role: 'shield', school: 'ice', gender: 'male', mechanic: '护盾／反击' },
+  { id: 'xie-guanxing', name: '谢观星', profession: '阵师', role: 'tactician', school: 'dao', gender: 'male', mechanic: '协击／削弱' }
+]
+
+// 首批实装采用现有回合引擎；职业机制可按稳定的技能 ID 单独扩展。
+const EARLY_SKILLS = {
+  'shen-zhaoxue': [
+    ['点寒', 2, { damagePercent: 1.35 }],
+    ['回锋', 3, { damagePercent: 1.05 }],
+    ['穿霜', 4, { damagePercent: 1.48 }]
+  ],
+  'zhu-hongling': [
+    ['朱签', 2, { damagePercent: 0.92 }],
+    ['百灯焚', 3, { damagePercent: 1.12 }],
+    ['封炉', 4, { damagePercent: 0.82 }]
+  ],
+  'wen-qingheng': [
+    ['回春引', 2, { healHealth: 0.23 }],
+    ['净露', 3, { healHealth: 0.1 }],
+    ['续脉散', 4, { healHealth: 0.105 }]
+  ],
+  'pei-zhenyue': [
+    ['立山', 3, { shieldHealth: 0.18 }],
+    ['回岩', 3, { damagePercent: 1.07 }],
+    ['横关', 4, {}]
+  ],
+  'xie-guanxing': [
+    ['落枢', 3, {}],
+    ['封步', 3, {}],
+    ['定衡', 5, {}]
+  ]
+}
+
+export const natalBranches = {
+  'shen-zhaoxue': ['并霜', '归锋'],
+  'zhu-hongling': ['长明', '双芯'],
+  'wen-qingheng': ['深诊', '回露'],
+  'pei-zhenyue': ['厚垒', '护众'],
+  'xie-guanxing': ['守枢', '借法']
+}
+
+const earlyPassives = {
+  'shen-zhaoxue': ['起锋','守鞘','余刃','藏息','断铠','霜痕'],
+  'zhu-hongling': ['描红','火种','惜薪','灯芯','燎铠','刻铜'],
+  'wen-qingheng': ['望诊','积露','辨毒','余香','温服','留方'],
+  'pei-zhenyue': ['立足','留岩','盾沿','稳膝','铁衣','看旗'],
+  'xie-guanxing': ['认星','拾签','测刻','封后','顺盘','余度']
+}
+
+const earlyDescriptions = [
+  ['造成 135% 攻击伤害，命中叠一层剑痕。', '至少两痕可用，造成 105% 攻击伤害，每消耗一痕追加 38%。', '造成 148% 攻击伤害，绕过 35% 护盾；有剑痕时削弱防御。', '首个点寒额外叠一痕。', '两轮未用剑技，下一次点寒增伤 12%。', '回锋消耗四痕时返还一痕。', '回锋命中但未斩杀时，点寒冷却提前一轮。', '穿霜击中护盾时叠一痕。', '穿霜的减防到期时，追加 22% 攻击伤害。'],
+  ['造成 92% 攻击伤害，附加三跳灼烧（每跳 29%）。', '造成 112% 攻击伤害，引燃至多两层灼烧，结算剩余伤害的 90%。', '造成 82% 攻击伤害，附加四跳灼烧（每跳 21%）并抑疗。', '每场首个灼烧多跳一次。', '可引燃灼烧自然结束后，下一轮追加一跳火种（12% 攻击）。', '引燃两层时，百灯焚冷却提前一轮。', '引燃成功后留两跳不可引燃的余焰。', '灼烧对护盾额外消盾 20%，不溢出到气血。', '已有灼烧时，封炉的抑疗延长。'],
+  ['为低于 70% 气血的伤者恢复施法者气血的 23%。', '移除一项持续伤害并回复施法者气血的 10%。', '治疗伤者三跳，每跳回复施法者气血的 10.5%。', '回春引对不高于 35% 气血的目标疗量提高 15%。', '回春引部分溢出治疗转盾。', '净露优先清除剩余伤害最高的持续伤害。', '净露后追加一跳治疗。', '续脉散首跳提前到施法时。', '续脉散末跳有效治疗时，该技能冷却提前一轮。'],
+  ['自身及另一名队友分别获得施法者气血 18%／14% 的护盾。自身破盾时反击（38% 攻击，每两轮至多一次）。', '至少两层岩势可用，造成 107% 攻击伤害，每消耗一层追加 24%。', '为指定队友分担下一次直伤的 32%。', '开战为自身施加 7% 气血护盾。', '自己提供的护盾实际吸收伤害时获得岩势，每轮最多两层。', '回岩命中为自身补 6% 气血护盾。', '破盾后下一次回岩增伤 12%。', '横关分担伤害降低 8%。', '横关优先保护无盾队友。'],
+  ['架阵，下一次队友主动命中后协击，造成 118% 攻击伤害。', '削弱敌人下一击：普通敌人 28%，首领 18%。', '让队友上次使用的主动技能冷却提前一轮。', '首个落枢多保留一轮。', '落枢连续由不同队友触发时缩短其冷却。', '封步对首领额外降低 5% 攻击。', '封步生效时延长已部署的落枢。', '定衡优先选择本战尚未受定衡影响的队友。', '落枢未触发到期时，其冷却提前一轮。']
+]
+
+export function getHeroCombatLoadout(member) {
+  if (!member.heroProgression) return null
+  const skills = new Map(member.skills.map(skill => [skill.id, skill]))
+  const pieces = Object.fromEntries(Object.entries(member.equippedArtifacts || {}).map(([slot, item]) =>
+    [slot, getEffectiveHeroEquipment(item, member.heroProgression.level)]))
+  return {
+    id: member.templateId,
+    branch: member.heroProgression.natalBranch,
+    gear: getHeroGearEffects(member.templateId, pieces),
+    sigils: member.heroProgression.sigils || [],
+    talent: member.heroProgression.talent,
+    actives: (member.equippedSkills || []).map(id => skills.get(id)).filter(skill => skill?.type === 'active'),
+    passives: (member.equippedPassives || []).map(id => skills.get(id)).filter(skill => skill?.type === 'passive').map(skill => skill.name)
+  }
+}
+
+export function syncHeroSkills(member, previousRealm = -1) {
+  const heroIndex = HEROES.findIndex(hero => hero.id === member.templateId)
+  const descriptions = earlyDescriptions[heroIndex]
+  const late = advancedSkills[member.templateId]
+  const all = [...EARLY_SKILLS[member.templateId], ...late.map(([name, cooldown, mode, a, b]) => {
+    const attack = mode.startsWith('sword') || mode.startsWith('fire') || ['guardSpend', 'guardCap'].includes(mode)
+    return [name, cooldown, { mode, a, b, ...(attack ? { damagePercent: a } : {}) }, advancedEffectText[mode](a, b)]
+  })]
+  const progress = member.heroProgression
+  member.skills = all.slice(0, progress.unlockedRealm + 1).map(([name, cooldown, effect, text], tier) => ({
+    id: `${member.templateId}:${tier}`,
+    type: 'active',
+    name,
+    description: text || descriptions[tier],
+    cooldown,
+    effect: { ...effect },
+    category: effect.damagePercent ? 'attack' : effect.healHealth ? 'heal' : effect.shieldHealth ? 'shield' : 'buff',
+    heroTier: tier
+  }))
+  const unlocked = new Set(member.skills.map(skill => skill.id))
+  member.equippedSkills = (member.equippedSkills || []).slice(0, 3).map(id => unlocked.has(id) ? id : null)
+  if (progress.unlockedRealm > previousRealm) {
+    for (const skill of member.skills) {
+      if (skill.heroTier <= previousRealm || member.equippedSkills.includes(skill.id)) continue
+      const free = member.equippedSkills.indexOf(null)
+      if (free >= 0) member.equippedSkills[free] = skill.id
+      else if (member.equippedSkills.length < 3) member.equippedSkills.push(skill.id)
+    }
+  }
+  const allPassives = [...earlyPassives[member.templateId], ...late.flatMap(row => row.slice(-2))]
+  const passives = allPassives.slice(0, 2 * (progress.unlockedRealm + 1)).map((name, index) => {
+    const tier = Math.floor(index / 2)
+    const skill = all[tier][0]
+    const description = tier < 3 ? descriptions[index + 3] : index % 2 === 0
+      ? `「${skill}」的主要效果增强：直伤、协击、治疗或成盾提高 12%；削弱额外 3 个百分点（首领上限 25%）；定向缩短冷却改为两轮。`
+      : `每战第一次施放「${skill}」后，其冷却缩短一轮。`
+    const natalText = ['转生后首个点寒额外叠两痕。', '转生后首个灼烧多跳两次。', '转生后望诊的疗量加成提高至 28%。', '转生后开战护盾提高至 13%。', '转生后首阵额外延长两轮。']
+    return { id: `${member.templateId}:p${index}`, name, type: 'passive', category: 'buff', heroTier: tier,
+      description: description + (index === 0 && progress.natalBranch ? ` ${natalText[heroIndex]}` : '') }
+  })
+  for (const skill of member.skills) {
+    if (skill.heroTier >= 3) skill.passiveNames = late[skill.heroTier - 3].slice(-2)
+  }
+  member.skills.push(...passives)
+  const knownPassiveIds = new Set(passives.map(skill => skill.id))
+  member.equippedPassives = Array.isArray(member.equippedPassives)
+    ? [...new Set(member.equippedPassives)].filter(id => knownPassiveIds.has(id)).slice(0, 4)
+    : passives.slice(0, 4).map(skill => skill.id)
+  for (const skill of passives) {
+    if (member.equippedPassives.length >= 4) break
+    if (skill.heroTier > previousRealm && !member.equippedPassives.includes(skill.id)) member.equippedPassives.push(skill.id)
+  }
+}
+
+export function normalizeHeroProgression(progress) {
+  const level = Math.min(LAST_LEVEL, Math.max(1, Math.floor(Number(progress?.level) || 1)))
+  return {
+    level,
+    unlockedRealm: Math.floor((level - 1) / LEVELS_PER_REALM),
+    experience: Math.min(getHeroLevelExperience(level), Math.max(0, Math.floor(Number(progress?.experience) || 0))),
+    cycle: progress?.cycle === 2 ? 2 : 1,
+    natalBranch: ['left', 'right'].includes(progress?.natalBranch) ? progress.natalBranch : null,
+    sigils: normalizeHeroSigils(progress?.sigils, level, progress?.cycle),
+    talent: level >= 25 && ['origin', 'mastery'].includes(progress?.talent) ? progress.talent : null,
+    highestSkinRealm: progress?.cycle === 2 ? HERO_REALMS.length - 1 : Math.floor((level - 1) / LEVELS_PER_REALM)
+  }
+}
+
+export const heroSigils = {
+  tempo: { name: '息轮', description: '每场首次主动技能冷却缩短一轮。' },
+  force: { name: '穿云', description: '主动直击伤害提高 8%。' },
+  aid: { name: '承露', description: '职业治疗和护盾额度提高 8%。' },
+  opening: { name: '先机', description: '每场开战自身获得 5% 最大气血护盾。' }
+}
+
+export function getHeroSigilSlots(progress) {
+  return progress.cycle === 2 ? 3 : Number(progress.level >= 19) + Number(progress.level >= 31)
+}
+
+export function normalizeHeroSigils(sigils, level, cycle) {
+  return (Array.isArray(sigils) ? [...new Set(sigils)].filter(id => Object.hasOwn(heroSigils, id)) : []).slice(0, getHeroSigilSlots({ level, cycle }))
+}
+
+const STARTER_STATS = [[19, 125, 18, 26], [17, 116, 15, 24], [12, 146, 20, 21], [11, 194, 32, 15], [15, 133, 19, 23]]
+const STAT_KEYS = ['attack', 'health', 'defense', 'speed']
+const GROWTH = [1.08, 1.085, 1.08, 1.035]
+
+export function syncHeroStats(member) {
+  const index = HEROES.findIndex(hero => hero.id === member.templateId)
+  const progress = member.heroProgression
+  member.level = progress.level
+  member.experience = progress.experience
+  member.maxExperience = getHeroLevelExperience(progress.level)
+  member.baseStats = Object.fromEntries(STAT_KEYS.map((key, stat) => [key,
+    Math.round(STARTER_STATS[index][stat] * GROWTH[stat] ** (progress.level - 1))
+  ]))
+}
+
+export function createHeroRoster() {
+  return HEROES.map(hero => {
+    const member = {
+      ...hero,
+      id: `hero:${hero.id}`,
+      templateId: hero.id,
+      schoolName: hero.profession,
+      roleName: hero.profession,
+      description: hero.mechanic,
+      star: 5,
+      equippedArtifacts: {},
+      equippedSkills: [],
+      heroProgression: createHeroProgression()
+    }
+    syncHeroStats(member)
+    syncHeroSkills(member)
+    return member
+  })
+}
+
+export function createHeroProgression() {
+  return { level: 1, experience: 0, unlockedRealm: 0, cycle: 1 }
+}
+
+export function getHeroRealm(progress) {
+  return HERO_REALMS[progress.unlockedRealm]
+}
+
+export function getHeroLevelExperience(level) {
+  return Math.floor(100 * 1.15 ** (level - 1))
+}
+
+// 停在本境末级并允许存满一次经验。超出的修为由调用方留在公共池。
+export function gainHeroExperience(progress, amount) {
+  let remaining = Math.floor(amount)
+  if (!Number.isSafeInteger(remaining) || remaining <= 0) return 0
+  const original = remaining
+  const cap = (progress.unlockedRealm + 1) * LEVELS_PER_REALM
+  while (remaining > 0) {
+    const required = getHeroLevelExperience(progress.level)
+    const applied = Math.min(remaining, required - progress.experience)
+    remaining -= applied
+    progress.experience += applied
+    if (progress.experience < required || progress.level >= cap) break
+    progress.level++
+    progress.experience = 0
+  }
+  return original - remaining
+}
+
+export function breakthroughHero(progress) {
+  if (progress.level !== (progress.unlockedRealm + 1) * LEVELS_PER_REALM
+    || progress.level >= LAST_LEVEL
+    || progress.experience < getHeroLevelExperience(progress.level)) return false
+  progress.unlockedRealm++
+  progress.highestSkinRealm = Math.max(progress.highestSkinRealm || 0, progress.unlockedRealm)
+  progress.level++
+  progress.experience = 0
+  return true
+}
+
+export function ascendGoldenImmortal(progress, branch) {
+  if (progress.level !== LAST_LEVEL || progress.unlockedRealm !== HERO_REALMS.length - 1
+    || progress.experience < getHeroLevelExperience(LAST_LEVEL)
+    || progress.cycle !== 1 || !['left', 'right'].includes(branch)) return false
+  Object.assign(progress, createHeroProgression(), {
+    cycle: 2,
+    natalBranch: branch,
+    sigils: normalizeHeroSigils(progress.sigils, 1, 2),
+    talent: null,
+    highestSkinRealm: HERO_REALMS.length - 1
+  })
+  return true
+}

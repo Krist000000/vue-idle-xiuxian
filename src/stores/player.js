@@ -3,6 +3,7 @@ import { GameDB } from './db'
 import { useAuthStore } from './auth'
 import { pillRecipes, tryCreatePill, calculatePillEffect, pillGrades } from '../plugins/pills'
 import { encryptData, decryptData, validateData, recompressBlob, toLocalBlob } from '../plugins/crypto'
+import { encryptSaveAsync, compressEncryptSaveAsync, decryptToStringAsync, decryptSaveMetaAsync } from '../utils/saveCrypto'
 import { getRealmName, getRealmLength } from '../plugins/realm'
 import { getAffixesForSlot, getActiveSetBonuses, applySetBonusStats, calculateEquipmentScore, calculateBuildStrength, calculateTotalBuild, migrateEquipmentFields } from '../plugins/buildSystem'
 import { craftCurrencies, applyCraftCurrency, disassembleCurrencyRewards, getCraftCost } from '../plugins/craftCurrency'
@@ -34,6 +35,11 @@ import {
   SKIN_SHOP_CONFIG, rollSkinShopItems, getSkinShopRefreshCost,
   BOSS_TICKET_SHOP_CONFIG, rollBossTicketShopItems } from '../plugins/shopConfig'
 import { getPhaseByLevel } from '../plugins/cultivationSystem'
+import { HEROES, ascendGoldenImmortal, breakthroughHero, createHeroRoster, gainHeroExperience, getHeroRealm, getHeroSigilSlots, heroSigils, normalizeHeroProgression, syncHeroSkills, syncHeroStats } from '../plugins/heroProgression'
+import { getHeroSkinLimit } from '../plugins/heroArt'
+import { getHeroBoss, heroBosses } from '../plugins/heroBosses'
+import { scoreHeroGear } from '../plugins/heroEquipment'
+import { heroGear } from '../plugins/heroGear'
 
 // 装备出售/分解相关常量
 // 出售折价率：出售价 = max(1, round(装备评分 * SELL_DISCOUNT_RATE)) 灵石
@@ -104,6 +110,9 @@ export function computePetMultiplier(pet) {
 
 // 云同步节流计时器（模块级，不进入存档）
 let cloudSyncTimer = null
+// 上次自动云同步的墙钟时间：自动同步最小间隔（默认 60s）
+let lastAutoCloudSyncAt = 0
+const AUTO_CLOUD_SYNC_MIN_INTERVAL = 60000
 
 // 多字段保护：判断本地存档是否在关键进度上显著领先云端，从而拒绝云端覆盖。
 // 修复历史缺陷：旧版 migrate 只看 cultivationPool 一个字段，玩家下午炼丹/打装备/升灵宠
@@ -186,6 +195,10 @@ export const usePlayerStore = defineStore('player', {
     // 击杀BOSS时若玩家有出战灵宠(activePet)，1s 后从另一侧弹出该灵宠立绘
     // 灵宠未设置则用原立绘(0)；键使用 pet.templateId（与 getPetTemplateId 一致）
     petKillSkins: JSON.parse(localStorage.getItem('petKillSkins') || '{}'),
+    // 存档时间戳 / 战力快照：必须在 state 中声明，否则 Pinia 的 $state 不包含它们，
+    // 导致写盘与云同步的 payload 缺少 _saveTime（历史上表现为云同步一直跳过上传）。
+    _saveTime: 0,
+    _teamPower: 0,
     // 灵宠系统
     activePet: null, // 当前出战的灵宠
     _petNaturalSnapshot: null, // 出战灵宠前的自然属性快照（用于精确还原，避免重复叠加）
@@ -212,7 +225,6 @@ export const usePlayerStore = defineStore('player', {
     spiritRate: 1, // 灵力获取倍率
     currentSlot: null, // 当前手动选择的存档槽位
     autoSaveSlot: null, // 自动保存槽位（null表示使用临时自动保存位置）
-    lastSpiritUpdate: Date.now(), // 上次灵力更新时间
     luck: 1, // 幸运值
     cultivationRate: 1, // 修炼速率
     herbRate: 1, // 灵草获取倍率
@@ -439,26 +451,11 @@ export const usePlayerStore = defineStore('player', {
     gachaFourStarPity: 0,
     // 灵宠池仙品保底计数器（跨十连累计，连续 5 次十连未出仙品则第 5 次必出）
     petGachaPity: 0,
-    // 挂机探索状态
-    idleExploration: {
-      isActive: false,
-      zoneId: null,
-      difficultyKey: null,
-      startTime: 0,
-      duration: 0, // 总时长(ms)
-      encounterCount: 0,
-      lastEncounterTime: 0,
-      logs: [],
-      stats: {
-        victories: 0,
-        defeats: 0,
-        rewards: 0,
-        spiritStones: 0,
-        itemsFound: 0
-      }
-    },
     // 宗门系统
-    sectMembers: [], // 宗门成员列表（最多100人）
+    sectMembers: [],
+    heroRosterVersion: 0,
+    legacySectArchive: null,
+    secondCycleUnlocked: false,
     teamMembers: [], // 当前出战队伍（最多3人）
     maxSectSize: 100,
     maxTeamSize: 3,
@@ -572,8 +569,25 @@ export const usePlayerStore = defineStore('player', {
       try {
         const savedData = await GameDB.getData('playerData')
         if (savedData) {
-          const decryptedData = decryptData(savedData)
+          // 解密放到 Worker：大存档 AES 解密约 200~700ms，启动阶段放主线程会明显白屏卡顿
+          const decryptedJson = await decryptToStringAsync(savedData)
+          let decryptedData = null
+          try {
+            decryptedData = decryptedJson ? JSON.parse(decryptedJson) : null
+          } catch (e) {
+            console.error('存档 JSON 解析失败:', e)
+          }
           if (decryptedData && validateData(decryptedData)) {
+            // 旧挂机会话与灵力计时不再继承；已到账的属性和物品照常加载。
+            delete decryptedData.idleExploration
+            delete decryptedData.lastSpiritUpdate
+            if (Array.isArray(decryptedData.activePillBuffs)) {
+              const idlePillIds = new Set(decryptedData.activePillBuffs.filter(buff => buff?.idleOnly).map(buff => buff.pillId))
+              decryptedData.activePillBuffs = decryptedData.activePillBuffs.filter(buff => !buff?.idleOnly)
+              if (Array.isArray(decryptedData.pillEffects)) {
+                decryptedData.pillEffects = decryptedData.pillEffects.filter(effect => !idlePillIds.has(effect?.pillId))
+              }
+            }
             Object.assign(this.$state, decryptedData)
             // 迁移：清理历史脏数据——经验/修为必须为整数。
             // 早期版本 cultivate() 中 gained = amount * bonus（悟道丹 expGain 加成是小数），
@@ -605,6 +619,12 @@ export const usePlayerStore = defineStore('player', {
               // 检测非新格式({school}_{role}_N)的老技能，按角色 skillSchool+role 重新分配新技能
               for (const m of this.sectMembers) {
                 if (!m) continue
+                if (HEROES.some(hero => hero.id === m.templateId)) {
+                  m.heroProgression = normalizeHeroProgression(m.heroProgression)
+                  syncHeroStats(m)
+                  syncHeroSkills(m, m.heroProgression.unlockedRealm)
+                  continue
+                }
                 const memberSchool = m.skillSchool || m.school || 'sword'
                 const memberRole = m.role || 'vanguard'
                 const NEW_SKILL_ID_PATTERN = new RegExp(`^${memberSchool}_${memberRole}_\\d+$`)
@@ -889,9 +909,84 @@ export const usePlayerStore = defineStore('player', {
       this.cultivationRate = 1
       this.herbRate = 1
       this.alchemyRate = 1
-      this.spiritStones = 0
+      this.spiritStones = 500
       this.petEssence = 0
+      this.sectMembers = createHeroRoster()
+      this.teamMembers = [this.sectMembers[0].id, this.sectMembers[2].id, this.sectMembers[3].id]
+      this.heroRosterVersion = 1
       this.isNewPlayer = false
+    },
+    upgradeHeroRoster() {
+      if (this.heroRosterVersion) return { success: false, message: '五主角阵容已启用' }
+      const legacy = this.sectMembers.filter(Boolean)
+      const roster = createHeroRoster()
+      // 备份旧人物与阵容；解绑后的装备和灵宠进入现有背包，不改变物品 ID。
+      this.legacySectArchive = JSON.parse(JSON.stringify({ members: legacy, team: this.teamMembers }))
+      const key = item => item.type === 'pet' ? `pet:${item.uid ?? item.id}` : `item:${item.id}`
+      const owned = new Set(this.items.filter(Boolean).map(key))
+      for (const member of legacy) {
+        const gear = [...Object.values(member.equippedArtifacts || {}), member.equippedPet]
+        for (const item of gear) {
+          if (!item || owned.has(key(item))) continue
+          this.items.push(item)
+          owned.add(key(item))
+        }
+      }
+      this.sectMembers = roster
+      this.teamMembers = [roster[0].id, roster[2].id, roster[3].id]
+      this.heroRosterVersion = 1
+      this.spiritStones = Math.max(500, this.spiritStones)
+      this.queueSave()
+      return { success: true, message: '已启用五主角，旧阵容已归档，穿戴装备和灵宠已返还。' }
+    },
+    transcendHero(memberId, branch) {
+      const member = this.sectMembers.find(entry => entry.id === memberId)
+      if (!member?.heroProgression || !ascendGoldenImmortal(member.heroProgression, branch)) {
+        return { success: false, message: '须金仙圆满并选择本命分支' }
+      }
+      this.secondCycleUnlocked = true
+      syncHeroStats(member)
+      syncHeroSkills(member)
+      this.queueSave()
+      return { success: true, message: `${member.name}已转生至二周目·元婴` }
+    },
+    setHeroSkin(memberId, skin) {
+      const member = this.sectMembers.find(entry => entry.id === memberId)
+      if (!member?.heroProgression || !Number.isInteger(skin) || skin < 0 || skin > getHeroSkinLimit(member)) return false
+      member.heroSkin = skin
+      this.queueSave()
+      return true
+    },
+    toggleHeroPassive(memberId, skillId) {
+      const member = this.sectMembers.find(entry => entry.id === memberId)
+      if (!member?.heroProgression || !member.skills.some(skill => skill.id === skillId && skill.type === 'passive')) {
+        return { success: false, message: '尚未解锁该被动' }
+      }
+      const equipped = member.equippedPassives ||= []
+      const index = equipped.indexOf(skillId)
+      if (index >= 0) equipped.splice(index, 1)
+      else if (equipped.length < 4) equipped.push(skillId)
+      else return { success: false, message: '被动已装满，请先卸下一项' }
+      this.queueSave()
+      return { success: true, message: index >= 0 ? '已卸下被动' : '已装配被动' }
+    },
+    toggleHeroSigil(memberId, id) {
+      const progress = this.sectMembers.find(member => member.id === memberId)?.heroProgression
+      if (!progress || !Object.hasOwn(heroSigils, id)) return { success: false, message: '符印不存在' }
+      const equipped = progress.sigils ||= []
+      const index = equipped.indexOf(id)
+      if (index >= 0) equipped.splice(index, 1)
+      else if (equipped.length < getHeroSigilSlots(progress)) equipped.push(id)
+      else return { success: false, message: '没有空余符印槽' }
+      this.queueSave()
+      return { success: true, message: index >= 0 ? '已卸下符印' : '已装配符印' }
+    },
+    setHeroTalent(memberId, id) {
+      const progress = this.sectMembers.find(member => member.id === memberId)?.heroProgression
+      if (!progress || progress.level < 25 || !['origin', 'mastery'].includes(id)) return { success: false, message: '合体境解锁职业天赋' }
+      progress.talent = id
+      this.queueSave()
+      return { success: true, message: '已选择职业天赋' }
     },
     // 切换暗黑模式
     toggle() {
@@ -915,27 +1010,12 @@ export const usePlayerStore = defineStore('player', {
       if (Array.isArray(this.activePillBuffs)) {
         this.activePillBuffs = this.activePillBuffs.filter(b => !b.expiresAt || b.expiresAt > now)
       }
-      // 2. 限制挂机日志长度：战斗日志在长挂机中会无限增长，仅保留最近 30 条
-      if (this.idleExploration && Array.isArray(this.idleExploration.logs) && this.idleExploration.logs.length > 30) {
-        this.idleExploration.logs = this.idleExploration.logs.slice(-30)
-      }
-      // 2.1 挂机运行态瘦身：runStats/roundDetails/encounter 是战斗运行时态，存档保留纯属冗余
-      //     重载后由 startIdle 重新构建，不保留任何挂机中状态（防止"继续挂机"逻辑误用旧快照）
-      if (this.idleExploration && typeof this.idleExploration === 'object') {
-        delete this.idleExploration.runStats
-        delete this.idleExploration.roundDetails
-        delete this.idleExploration.encounter
-        delete this.idleExploration.lastRoundResult
-      }
-      // 2.2 限制各类历史/日志数组长度，防止无限增长
+      // 2. 限制各类历史/日志数组长度，防止无限增长
       const MAX_ARRAY_LEN = 100
       const arrayFieldsToTrim = ['killLog', 'bossKillLog', 'dropLog', 'eventLog', 'battleLog', 'cultivationLog', 'refineLog']
       arrayFieldsToTrim.forEach(field => {
         if (Array.isArray(this[field]) && this[field].length > MAX_ARRAY_LEN) {
           this[field] = this[field].slice(-MAX_ARRAY_LEN)
-        }
-        if (this.idleExploration && Array.isArray(this.idleExploration[field]) && this.idleExploration[field].length > MAX_ARRAY_LEN) {
-          this.idleExploration[field] = this.idleExploration[field].slice(-MAX_ARRAY_LEN)
         }
       })
       // 3. sectMembers 临时战斗态瘦身：currentHealth/currentSp/tempBuffs 是战斗运行时态，
@@ -972,23 +1052,8 @@ export const usePlayerStore = defineStore('player', {
       if (this.bossTicketShopState && Array.isArray(this.bossTicketShopState.items)) {
         delete this.bossTicketShopState.items
       }
-      // 5. 存档体积诊断：定位体积超限的根因字段（仅在原始体积 > 1MB 时输出）
-      //    帮助发现持续增长但未清理的冗余字段
-      try {
-        const rawSize = new Blob([JSON.stringify(this.$state)]).size
-        if (rawSize > 1024 * 1024) {
-          const fieldSizes = {}
-          for (const key of Object.keys(this.$state)) {
-            try {
-              fieldSizes[key] = new Blob([JSON.stringify(this.$state[key])]).size
-            } catch (_) { /* 忽略序列化失败的字段 */ }
-          }
-          // 按体积降序输出 top 5 字段
-          const top5 = Object.entries(fieldSizes).sort((a, b) => b[1] - a[1]).slice(0, 5)
-          console.log('[trimSaveState] 存档体积分布 top5:',
-            top5.map(([k, v]) => `${k}:${(v / 1024).toFixed(0)}KB`).join(' '))
-        }
-      } catch (_) { /* 诊断失败不影响保存 */ }
+      // 5. 存档体积诊断已移除：旧实现每次保存都会额外 JSON.stringify 整个 $state 与每个字段，
+      //    大存档下相当于凭空多出数百毫秒主线程开销。需要排查体积时请使用 dev 下 saveData 的体积日志。
     },
     // 保存数据到IndexedDB
     async saveData() {
@@ -1021,18 +1086,16 @@ export const usePlayerStore = defineStore('player', {
         this._teamPower = this._snapshotTeamPower()
         // 修剪存档体积：清理过期 buff 与过长日志，防止存档膨胀超限
         this.trimSaveState()
-        const encryptedData = encryptData(this.$state)
+        // 只序列化一次：旧实现 encryptData + 两处体积诊断会重复 JSON.stringify 3~4 次，
+        // 大存档（数 MB）时这些同步序列化本身就足以造成明显卡顿
+        const json = JSON.stringify(this.$state)
+        // AES 放到 Worker 执行：crypto-js 是纯 JS，3MB 存档约 200~300ms，8MB 可达 0.7s+
+        // 放到 Worker 后主线程不再因自动存档掉帧；Worker 不可用时自动回退同步加密
+        const encryptedData = await encryptSaveAsync(json)
         if (encryptedData) {
-          // 存档体积诊断：帮助定位"存档容易超限"的根因（哪些字段占体积）
-          // 仅在 dev 模式或体积接近上限时输出，避免污染生产日志
-          try {
-            const rawSize = new Blob([JSON.stringify(this.$state)]).size
-            const encSize = encryptedData.length
-            const KB = 1024
-            if (rawSize > 1024 * KB || import.meta.env?.DEV) {
-              console.log(`[saveData] 存档体积：原始 ${(rawSize / KB).toFixed(1)}KB → 密文 ${(encSize / KB).toFixed(1)}KB`)
-            }
-          } catch { /* 诊断日志失败不影响保存 */ }
+          if (import.meta.env?.DEV) {
+            console.log(`[saveData] 存档体积：原始 ${(json.length / 1024).toFixed(1)}KB → 密文 ${(encryptedData.length / 1024).toFixed(1)}KB`)
+          }
           try {
             await GameDB.setData('playerData', encryptedData)
             this.lastSaveTime = Date.now()
@@ -1122,7 +1185,9 @@ export const usePlayerStore = defineStore('player', {
     },
     // 上传单槽到云端：抛出带原因的 Error（对齐 fetchCloudSaves 模式）+ 重试 + 超时 + 体积预检
     // 修复：原实现吞掉所有错误返回 false，导致 syncToCloud 假成功、用户无法定位失败原因
-    async pushSlotToCloud(slot, encryptedBlob, updatedAt) {
+    // options.precompressed=true 表示调用方已自行完成 gzip+加密（如自动同步），跳过重复的
+    // 解密→压缩→加密链路，避免大存档上传时出现 0.5s 以上的主线程停顿
+    async pushSlotToCloud(slot, encryptedBlob, updatedAt, { precompressed = false } = {}) {
       const auth = useAuthStore()
       if (!auth.isLoggedIn) throw new Error('请先登录后再上传存档')
       // 开发者模式仅用本地存档、无真实账号 token，不支持云同步（与 fetchCloudSaves 一致）
@@ -1136,7 +1201,7 @@ export const usePlayerStore = defineStore('player', {
       // 注意 encryptData 产物是 AES 密文（高熵，gzip 压不动），所以 recompressBlob 会先解密出
       // 明文 JSON、压缩、再加密——真正大幅瘦身在“明文 JSON”这一步（materials 等重复数据 8-12 倍压缩）。
       // 7-8MB 明文经 gzip 可降到 <1MB，既解决“境外服务器上传卡顿”，也满足“上传容量只有 3MB”的硬性限制。
-      const payloadData = await recompressBlob(encryptedBlob)
+      const payloadData = precompressed ? encryptedBlob : await recompressBlob(encryptedBlob)
       // 体积预检：以“压缩后真实上行体积”为准，对齐“上传容量只有 3MB”的平台/后端限制。
       // 正常存档压缩后远低于 3MB，此处仅作兜底；若压缩失败（环境不支持）导致仍超 3MB 则明确报错，
       // 而不是把超大 body 发到境外服务器后神秘失败。
@@ -1222,16 +1287,22 @@ export const usePlayerStore = defineStore('player', {
         throw e
       }
     },
-    // 保存后节流自动云同步：上传活动档(0) + 当前手动槽位
+    // 保存后节流自动云同步：上传活动档(0)
+    // 性能：自动同步至少间隔 60s。旧实现每次本地保存（挂机时约每 10s）都会触发一次
+    // 加密→解密→gzip→再加密的完整链路，大存档下等于每 10 秒卡一次；本地 IndexedDB
+    // 已是唯一可信源，云端仅作备份，没必要如此高频。
     _scheduleCloudSync() {
       const auth = useAuthStore()
       if (!auth.isLoggedIn) return
       if (cloudSyncTimer) return
+      const elapsed = Date.now() - lastAutoCloudSyncAt
+      const delay = Math.max(3000, AUTO_CLOUD_SYNC_MIN_INTERVAL - elapsed)
       cloudSyncTimer = setTimeout(() => {
         cloudSyncTimer = null
+        lastAutoCloudSyncAt = Date.now()
         // 自动后台同步：静默吞错（状态已写入 cloudSyncStatus，不弹窗打扰用户）
         this.syncToCloud().catch(() => {})
-      }, 3000)
+      }, delay)
     },
     // 云存档体积优化：剔除运行时临时态、UI 偏好、同步状态等无需上传到云端的字段。
     // 这些字段：①登录/启动时可重建（如 gifts、cloudSyncStatus）②本质是设备级偏好（已存 localStorage），
@@ -1261,14 +1332,6 @@ export const usePlayerStore = defineStore('player', {
       delete payload.fxQuality // 设备级特效档位偏好（已存 localStorage）
       // 3. 临时快照/死字段
       delete payload._petNaturalSnapshot
-      // 4. idleExploration 中的运行时态：保留 zoneId/difficultyKey/startTime/duration（断线续挂需要），
-      //    剔除 logs（恒为空数组死字段）和 stats（本次挂机累计统计，重载后会重建）
-      if (payload.idleExploration) {
-        const ie = { ...payload.idleExploration }
-        delete ie.logs
-        delete ie.stats
-        payload.idleExploration = ie
-      }
       // 5. 商店可重建 items：黑市/皮肤/BOSS券商店的商品列表由 rollXxx 生成，
       //    登录后访问商店时自动重新刷新（items 为空或超 24h 自动刷新），无需上传云端。
       //    仅保留当日计数（refreshCount/refreshResetDay）和刷新时间戳。
@@ -1319,22 +1382,26 @@ export const usePlayerStore = defineStore('player', {
       try {
         // 体积优化：上传精简版存档，剔除运行时态/UI偏好/同步状态等无需云端保存的字段
         const payload = this._buildCloudPayload()
-        const blob = encryptData(payload)
-        const mainDecoded = blob ? decryptData(blob) : null
-        const mainTime = (typeof mainDecoded?._saveTime === 'number' && mainDecoded._saveTime > 0)
-          ? mainDecoded._saveTime
+        // 时间戳直接从内存 payload 读取：旧实现为了拿 _saveTime，先 AES 加密再 AES 解密
+        // 整个存档（大存档下约 0.5s 主线程），纯属浪费
+        const mainTime = (typeof payload._saveTime === 'number' && payload._saveTime > 0)
+          ? payload._saveTime
           : 0
-        if (blob) {
-          // 时间戳无效时跳过上传：避免后端用 Date.now() 兜底导致云端拿到"新时间戳+旧数据"
-          if (mainTime > 0) {
+        if (mainTime > 0) {
+          // 压缩 + 加密在 Worker 中完成，且只序列化一次
+          const json = JSON.stringify(payload)
+          const compressedBlob = await compressEncryptSaveAsync(json)
+          if (compressedBlob) {
             try {
-              await this.pushSlotToCloud(0, blob, mainTime)
+              await this.pushSlotToCloud(0, compressedBlob, mainTime, { precompressed: true })
             } catch (e) {
               failures.push(`当前存档：${e.message}`)
             }
           } else {
-            console.warn('[syncToCloud] 当前存档无有效 _saveTime，跳过本次上传避免污染云端时间戳')
+            failures.push('当前存档：加密失败')
           }
+        } else {
+          console.warn('[syncToCloud] 当前存档无有效 _saveTime，跳过本次上传避免污染云端时间戳')
         }
         // 仅上传当前活动档（slot 0，即正在玩的进度），不再自动上传 currentSlot 指向的独立槽位
         // 用户要求：上传云端仅上传当前所选择的存档槽（活动档即为当前进度）
@@ -1588,14 +1655,15 @@ export const usePlayerStore = defineStore('player', {
         const encryptedData = await GameDB.getData(slotKey)
         if (encryptedData) {
           try {
-            const decryptedData = decryptData(encryptedData)
+            const meta = await decryptSaveMetaAsync(encryptedData)
+            if (!meta) throw new Error('解密失败')
             slots.push({
               slot: i,
-              name: decryptedData?.name || `修士${i}`,
-              level: decryptedData?.level || 1,
-              realm: decryptedData?.realm || '未知',
-              teamPower: decryptedData?._teamPower || 0,
-              saveTime: decryptedData?._saveTime || null
+              name: meta.name || `修士${i}`,
+              level: meta.level || 1,
+              realm: meta.realm || '未知',
+              teamPower: meta.teamPower || 0,
+              saveTime: meta.saveTime || null
             })
           } catch {
             slots.push({ slot: i, name: '存档损坏', level: 0, realm: '未知', teamPower: 0, saveTime: null })
@@ -1692,24 +1760,6 @@ export const usePlayerStore = defineStore('player', {
       this.spirit += amount * this.spiritRate
       this.spirit = Math.min(this.spirit, this.maxSpirit)
       this.queueSave()
-    },
-    // 恢复灵力（2小时回满上限）
-    // 注意：旧版本会在此处根据离线时长被动白送修为到公共池（passiveCultRate），
-    // 该"离线挂机收益"与当前主动挂机探索（useIdleSystem）流程脱节，且会干扰修为池数值，
-    // 已移除。修为只应来自主动挂机探索/挑战/分配等显式行为。灵力回复保留，
-    // 因灵力计入战斗属性（spiritDamage = spirit × 0.1），删除会削弱登录后战斗力。
-    regenerateSpirit() {
-      const now = Date.now()
-      const elapsedMs = now - (this.lastSpiritUpdate || now)
-      // 2小时 = 7200000ms 回满 maxSpirit
-      const regenRate = this.maxSpirit / 7200000 // 每毫秒恢复量
-      const recovered = elapsedMs * regenRate * this.spiritRate
-      if (recovered > 0) {
-        this.spirit = Math.min(this.maxSpirit, this.spirit + recovered)
-        this.lastSpiritUpdate = now
-        this.queueSave()
-      }
-      return recovered
     },
     // 修炼增加修为
     cultivate(amount) {
@@ -3089,8 +3139,9 @@ export const usePlayerStore = defineStore('player', {
     // 按星级定价：3星 5万/张、4星 10万/张、5星 20万/张
     // 返回所有 50 个人物的兑换目录，供商店下拉菜单使用
     getCharacterTicketCatalog() {
-      return characterList.map(c => {
-        const ticketDef = CHARACTER_BOSS_TICKETS[c.id]
+      const catalog = this.heroRosterVersion ? heroBosses : characterList
+      return catalog.map(c => {
+        const ticketDef = c.ticket || CHARACTER_BOSS_TICKETS[c.id]
         const price = c.star === 5 ? 200000 : (c.star === 4 ? 100000 : 50000)
         const owned = ticketDef ? this.countMaterial('boss_ticket', ticketDef.id) : 0
         return {
@@ -3108,9 +3159,9 @@ export const usePlayerStore = defineStore('player', {
     },
     // 兑换指定人物挑战券（购买 1 张）
     buyCharacterTicket(characterId) {
-      const char = characterList.find(c => c.id === characterId)
+      const char = this.heroRosterVersion ? getHeroBoss(characterId) : characterList.find(c => c.id === characterId)
       if (!char) return { success: false, message: '人物不存在' }
-      const ticketDef = CHARACTER_BOSS_TICKETS[characterId]
+      const ticketDef = char.ticket || CHARACTER_BOSS_TICKETS[characterId]
       if (!ticketDef) return { success: false, message: '该角色未配置挑战券' }
       const price = char.star === 5 ? 200000 : (char.star === 4 ? 100000 : 50000)
       if (this.spiritStones < price) {
@@ -3474,51 +3525,6 @@ export const usePlayerStore = defineStore('player', {
       return this.artifactBonuses[type] || 1
     },
     // 开始挂机探索
-    startIdleExploration(zoneId, difficultyKey, durationMinutes) {
-      this.idleExploration = {
-        isActive: true,
-        zoneId,
-        difficultyKey,
-        startTime: Date.now(),
-        duration: durationMinutes * 60 * 1000,
-        encounterCount: 0,
-        lastEncounterTime: Date.now(),
-        logs: [],
-        stats: {
-          victories: 0,
-          defeats: 0,
-          rewards: 0,
-          spiritStones: 0,
-          itemsFound: 0
-        }
-      }
-      this.queueSave()
-    },
-    // 更新挂机探索状态
-    updateIdleExploration(data) {
-      if (!this.idleExploration.isActive) return
-      this.idleExploration = {
-        ...this.idleExploration,
-        ...data
-      }
-      this.queueSave()
-    },
-    // 停止挂机探索
-    stopIdleExploration() {
-      this.idleExploration.isActive = false
-      this.queueSave()
-    },
-    // 获取挂机剩余时间
-    getIdleRemainingTime() {
-      if (!this.idleExploration.isActive) return 0
-      const elapsed = Date.now() - this.idleExploration.startTime
-      return Math.max(0, this.idleExploration.duration - elapsed)
-    },
-    // 检查挂机是否完成
-    isIdleExplorationComplete() {
-      if (!this.idleExploration.isActive) return true
-      return Date.now() - this.idleExploration.startTime >= this.idleExploration.duration
-    },
     // 获得丹方残页
     gainPillFragment(recipeId) {
       if (!this.pillFragments[recipeId]) {
@@ -4095,6 +4101,7 @@ export const usePlayerStore = defineStore('player', {
     // === 宗门系统 ===
     // 添加宗门成员
     addSectMember(character) {
+      if (this.heroRosterVersion) return { success: false, message: '五位主角已固定入队' }
       if (!this.sectMembers) this.sectMembers = []
       if (this.sectMembers.length >= this.maxSectSize) {
         return { success: false, message: `宗门已满（上限${this.maxSectSize}人）` }
@@ -4144,6 +4151,14 @@ export const usePlayerStore = defineStore('player', {
     breakThroughCharacter(memberId) {
       const member = this.sectMembers.find(m => m.id === memberId)
       if (!member) return { success: false, message: '成员不存在' }
+      if (member.heroProgression) {
+        const previous = member.heroProgression.unlockedRealm
+        if (!breakthroughHero(member.heroProgression)) return { success: false, message: '尚未修满本境，或已达金仙' }
+        syncHeroStats(member)
+        syncHeroSkills(member, previous)
+        this.queueSave()
+        return { success: true, message: `已突破至${getHeroRealm(member.heroProgression)}` }
+      }
       if ((member.breakThrough || 0) >= 5) {
         return { success: false, message: '已突破至最高境界（5/5）' }
       }
@@ -4248,6 +4263,7 @@ export const usePlayerStore = defineStore('player', {
       const index = this.sectMembers.findIndex(m => m.id === memberId)
       if (index === -1) return { success: false, message: '成员不存在' }
       const member = this.sectMembers[index]
+      if (member.heroProgression) return { success: false, message: '主角不可移出宗门，可调整出战阵容' }
       this.sectMembers.splice(index, 1)
       this.teamMembers = this.teamMembers.filter(id => id !== memberId)
       this.queueSave()
@@ -4311,6 +4327,7 @@ export const usePlayerStore = defineStore('player', {
     // 让 build 更忠实反映"能造成多少伤害/能扛多久"，而非"堆了多少词条"。
     getCharacterBuildStrength(character) {
       if (!character) return 0
+      if (character.heroProgression) return Math.round(scoreHeroGear(character, computePetMultiplier))
       const effStats = getEffectiveBaseStats(character)
       const ts = character.talentStats || {}
       // 主属性权重提高：attack 从 5→8、health 从 0.5→0.8、defense 从 3→5、speed 从 8→12
@@ -4430,6 +4447,11 @@ export const usePlayerStore = defineStore('player', {
     addCharacterExperience(memberId, amount) {
       const member = this.sectMembers.find(m => m.id === memberId)
       if (!member) return { success: false, message: '成员不存在' }
+      if (member.heroProgression) {
+        const added = gainHeroExperience(member.heroProgression, amount)
+        syncHeroStats(member)
+        return { success: added > 0, message: added ? `获得${added}经验` : '本境修为已满' }
+      }
       member.experience += amount
       let result = { success: true, message: `获得${amount}经验` }
       while (member.experience >= member.maxExperience) {
@@ -4459,6 +4481,14 @@ export const usePlayerStore = defineStore('player', {
       const member = this.sectMembers.find(m => m.id === memberId)
       if (!member) {
         return { success: false, message: '成员不存在' }
+      }
+      if (member.heroProgression) {
+        const added = gainHeroExperience(member.heroProgression, numAmount)
+        if (!added) return { success: false, message: '本境修为已满' }
+        this.cultivationPool -= added
+        syncHeroStats(member)
+        this.queueSave()
+        return { success: true, message: `已分配 ${added} 修为` }
       }
       if (!member.level) member.level = 1
       if (!member.experience) member.experience = 0
@@ -4786,23 +4816,31 @@ export const usePlayerStore = defineStore('player', {
         }
       })
       for (const slot of slots) {
+        const current = member.equippedArtifacts[slot]
+        const profession = member.heroProgression && heroGear.find(set => set.hero === member.templateId)
+        if (current?.locked || (current && profession && (current.setId === profession.id || current.legendaryEffect === profession.legendary.id))) continue
         const candidates = this.items.filter(i => {
-          if (!i.slot || i.type === 'pet') return false
+          if (!i?.slot || i.type === 'pet') return false
           if (i.slot !== slot) return false
           if (equippedIds.has(i.id)) return false
-          if (i.requiredRealm && member.level < i.requiredRealm) return false
           return true
         })
         if (candidates.length === 0) continue
-        candidates.sort((a, b) => {
-          const scoreA = a.score || calculateEquipmentScore(a) || 0
-          const scoreB = b.score || calculateEquipmentScore(b) || 0
-          return scoreB - scoreA
-        })
-        const best = candidates[0]
-        if (member.equippedArtifacts[slot]) {
-          this.items.push(member.equippedArtifacts[slot])
-          equippedIds.delete(member.equippedArtifacts[slot].id)
+        const score = item => member.heroProgression
+          ? scoreHeroGear({ ...member, equippedArtifacts: { ...member.equippedArtifacts, [slot]: item } }, computePetMultiplier)
+          : item.score || calculateEquipmentScore(item) || 0
+        let best = null
+        let bestScore = current ? score(current) : -Infinity
+        for (const candidate of candidates) {
+          const candidateScore = score(candidate)
+          if (candidateScore <= bestScore) continue
+          best = candidate
+          bestScore = candidateScore
+        }
+        if (!best) continue
+        if (current) {
+          this.items.push(current)
+          equippedIds.delete(current.id)
         }
         const itemIndex = this.items.findIndex(i => i.id === best.id)
         if (itemIndex !== -1) this.items.splice(itemIndex, 1)

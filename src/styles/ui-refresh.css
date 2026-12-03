@@ -1,0 +1,687 @@
+/* =========================================================================
+   修仙问道 · 视觉与性能升级层（在 theme.css 之后加载）
+   - 统一的设计语言：墨色底 / 鎏金主色 / 青玉点缀 / 宋体正文 + 手写体标题
+   - 只在 html.dark 下覆盖游戏内视觉，避免影响 StartScreen 等独立页面
+   - 性能：中低特效档关闭常驻 backdrop-filter 与高频装饰动画
+   ========================================================================= */
+
+:root {
+  --ui-ink-900: #07090d;
+  --ui-ink-800: #0b0f16;
+  --ui-ink-700: #111722;
+  --ui-ink-600: #182131;
+  --ui-panel: rgba(17, 22, 31, 0.9);
+  --ui-panel-strong: rgba(12, 16, 23, 0.96);
+  --ui-gold-100: #f6e7c1;
+  --ui-gold-200: #e9cf95;
+  --ui-gold-300: #d9b56a;
+  --ui-gold-400: #c39a4b;
+  --ui-gold-500: #9a7434;
+  --ui-jade: #7cd3a8;
+  --ui-jade-dim: #4f9d7a;
+  --ui-azure: #7fb6e8;
+  --ui-cinnabar: #e0756b;
+  --ui-text-1: #f6edda;
+  --ui-text-2: #d8cfba;
+  --ui-text-3: #b3aa95;
+  --ui-line: rgba(201, 168, 94, 0.18);
+  --ui-line-strong: rgba(218, 185, 110, 0.36);
+  --ui-radius-sm: 10px;
+  --ui-radius-md: 14px;
+  --ui-radius-lg: 18px;
+  --ui-shadow-panel: 0 24px 60px -34px rgba(0, 0, 0, 0.95), inset 0 1px 0 rgba(255, 255, 255, 0.045);
+  --ui-shadow-gold: 0 0 0 1px rgba(233, 207, 149, 0.18), 0 12px 32px -18px rgba(195, 154, 75, 0.55);
+  --ui-font-display: 'Ma Shan Zheng', 'STKaiti', 'KaiTi', 'Noto Serif SC', serif;
+  --ui-font-serif: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'STSong', serif;
+}
+
+/* ---------- 基础排版 ---------- */
+html.dark body,
+html.dark #app {
+  font-family: var(--ui-font-serif) !important;
+  color: var(--ui-text-1);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+html.dark .content-area :is(h1, h2, h3, h4) {
+  font-family: var(--ui-font-serif);
+  letter-spacing: 0.06em;
+  color: var(--ui-gold-100);
+}
+
+html.dark ::selection {
+  background: rgba(201, 154, 75, 0.35);
+  color: #fff8e8;
+}
+
+html.dark .content-area::-webkit-scrollbar,
+html.dark ::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+html.dark ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+html.dark ::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, rgba(201, 168, 94, 0.5), rgba(139, 105, 20, 0.35));
+  border-radius: 999px;
+}
+
+html.dark ::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, rgba(233, 207, 149, 0.75), rgba(160, 122, 40, 0.55));
+}
+
+/* ---------- 游戏内背景氛围（纯 CSS，无额外图片请求） ---------- */
+html.dark .game-container {
+  background:
+    radial-gradient(1100px 620px at 8% -12%, rgba(63, 92, 128, 0.28), transparent 62%),
+    radial-gradient(900px 520px at 102% -6%, rgba(122, 84, 32, 0.22), transparent 58%),
+    radial-gradient(1000px 760px at 50% 118%, rgba(28, 52, 47, 0.24), transparent 66%),
+    linear-gradient(165deg, #080a0f 0%, #0b0f16 46%, #07090d 100%);
+}
+
+html.dark .game-container::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background-image: url('/assets/bg/main_bg.png');
+  background-size: cover;
+  background-position: center top;
+  opacity: 0.022;
+  filter: grayscale(1) contrast(1.15) brightness(1.1);
+  mix-blend-mode: screen;
+  z-index: 0;
+}
+
+html.dark .main-column {
+  position: relative;
+  z-index: 1;
+}
+
+/* 顶栏与底栏的材质感 */
+html.dark .top-bar {
+  background: linear-gradient(180deg, rgba(10, 13, 19, 0.97), rgba(10, 13, 19, 0.86));
+  border-bottom: 1px solid rgba(201, 168, 94, 0.16);
+  box-shadow: 0 10px 30px -24px rgba(0, 0, 0, 0.9);
+}
+
+html.dark .cultivation-bar {
+  background: linear-gradient(180deg, rgba(8, 10, 15, 0.9), rgba(8, 10, 15, 0.72));
+  border-bottom: 1px solid rgba(201, 168, 94, 0.1);
+}
+
+html.dark .bottom-nav {
+  background: linear-gradient(0deg, rgba(8, 10, 15, 0.98), rgba(10, 13, 19, 0.9));
+  border-top: 1px solid rgba(201, 168, 94, 0.16);
+}
+
+/* ---------- 卡片 / 面板 ---------- */
+html.dark .glass-card {
+  background: linear-gradient(158deg, rgba(23, 29, 40, 0.94) 0%, rgba(11, 15, 21, 0.96) 100%);
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-md);
+  box-shadow: var(--ui-shadow-panel);
+}
+
+html.dark .glass-card-hover:hover {
+  border-color: var(--ui-line-strong);
+  box-shadow: var(--ui-shadow-gold);
+}
+
+/* 通用小节标题：金色竖线 + 宋体 */
+html.dark .content-area .section-title {
+  color: var(--ui-gold-200);
+  letter-spacing: 0.09em;
+  font-weight: 600;
+}
+
+html.dark .content-area .section-title::before {
+  content: '';
+  display: inline-block;
+  width: 3px;
+  height: 0.92em;
+  margin-right: 9px;
+  vertical-align: -0.08em;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #f6e7c1, #b88a3d);
+  box-shadow: 0 0 10px rgba(226, 183, 97, 0.55);
+}
+
+html.dark .content-area .card-title {
+  font-family: var(--ui-font-serif);
+  letter-spacing: 0.06em;
+}
+
+html.dark .content-area .card-subtitle {
+  color: var(--ui-text-3);
+}
+
+/* 统一弱文本颜色，提升可读性 */
+html.dark .content-area :is(
+  .sect-stat-label, .stat-label, .attr-label, .pool-label,
+  .mat-label, .label-text, .hint-text, .desc-text, .sub-text,
+  .resource-label, .progress-label, .detail-label
+) {
+  color: var(--ui-text-3);
+}
+
+html.dark .content-area :is(
+  .sect-stat-value, .stat-value, .pool-value, .mat-value
+) {
+  color: var(--ui-text-1);
+}
+
+/* ---------- 按钮 ---------- */
+html.dark .content-area .btn {
+  border-radius: var(--ui-radius-sm);
+  letter-spacing: 0.05em;
+  font-weight: 600;
+  font-family: var(--ui-font-serif);
+  transition: transform 0.16s ease, box-shadow 0.2s ease, filter 0.2s ease, border-color 0.2s ease;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 8px 20px -14px rgba(0, 0, 0, 0.8);
+}
+
+html.dark .content-area .btn:hover:not(:disabled):not(.disabled) {
+  transform: translateY(-1px);
+  filter: brightness(1.06);
+}
+
+html.dark .content-area .btn:active:not(:disabled):not(.disabled) {
+  transform: translateY(0) scale(0.985);
+  filter: brightness(0.96);
+}
+
+html.dark .content-area .btn-primary {
+  background: linear-gradient(135deg, #8a5a1c 0%, #c79a4b 48%, #e9cf95 100%);
+  border: 1px solid rgba(246, 231, 193, 0.4);
+  color: #241708;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+html.dark .content-area .btn-success {
+  background: linear-gradient(135deg, #2f6b4f, #58a97f 60%, #8fd8b0);
+  border: 1px solid rgba(151, 226, 187, 0.35);
+  color: #06170f;
+}
+
+html.dark .content-area .btn-warning {
+  background: linear-gradient(135deg, #8a3f1f, #c96a42 60%, #eda077);
+  border: 1px solid rgba(246, 186, 148, 0.35);
+  color: #200c04;
+}
+
+html.dark .content-area .btn-info {
+  background: linear-gradient(135deg, #2b5274, #4a86b8 60%, #8ec4ec);
+  border: 1px solid rgba(160, 205, 240, 0.35);
+  color: #06121c;
+}
+
+html.dark .content-area .btn-outline {
+  background: rgba(201, 168, 94, 0.06);
+  border: 1px solid rgba(201, 168, 94, 0.35);
+  color: var(--ui-gold-200);
+}
+
+html.dark .content-area .btn-outline:hover:not(:disabled) {
+  background: rgba(201, 168, 94, 0.12);
+  border-color: rgba(233, 207, 149, 0.55);
+}
+
+/* ---------- 输入 / 下拉 ---------- */
+html.dark .content-area :is(input, select, textarea) {
+  background: rgba(8, 11, 16, 0.75);
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-sm);
+  color: var(--ui-text-1);
+  font-family: var(--ui-font-serif);
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+html.dark .content-area :is(input, select, textarea):focus {
+  outline: none;
+  border-color: rgba(233, 207, 149, 0.55);
+  box-shadow: 0 0 0 3px rgba(201, 168, 94, 0.13);
+}
+
+/* ---------- 进度条 ---------- */
+html.dark .content-area .progress-bar,
+html.dark .content-area .progress-bar-container {
+  background: rgba(0, 0, 0, 0.5);
+  border: 1px solid rgba(201, 168, 94, 0.16);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+html.dark .content-area .progress-fill,
+html.dark .content-area .progress-bar-fill {
+  border-radius: 999px;
+  background: linear-gradient(90deg, #8a5a1c, #d9b56a 55%, #f6e7c1);
+  box-shadow: 0 0 14px rgba(217, 181, 106, 0.35);
+}
+
+/* ---------- 弹窗 ---------- */
+html.dark .modal-content,
+html.dark .character-detail-content,
+html.dark .simple-modal {
+  background: linear-gradient(165deg, rgba(22, 27, 37, 0.98), rgba(10, 13, 19, 0.99));
+  border: 1px solid var(--ui-line-strong);
+  border-radius: var(--ui-radius-lg);
+  box-shadow: 0 30px 80px -30px rgba(0, 0, 0, 0.95), 0 0 0 1px rgba(0, 0, 0, 0.4);
+}
+
+html.dark .modal-header,
+html.dark .modal-footer {
+  border-color: var(--ui-line);
+}
+
+html.dark .equip-select-modal,
+html.dark .character-detail-modal,
+html.dark .pet-detail-modal,
+html.dark .collection-overlay {
+  background: rgba(3, 5, 8, 0.74);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+/* Naive UI 卡片与弹层跟随主题 */
+html.dark .n-card {
+  background: linear-gradient(158deg, rgba(24, 30, 41, 0.92), rgba(12, 16, 23, 0.95));
+  border-radius: var(--ui-radius-md);
+  border-color: var(--ui-line);
+}
+
+html.dark .n-modal {
+  border-radius: var(--ui-radius-lg);
+}
+
+/* ---------- 顶部资源胶囊 ---------- */
+html.dark .resource-item {
+  background: linear-gradient(145deg, rgba(24, 30, 41, 0.9), rgba(12, 16, 23, 0.75)) !important;
+  border: 1px solid var(--ui-line) !important;
+  border-radius: 999px !important;
+  padding: 5px 14px 5px 6px !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+html.dark .resource-item .resource-icon {
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: radial-gradient(circle at 30% 25%, rgba(246, 231, 193, 0.35), rgba(201, 168, 94, 0.08) 70%);
+  box-shadow: inset 0 0 0 1px rgba(233, 207, 149, 0.2);
+  font-size: 14px;
+}
+
+html.dark .resource-item.crystal .resource-icon {
+  background: radial-gradient(circle at 30% 25%, rgba(191, 168, 255, 0.4), rgba(129, 96, 220, 0.1) 70%);
+  box-shadow: inset 0 0 0 1px rgba(191, 168, 255, 0.25);
+}
+
+html.dark .resource-item .resource-value {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+
+/* ---------- 低特效 / 中特效性能降级 ---------- */
+/* 移动端与中低档设备：关闭卡片的毛玻璃（多卡片同时 blur 是最大的持续 GPU 开销之一） */
+html.fx-medium .glass-card,
+html.fx-low .glass-card {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html.fx-low .game-container::before {
+  display: none;
+}
+
+/* 低特效档：技能演出只保留立绘横幅 + 光晕，关闭逐粒子特效与斩杀粒子 */
+html.fx-low .skill-cinematic [class^="fx-"],
+html.fx-low .kill-particle {
+  display: none !important;
+}
+
+/* 中档移动设备同样关闭整屏固定背景与混合模式，避免滚动时反复合成 */
+html.fx-medium .game-container::before {
+  display: none;
+}
+
+/* ---------- 小屏适配 ---------- */
+@media (max-width: 480px) {
+  html.dark .top-bar {
+    padding: 8px 10px !important;
+    gap: 8px !important;
+    min-height: 56px !important;
+  }
+
+  html.dark .player-avatar {
+    width: 32px !important;
+    height: 32px !important;
+    font-size: 18px !important;
+    border-radius: 10px !important;
+  }
+
+  html.dark .player-name-only {
+    font-size: 15px !important;
+    max-width: 5.2em !important;
+  }
+
+  html.dark .player-realm-line {
+    display: none !important;
+  }
+
+  html.dark .resource-bar {
+    gap: 6px !important;
+  }
+
+  html.dark .resource-item {
+    padding: 4px 10px 4px 5px !important;
+    gap: 5px !important;
+  }
+
+  html.dark .resource-item .resource-icon {
+    width: 22px !important;
+    height: 22px !important;
+    font-size: 12px !important;
+  }
+
+  html.dark .resource-item .resource-label {
+    display: none !important;
+  }
+
+  html.dark .resource-item .resource-value {
+    font-size: 12px !important;
+  }
+
+  html.dark .content-area {
+    padding: 10px 10px 20px !important;
+  }
+}
+
+/* 战斗中的持续状态动画（眩晕/冰冻/灼烧/中毒/护盾/灵宠光环）在中低档关闭，
+   只保留一次性受击/伤害数字动画，避免每个单位每帧都在合成 */
+html.fx-medium :is(.stun-stars, .frozen-overlay, .frozen-overlay::before, .frozen-overlay::after,
+  .burn-overlay, .burn-overlay::before, .burn-overlay::after),
+html.fx-low :is(.stun-stars, .frozen-overlay, .frozen-overlay::before, .frozen-overlay::after,
+  .burn-overlay, .burn-overlay::before, .burn-overlay::after) {
+  animation: none !important;
+}
+
+html.fx-medium :is(.bleed-overlay::before, .bleed-overlay::after, .poison-bubble, .shock-bolt),
+html.fx-low :is(.bleed-overlay::before, .bleed-overlay::after, .poison-bubble, .shock-bolt) {
+  animation: none !important;
+  opacity: 0.55;
+}
+
+/* 长日志列表：滚动外区域不参与布局/绘制 */
+html.dark .log-container,
+html.dark .summary-log-list,
+html.dark .full-log-list {
+  content-visibility: auto;
+  contain-intrinsic-size: 360px;
+}
+
+/* 尊重系统“减少动态效果”偏好 */
+@media (prefers-reduced-motion: reduce) {
+  html.dark .content-area *,
+  html.dark .content-area *::before,
+  html.dark .content-area *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+
+/* ---------- 页面头部 / 秘境卡片 / 通用标签 ---------- */
+html.dark .content-area .header-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 14px;
+  background: radial-gradient(circle at 32% 26%, rgba(246, 231, 193, 0.18), rgba(12, 15, 21, 0.9) 68%);
+  border: 1px solid rgba(233, 207, 149, 0.26);
+  color: var(--ui-gold-200);
+  font-family: var(--ui-font-display);
+  letter-spacing: 0.12em;
+  box-shadow: 0 10px 26px -18px rgba(0, 0, 0, 0.9), inset 0 0 14px rgba(201, 168, 94, 0.1);
+}
+
+html.dark .content-area .exploration-header .card-title,
+html.dark .content-area .exploration-header .detail-title {
+  letter-spacing: 0.08em;
+}
+
+html.dark .content-area .exploration-header {
+  position: relative;
+  overflow: hidden;
+  border-radius: 16px;
+  border: 1px solid var(--ui-line);
+  background:
+    radial-gradient(120% 160% at 0% 0%, rgba(201, 168, 94, 0.14), transparent 56%),
+    linear-gradient(155deg, rgba(22, 27, 37, 0.9), rgba(10, 13, 19, 0.94));
+  box-shadow: var(--ui-shadow-panel);
+}
+
+html.dark .content-area .exploration-header::after {
+  content: '秘 境';
+  position: absolute;
+  right: 22px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-family: var(--ui-font-display);
+  font-size: 34px;
+  letter-spacing: 0.18em;
+  color: rgba(233, 207, 149, 0.07);
+  pointer-events: none;
+}
+
+html.dark .content-area .zone-card {
+  background: linear-gradient(160deg, rgba(26, 32, 43, 0.86), rgba(11, 14, 20, 0.92));
+  border: 1px solid rgba(201, 168, 94, 0.13);
+  border-radius: 14px;
+  box-shadow: 0 16px 32px -28px rgba(0, 0, 0, 0.9);
+  transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+html.dark .content-area .zone-card:hover {
+  transform: translateY(-3px);
+  border-color: rgba(233, 207, 149, 0.42);
+  box-shadow: 0 18px 34px -24px rgba(0, 0, 0, 0.95), 0 0 26px -12px rgba(201, 168, 94, 0.5);
+}
+
+html.dark .content-area .zone-card.selected {
+  border-color: rgba(233, 207, 149, 0.6);
+  box-shadow: 0 0 0 1px rgba(233, 207, 149, 0.25), 0 0 30px -10px rgba(201, 168, 94, 0.55);
+}
+
+html.dark .content-area .zone-banner {
+  background: radial-gradient(120% 120% at 50% 0%, rgba(255, 255, 255, 0.06), rgba(0, 0, 0, 0.35));
+}
+
+html.dark .content-area .zone-icon-img {
+  border-radius: 10px;
+  box-shadow: 0 6px 16px -10px rgba(0, 0, 0, 0.9);
+}
+
+html.dark .content-area .zone-name {
+  color: var(--ui-gold-100);
+  letter-spacing: 0.06em;
+}
+
+html.dark .content-area .zone-meta .meta-item {
+  color: var(--ui-text-3);
+}
+
+html.dark .content-area .monster-tag {
+  background: rgba(201, 168, 94, 0.07);
+  border: 1px solid rgba(201, 168, 94, 0.12);
+  color: #ded2b8;
+  border-radius: 999px;
+}
+
+html.dark .content-area .zone-detail {
+  background: linear-gradient(160deg, rgba(22, 28, 38, 0.9), rgba(10, 13, 19, 0.95));
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-md);
+}
+
+html.dark .content-area .filter-chip {
+  border-radius: 999px;
+  transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+}
+
+html.dark .content-area .filter-chip.active {
+  background: linear-gradient(135deg, rgba(201, 168, 94, 0.28), rgba(201, 168, 94, 0.1));
+  border-color: rgba(233, 207, 149, 0.45);
+  color: #fff4d9;
+}
+
+/* 通用小徽标 / 标签 */
+html.dark .content-area :is(.tag, .badge, .pill, .rarity-tag) {
+  border-radius: 999px;
+}
+
+/* ---------- 宗门概览 / 统计条 ---------- */
+html.dark .content-area .sect-overview {
+  background:
+    radial-gradient(120% 140% at 0% 0%, rgba(201, 168, 94, 0.12), transparent 52%),
+    linear-gradient(158deg, rgba(23, 29, 40, 0.94), rgba(11, 15, 21, 0.96));
+}
+
+html.dark .content-area .sect-title {
+  font-family: var(--ui-font-serif);
+  letter-spacing: 0.1em;
+  color: var(--ui-gold-100);
+}
+
+html.dark .content-area .sect-title::after {
+  content: '';
+  display: block;
+  width: 64px;
+  height: 1px;
+  margin-top: 10px;
+  background: linear-gradient(90deg, rgba(233, 207, 149, 0.75), transparent);
+}
+
+@media (min-width: 900px) {
+  html.dark .content-area .sect-stats {
+    grid-template-columns: repeat(4, 1fr) !important;
+  }
+}
+
+html.dark .content-area .sect-stat-item {
+  padding: 12px 14px !important;
+  border-radius: 12px !important;
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.012)) !important;
+  border: 1px solid rgba(255, 255, 255, 0.055);
+}
+
+html.dark .content-area .sect-stat-value {
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-gold-200) !important;
+}
+
+/* ---------- 通用页签 ---------- */
+html.dark .content-area :is(.tab-header, .furnace-tabs) {
+  gap: 6px;
+  padding: 6px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+html.dark .content-area :is(.tab-item, .furnace-tab) {
+  border-radius: 10px;
+  transition: background 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+}
+
+html.dark .content-area :is(.tab-item, .furnace-tab).active {
+  background: linear-gradient(135deg, rgba(201, 168, 94, 0.22), rgba(201, 168, 94, 0.07));
+  color: #fff2d2;
+  box-shadow: inset 0 0 0 1px rgba(233, 207, 149, 0.24);
+}
+
+/* 危险操作：降低刺眼的大红块，改为克制的朱砂描边 */
+html.dark .content-area .btn-danger {
+  background: linear-gradient(135deg, rgba(143, 63, 58, 0.42), rgba(192, 86, 78, 0.3));
+  border: 1px solid rgba(224, 117, 107, 0.4);
+  color: #f3c4bd;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+html.dark .content-area .btn-danger:hover:not(:disabled) {
+  background: linear-gradient(135deg, rgba(164, 72, 66, 0.6), rgba(205, 95, 86, 0.45));
+  border-color: rgba(240, 150, 140, 0.55);
+  color: #ffe7e2;
+}
+
+/* ---------- 日间模式微调 ---------- */
+html:not(.dark) .glass-card {
+  border-radius: var(--ui-radius-md);
+  box-shadow: 0 16px 40px -28px rgba(60, 72, 60, 0.45);
+}
+
+html:not(.dark) .content-area .section-title::before {
+  background: linear-gradient(180deg, #8fb88c, #5e8a63);
+  box-shadow: 0 0 8px rgba(94, 138, 99, 0.4);
+}
+
+/* ---------- 开始界面统一质感 ---------- */
+html.dark .start-screen .title-main {
+  background: linear-gradient(180deg, #fff7e3 0%, #f2d98e 52%, #c99a3a 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 8px 30px rgba(226, 183, 97, 0.35));
+  text-shadow: none;
+}
+
+html.dark .start-screen .auth-panel {
+  border-radius: var(--ui-radius-lg);
+  border: 1px solid rgba(233, 207, 149, 0.3);
+  background: linear-gradient(170deg, rgba(24, 20, 12, 0.97) 0%, rgba(9, 8, 5, 0.985) 100%);
+  box-shadow:
+    0 30px 70px -30px rgba(0, 0, 0, 0.95),
+    0 0 80px rgba(201, 168, 94, 0.08),
+    inset 0 1px 0 rgba(246, 231, 193, 0.08);
+}
+
+html.dark .start-screen .auth-input {
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(201, 168, 94, 0.22);
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+html.dark .start-screen .auth-input:focus {
+  outline: none;
+  border-color: rgba(233, 207, 149, 0.6);
+  box-shadow: 0 0 0 3px rgba(201, 168, 94, 0.12), 0 0 22px rgba(201, 168, 94, 0.12);
+}
+
+html.dark .start-screen .btn-primary,
+html.dark .start-screen .btn-secondary {
+  border-radius: 12px;
+}
+
+html.dark .start-screen .btn-primary {
+  background: linear-gradient(135deg, #8a5a1c 0%, #c79a4b 48%, #e9cf95 100%);
+  color: #241708;
+  border: 1px solid rgba(246, 231, 193, 0.4);
+}
+
+html.dark .start-screen .btn-secondary {
+  background: linear-gradient(150deg, rgba(36, 42, 54, 0.9), rgba(14, 17, 24, 0.95));
+  border: 1px solid rgba(201, 168, 94, 0.24);
+  color: #e9cf95;
+}
+
+html.dark .start-screen .btn-guest-entry {
+  border-radius: 12px;
+}

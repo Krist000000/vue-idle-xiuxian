@@ -20,6 +20,13 @@
         <div class="detail-row">
           <span>强化等级</span><span>+{{ equipment.enhanceLevel || 0 }}</span>
         </div>
+        <div v-if="heroMember || equipment.requiredLevel || legendary" class="detail-row">
+          <span>全效修炼等级</span><span>Lv.{{ fullLevel }}{{ isCapped ? '（当前属性受限）' : '' }}</span>
+        </div>
+        <div v-if="legendary" class="affixes-section">
+          <div class="simple-divider">传奇 · {{ legendary.name }}{{ isCapped ? '（未激活）' : '' }}</div>
+          <div class="detail-row"><span>{{ legendary.description }}</span></div>
+        </div>
         <div class="detail-row">
           <span>装备评分</span><span class="equipment-score">{{ formatEquipmentScore(equipment) }}</span>
         </div>
@@ -52,7 +59,7 @@
         </div>
         <div v-if="equipment.setId" class="set-bonus-section">
           <div class="simple-divider">套装效果</div>
-          <div v-for="bonus in getSetBonuses(equipment.setId)" :key="bonus.stat" class="set-bonus-row">
+          <div v-for="bonus in getSetBonuses(equipment.setId)" :key="bonus.label" class="set-bonus-row">
             <span>{{ bonus.label }}</span>
           </div>
         </div>
@@ -151,7 +158,7 @@
         <div class="modal-actions four-grid">
           <button
             class="btn-small"
-            :disabled="playerStore.level < (equipment?.requiredRealm || 1)"
+            :disabled="!heroMember && playerStore.level < (equipment?.requiredRealm || 1)"
             @click="$emit('equip')"
           >
             装备
@@ -212,7 +219,8 @@
   import { useMessage } from 'naive-ui'
   import { usePlayerStore } from '../stores/player'
   import { getStatName, formatStatValue } from '../plugins/stats'
-  import { calculateEquipmentScore, formatEquipmentScore, rarityConfig, setBonuses } from '../plugins/buildSystem'
+  import { calculateEquipmentScore, formatEquipmentScore, rarityConfig, setBonuses, getItemRequiredLevel, getEffectiveHeroEquipment } from '../plugins/buildSystem'
+  import { getHeroLegendary } from '../plugins/heroGear'
   import { enhanceConfig } from '../plugins/equipment'
   import { qualityTierLabel, qualityTierClass } from '../utils/affixQuality'
   import { craftCurrencies } from '../plugins/craftCurrency'
@@ -233,6 +241,11 @@
 
   const message = useMessage()
   const playerStore = usePlayerStore()
+  const heroMember = computed(() => playerStore.sectMembers.find(member => member?.id === props.memberId && member.heroProgression))
+  const fullLevel = computed(() => getItemRequiredLevel(props.equipment))
+  const isCapped = computed(() => heroMember.value && heroMember.value.level < fullLevel.value)
+  const effectiveEquipment = computed(() => heroMember.value ? getEffectiveHeroEquipment(props.equipment, heroMember.value.level) : props.equipment)
+  const legendary = computed(() => getHeroLegendary(props.equipment?.legendaryEffect))
 
   // 装备槽位中文名映射
   const equipmentTypes = {
@@ -286,17 +299,18 @@
   // 基础属性经强化、词条、打造、灵纹后的最终数值
   const equipmentFinalStats = computed(() => {
     if (!props.equipment || !props.equipment.stats) return {}
-    const base = { ...props.equipment.stats }
+    const active = effectiveEquipment.value
+    const base = { ...active.stats }
     const final = { ...base }
     const apply = (stat, value, valueType) => {
       if (final[stat] === undefined) final[stat] = 0
-      if (valueType === 'percent') final[stat] = final[stat] * (1 + value)
+      if (valueType === 'percent' && ['attack', 'health', 'defense', 'speed'].includes(stat)) final[stat] = final[stat] * (1 + value)
       else final[stat] = final[stat] + value
     }
     // 词条（含打造后的结果）
-    ;(props.equipment.affixes || []).forEach(a => apply(a.stat, a.value, a.valueType))
+    ;(active.affixes || []).filter(Boolean).forEach(a => apply(a.stat, a.value, a.valueType))
     // 灵纹 + 共鸣
-    getRuneStats(props.equipment).forEach(rs => apply(rs.stat, rs.value, rs.valueType))
+    getRuneStats(active).forEach(rs => apply(rs.stat, rs.value, rs.valueType))
     return final
   })
 

@@ -2,7 +2,8 @@
   <!-- 技能释放特写演出：嵌入 BattleStage 内，按技能类型分方位（攻击/debuff靠敌方，治疗/buff靠我方） -->
   <!-- PixiJS canvas：独立于 .skill-cinematic 的 v-if，保证预热时 canvas 已存在 -->
   <canvas ref="pixiCanvasRef" class="pixi-fx-canvas"></canvas>
-  <div v-if="show" class="skill-cinematic" :class="sideClass" aria-hidden="true">
+  <div v-if="show" class="skill-cinematic" :class="[sideClass, { 'in-battle': liveSpotlight }]" aria-hidden="true">
+      <template v-if="!liveSpotlight">
       <!-- 全屏属性色光闪 -->
       <div :key="`flash-${animKey}`" class="skill-flash" :style="{ background: flashBg }"></div>
       <!-- 中心光晕 -->
@@ -103,21 +104,26 @@
         <div class="hex-spark spark4" :style="{ background: skillColor }"></div>
       </div>
 
-      <!-- 技能名四字特写：逐字砸入出现，全部到齐后整体一起消失 -->
+      </template>
+      <!-- 施法者立绘横幅：左侧切入的静美立绘 + 属性色技能名 -->
       <div
-        :key="`text-${animKey}`"
-        class="skill-text"
-        :class="skillFadeClass"
-        :style="{ color: skillColor, animationDelay: skillFadeDelay + 's' }"
+        :key="`banner-${animKey}`"
+        class="skill-banner"
+        :class="'type-' + skillType"
+        :style="{ '--skill-color': skillColor }"
       >
-        <div class="skill-caster">{{ casterName }}</div>
-        <div class="skill-name">
-          <span
-            v-for="(ch, i) in skillNameChars"
-            :key="i"
-            class="skill-name-char"
-            :style="{ animationDelay: (0.15 + i * 0.15) + 's' }"
-          >{{ ch }}</span>
+        <div
+          v-if="casterAvatar"
+          class="banner-portrait"
+          :style="{ backgroundImage: `url(${casterAvatar})` }"
+          aria-hidden="true"
+        ></div>
+        <div class="banner-veil" aria-hidden="true"></div>
+        <div class="banner-wash" aria-hidden="true"></div>
+        <div class="banner-body">
+          <div class="banner-kicker"><span class="kicker-rule"></span>{{ casterName }}</div>
+          <div class="banner-name">{{ skillName }}</div>
+          <div class="banner-type">{{ skillTypeLabel }}</div>
         </div>
       </div>
     </div>
@@ -128,8 +134,13 @@ import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useIdleSystem } from '../composables/useIdleSystem'
 import { usePixiFx } from '../composables/usePixiFx'
 import { generateFxFramesByType } from '../composables/generateFxFrames'
+import { usePlayerStore } from '../stores/player'
+import { getCharacterAvatar } from '../plugins/characters'
 
 const { skillCastEvent } = useIdleSystem()
+const props = defineProps({ event: Object, embedded: Boolean })
+const playerStore = usePlayerStore()
+const liveSpotlight = ref(false)
 
 // PixiJS 序列帧播放器（单例）
 const fx = usePixiFx()
@@ -161,6 +172,7 @@ function getFxFrames(fxType) {
 
 // 组件挂载后空闲时预热 PixiJS（避免首次演出卡顿）
 function warmupPixi() {
+  if (playerStore.fxQuality !== 'high' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return Promise.resolve(false)
   if (pixiReady) return Promise.resolve(true)
   if (!pixiCanvasRef.value) {
     nextTick(() => warmupPixi())
@@ -174,6 +186,7 @@ function warmupPixi() {
 }
 
 onMounted(() => {
+  if (props.embedded) return
   // 延迟到 idle，不阻塞渲染
   const scheduleIdle = window.requestIdleCallback || ((cb) => setTimeout(cb, 1500))
   scheduleIdle(() => warmupPixi())
@@ -182,6 +195,8 @@ onMounted(() => {
 const show = ref(false)
 const skillName = ref('')
 const casterName = ref('')
+// 施法者全身立绘：从当前宗门成员中按名字匹配，展示"静美立绘"技能演出
+const casterAvatar = ref('')
 const animKey = ref(0)
 const skillColor = ref('#DAA520')
 const skillFx = ref('star')
@@ -191,6 +206,18 @@ const glowBg = ref('radial-gradient(circle, rgba(255, 215, 0, 0.5) 0%, transpare
 const skillType = ref('skill_attack')
 const fxSide = ref('right')  // 'left'=我方一侧，'right'=敌方一侧
 const sideClass = computed(() => fxSide.value === 'left' ? 'fx-side-left' : 'fx-side-right')
+// 技能类型中文标签：显示在立绘横幅底部，让玩家一眼看懂这次施放的定位
+const SKILL_TYPE_LABEL = {
+  skill_attack: '攻 击',
+  heal: '治 疗',
+  buff: '增 益',
+  debuff: '减 益',
+  control: '控 制',
+  shield: '护 盾',
+  shield_team: '团队护盾',
+  defend: '防 御'
+}
+const skillTypeLabel = computed(() => SKILL_TYPE_LABEL[skillType.value] || '技 能')
 
 /**
  * 按技能类型解析特效方位
@@ -202,17 +229,8 @@ function resolveSide(type) {
   return 'left'
 }
 
-// 技能名拆字：实现一字一字弹出效果（与 BossKillCinematic 一致，节奏更紧凑）
+// 技能名拆字数组保留给旧版演出扩展使用
 const skillNameChars = computed(() => Array.from(skillName.value || ''))
-// 整体淡出延迟：等所有字逐字砸入完成 + 停留 1s 后，整体一起消失
-// 计算 = 第一字基础 delay 0.15 + 最后一字 (n-1)*0.15 + 入场 0.55 + 停留 1.0
-const skillFadeDelay = computed(() => {
-  const n = skillNameChars.value.length
-  if (n === 0) return 0
-  return 0.15 + (n - 1) * 0.15 + 0.55 + 1.0
-})
-// 整体淡出 class：在 skillCastEvent watch 内通过 nextTick 触发，避免初始化误触发
-const skillFadeClass = ref('')
 
 // ===== 技能属性色映射：按技能名关键词推断属性色 + 专属图形特效 =====
 // 修仙主题属性配色，覆盖 13 大属性系，每个系有专属图形特效（fx）
@@ -260,24 +278,30 @@ function resolveSkillColor(name) {
 // 此处再兜底：用 Map 记录所有 skillKey 的最后播放时间，挡住交替重复（A→B→A 序列）
 // 以及全局节流：4 秒内不论 key 只播 1 次，彻底避免演出堆叠
 const SAME_SKILL_COOLDOWN_MS = 5000
-const GLOBAL_SKILL_THROTTLE_MS = 4000   // 全局节流：4 秒内只接受 1 次事件
+const GLOBAL_SKILL_THROTTLE_MS = 3000   // 全局节流：3 秒内只接受 1 次事件（横幅 2.8s）
 let lastCastTs = 0
 let lastSkillKey = ''
 let lastGlobalCastTs = 0
 const skillCooldownMap = new Map()      // skillKey → lastTs，挡交替重复
 let hideTimerId = null
 
-function scheduleAutoHide() {
+function scheduleAutoHide(duration = 3000) {
   if (hideTimerId) clearTimeout(hideTimerId)
-  // 兜底隐藏：4 字技能名演出约 4.35s，给 4.6s
+  // 横幅演出 2.8s，留 200ms 缓冲
   hideTimerId = setTimeout(() => {
     show.value = false
     hideTimerId = null
-  }, 4600)
+  }, duration)
 }
 
-watch(skillCastEvent, async (evt) => {
-  if (!evt || !evt.ts || !evt.isBoss) return
+watch(() => props.event || skillCastEvent.value, async (evt) => {
+  if (!evt) {
+    show.value = false
+    clearTimeout(hideTimerId)
+    return
+  }
+  if (!evt.ts || !evt.isBoss || document.hidden) return
+  liveSpotlight.value = evt === props.event
   // 全局节流：4 秒内只接受 1 次事件，彻底避免任何形式的演出堆叠
   if (evt.ts - lastGlobalCastTs < GLOBAL_SKILL_THROTTLE_MS) return
   // 同技能冷却：5 秒内同名同角色不重复（避免每回合都弹同一个技能）
@@ -302,7 +326,14 @@ watch(skillCastEvent, async (evt) => {
 
   skillName.value = evt.skillName || ''
   casterName.value = evt.casterName || ''
-  const c = resolveSkillColor(evt.skillName)
+  // 按名字匹配施法者，取全身立绘用于横幅（找不到则只显示文字，不影响演出）
+  try {
+    const member = (playerStore.sectMembers || []).find(m => m && (evt.casterId ? m.id === evt.casterId : m.name === casterName.value))
+    casterAvatar.value = evt.portrait || (member ? (getCharacterAvatar(member, 'full') || '') : '')
+  } catch (e) {
+    casterAvatar.value = ''
+  }
+  const c = evt.style || resolveSkillColor(evt.skillName)
   skillColor.value = c.color
   skillFx.value = c.fx || 'star'
   flashBg.value = c.flash
@@ -310,18 +341,19 @@ watch(skillCastEvent, async (evt) => {
   // 按技能类型决定方位：攻击/debuff/control 靠敌方一侧，其余靠我方一侧
   skillType.value = evt.skillType || 'skill_attack'
   fxSide.value = resolveSide(skillType.value)
-  // 重置淡出 class：先移除再在下一次 tick 加回，确保 animation-delay 重新计算
-  skillFadeClass.value = ''
   animKey.value++
   show.value = true
-  // 下一帧再加 fade-out class，让 Vue 先渲染新字再触发淡出动画
-  nextTick(() => { skillFadeClass.value = 'skill-fade-out' })
-  scheduleAutoHide()
+  scheduleAutoHide(liveSpotlight.value ? 920 : 3000)
+  if (liveSpotlight.value) {
+    usePixiFxFlag.value = false
+    return
+  }
 
   // PixiJS 序列帧播放（通用）：按 skillFx 类型查找已实现的序列帧
   // 已实现 13 系全部走 WebGL，未知类型 generateFxFramesByType 返回 null → 回退 CSS
   // 关键修复：演出时机紧凑，必须用预热好的资源零延迟播放
-  const frames = getFxFrames(c.fx)
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const frames = playerStore.fxQuality === 'high' && !reduced ? getFxFrames(c.fx) : null
   if (frames) {
     if (pixiReady) {
       // 预热已完成：直接播放
@@ -330,7 +362,7 @@ watch(skillCastEvent, async (evt) => {
           frames,
           fps: 24,
           tint: c.color,
-          scale: 1,
+          scale: 0.82,
           loop: false,
           side: fxSide.value
         })
@@ -354,7 +386,7 @@ watch(skillCastEvent, async (evt) => {
             frames,
             fps: 24,
             tint: c.color,
-            scale: 1,
+            scale: 0.82,
             loop: false,
             side: fxSide.value
           })
@@ -1011,7 +1043,180 @@ onUnmounted(() => {
 }
 
 /* 尊重无障碍：减弱动画偏好下不播放演出 */
-@media (prefers-reduced-motion: reduce) {
-  .skill-cinematic { display: none; }
+/* ===== 施法者立绘横幅（v3）=====
+   左侧滑入：全身立绘 + 属性色技能名 + 类型标签。
+   只做 transform/opacity，2.8s 自动退场，不遮挡战斗点击。 */
+.skill-banner {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: min(42%, 430px);
+  z-index: 12;
+  pointer-events: none;
+  overflow: hidden;
+  opacity: 0;
+  animation: skill-banner-life 2.8s cubic-bezier(0.22, 0.7, 0.24, 1) forwards;
+  --skill-color: #daa520;
+  -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 76%, transparent 100%);
+  mask-image: linear-gradient(90deg, #000 0%, #000 76%, transparent 100%);
 }
+
+@keyframes skill-banner-life {
+  0% { opacity: 0; transform: translateX(-18px); }
+  12% { opacity: 1; transform: translateX(0); }
+  74% { opacity: 1; transform: translateX(0); }
+  100% { opacity: 0; transform: translateX(-10px); }
+}
+
+.banner-portrait {
+  position: absolute;
+  right: -6%;
+  bottom: -4%;
+  width: 82%;
+  height: 108%;
+  background-size: contain;
+  background-position: right bottom;
+  background-repeat: no-repeat;
+  opacity: 0;
+  transform: translateY(14px) scale(1.01);
+  animation: banner-portrait-in 3.1s cubic-bezier(0.2, 0.7, 0.2, 1) forwards;
+  -webkit-mask-image: linear-gradient(100deg, transparent 0%, #000 18%, #000 100%);
+  mask-image: linear-gradient(100deg, transparent 0%, #000 18%, #000 100%);
+}
+
+@keyframes banner-portrait-in {
+  0% { opacity: 0; transform: translateY(16px) scale(1.005); }
+  14% { opacity: 0.96; }
+  72% { opacity: 0.96; transform: translateY(0) scale(1.035); }
+  100% { opacity: 0; transform: translateY(-4px) scale(1.04); }
+}
+
+.banner-veil {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(180deg, rgba(6, 8, 12, 0.9) 0%, rgba(6, 8, 12, 0) 26%),
+    linear-gradient(90deg, rgba(6, 8, 12, 0.97) 0%, rgba(6, 8, 12, 0.9) 36%, rgba(6, 8, 12, 0.16) 72%, rgba(6, 8, 12, 0.5) 100%),
+    linear-gradient(0deg, rgba(6, 8, 12, 0.96) 0%, rgba(6, 8, 12, 0.24) 48%, transparent 78%);
+}
+
+.banner-wash {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(80% 70% at 6% 94%, rgba(201, 168, 94, 0.16), transparent 62%);
+  mix-blend-mode: screen;
+}
+
+.banner-body {
+  position: absolute;
+  left: 7%;
+  bottom: 12%;
+  z-index: 3;
+  max-width: 76%;
+}
+
+.banner-kicker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 11px;
+  letter-spacing: 0.28em;
+  color: rgba(255, 255, 255, 0.72);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.7);
+  opacity: 0;
+  animation: banner-kicker-in 0.5s ease-out 0.08s forwards;
+}
+
+@keyframes banner-kicker-in {
+  from { opacity: 0; transform: translateX(-8px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+.kicker-rule {
+  width: 22px;
+  height: 1px;
+  background: var(--skill-color);
+  box-shadow: 0 0 8px var(--skill-color);
+}
+
+.banner-name {
+  font-family: 'Ma Shan Zheng', 'STKaiti', 'KaiTi', serif;
+  font-size: clamp(30px, 3.6vw, 48px);
+  line-height: 1.12;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  background: linear-gradient(180deg, #fff8e8 8%, var(--skill-color) 94%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.65));
+  opacity: 0;
+  animation: banner-name-in 0.62s cubic-bezier(0.2, 0.8, 0.25, 1) 0.1s forwards;
+}
+
+@keyframes banner-name-in {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.banner-type {
+  display: inline-block;
+  margin-top: 10px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--skill-color);
+  color: var(--skill-color);
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  opacity: 0;
+  animation: banner-kicker-in 0.5s ease-out 0.26s forwards;
+}
+
+@media (max-width: 640px) {
+  .skill-banner {
+    width: 58%;
+  }
+
+  .banner-portrait {
+    width: 88%;
+    opacity: 0.9;
+  }
+
+  .banner-body {
+    left: 8%;
+    bottom: 10%;
+    max-width: 84%;
+  }
+
+  .banner-name {
+    font-size: clamp(26px, 8vw, 38px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skill-cinematic > :not(.skill-banner) { display: none; }
+  .skill-cinematic, .skill-cinematic :deep(*) { animation: none !important; transition: none !important; }
+  .skill-banner, .banner-portrait, .banner-body { opacity: 1; transform: none; }
+}
+:global(html.fx-low) .skill-cinematic > :not(.skill-banner) { display: none; }
+:global(html.fx-low) .skill-banner { opacity: 1; animation: none; }
+.in-battle .skill-banner {
+  inset: 47px auto auto 12px;
+  width: clamp(145px, 32%, 278px);
+  height: 72px;
+  border: 1px solid color-mix(in srgb, var(--skill-color) 52%, transparent);
+  border-radius: 5px 20px 5px 5px;
+  background: #142026ed;
+  mask-image: none;
+  animation-duration: .92s;
+}
+.in-battle .banner-portrait { right: 0; bottom: 0; width: 64%; height: 112%; opacity: 1; animation: none; transform: none; }
+.in-battle .banner-veil { background: linear-gradient(90deg, #10191e 12%, #10191eb8 48%, transparent 100%); }
+.in-battle .banner-body { bottom: 10%; left: 9%; max-width: 92%; }
+.in-battle .banner-kicker { font-size: 9px; margin-bottom: 3px; }
+.in-battle .banner-name { font-size: clamp(16px, 3.7vw, 25px); white-space: normal; }
+.in-battle .banner-type { font-size: 8px; margin-top: 3px; padding: 0 5px; }
+.in-battle :is(.banner-kicker, .banner-name, .banner-type) { opacity: 1; animation: none; }
 </style>

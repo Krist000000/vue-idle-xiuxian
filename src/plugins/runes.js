@@ -59,7 +59,7 @@ export function getRuneSynergy(eq) {
 export function getRuneStats(eq) {
   const stats = []
   ;(eq.runes || []).forEach(r => { if (r) stats.push({ stat: r.stat, value: r.value, valueType: r.valueType }) })
-  getRuneSynergy(eq).forEach(s => stats.push({ stat: s.stat, value: s.value, valueType: s.valueType }))
+  getRuneSynergy(eq).forEach(s => stats.push({ stat: s.stat, value: s.value * (eq.effectiveRuneScale ?? 1), valueType: s.valueType }))
   return stats
 }
 

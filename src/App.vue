@@ -3,8 +3,10 @@
     <n-message-provider>
       <n-dialog-provider>
         <div v-if="isLoading" class="loading-screen">
+          <div class="loading-aurora"></div>
           <div class="loading-content">
-            <div class="loading-title">修仙梦途</div>
+            <div class="loading-seal"><span>仙</span></div>
+            <div class="loading-title">修仙问道</div>
             <div class="loading-subtitle">{{ loadingText }}</div>
             <div class="loading-bar-container">
               <div class="loading-bar" :style="{ width: loadingProgress + '%' }"></div>
@@ -20,17 +22,22 @@
             <!-- 桌面端左侧导航栏 -->
             <nav class="desktop-sidebar">
               <div class="desktop-sidebar-inner">
-                <div class="sidebar-logo">仙</div>
+                <div class="sidebar-logo" title="修仙问道">
+                  <span class="sidebar-logo-text">仙</span>
+                  <span class="sidebar-logo-sub">问道</span>
+                </div>
                 <div
                   v-for="item in allMenuItems"
                   :key="item.key"
                   class="nav-item"
                   :class="{ active: currentMenuKey === item.key }"
+                  :title="item.label"
                   @click="handleMenuClick(item.key)"
                 >
                   <n-icon class="nav-icon">
                     <component :is="item.icon" />
                   </n-icon>
+                  <span class="nav-label">{{ item.label }}</span>
                 </div>
                 <div class="sidebar-save-btn">
                   <SaveButton />
@@ -42,7 +49,14 @@
             <!-- 顶部状态栏 -->
             <header class="top-bar">
               <div class="player-info">
-                <div class="player-name-only" @click="onSectNameClick" title="">{{ playerStore.name }}</div>
+                <div class="player-avatar">{{ avatarInitial }}</div>
+                <div class="player-meta">
+                  <div class="player-name-only" @click="onSectNameClick" :title="playerStore.name">{{ playerStore.name }}</div>
+                  <div class="player-realm-line">
+                    <span class="player-realm">{{ playerStore.realm || '练气一层' }}</span>
+                    <span class="player-level">Lv.{{ playerStore.level || 1 }}</span>
+                  </div>
+                </div>
               </div>
               <div class="resource-bar">
                 <div class="resource-item crystal">
@@ -363,6 +377,11 @@ const BreakthroughEffect = defineAsyncComponent(() => import('./components/Break
   let lastBreakthroughCount = -1 // 初始 -1，避免首次加载存档时误触发
 
   const isStartScreen = computed(() => route.path === '/')
+  // 顶栏头像：取道号首字，作为无立绘时的轻量头像
+  const avatarInitial = computed(() => {
+    const n = (playerStore.name || '仙').trim()
+    return n.slice(0, 1)
+  })
 
   const updateLoading = (text, progress) => {
     loadingText.value = text
@@ -422,7 +441,6 @@ const BreakthroughEffect = defineAsyncComponent(() => import('./components/Break
 
     updateLoading('正在初始化挂机系统...', 80)
     await nextTick()
-    // initIdle 内部已改为：先启动定时器，离线补算延后到 setTimeout(0) 异步执行，不阻塞加载
     // useIdleSystem 为 280KB 单体模块，首屏不静态引入；进入游戏时才动态加载并初始化
     const { initIdle } = await import('./composables/useIdleSystem')
     initIdle()
@@ -431,6 +449,7 @@ const BreakthroughEffect = defineAsyncComponent(() => import('./components/Break
     await nextTick()
 
     isLoading.value = false
+    updateSpiritWorker()
     localStorage.setItem('hasLoadedBefore', 'true')
 
     isNewPlayer.value = playerStore.isNewPlayer
@@ -557,11 +576,11 @@ const BreakthroughEffect = defineAsyncComponent(() => import('./components/Break
   }
 
   const startAutoGain = () => {
-    if (isStartScreen.value) return
+    if (isStartScreen.value || isLoading.value || document.hidden || navigator.onLine === false) return
     if (spiritWorker.value) return
     spiritWorker.value = new Worker(new URL('./workers/spirit.js', import.meta.url))
     spiritWorker.value.onmessage = e => {
-      if (e.data.type === 'gain') {
+      if (e.data.type === 'gain' && !isStartScreen.value && !isLoading.value && !document.hidden && navigator.onLine !== false) {
         playerStore.totalCultivationTime += 1
         playerStore.gainSpirit(baseGainRate)
       }
@@ -613,27 +632,13 @@ const BreakthroughEffect = defineAsyncComponent(() => import('./components/Break
     }
   }
 
-  // ===== 后台节流：暂停 spirit worker，避免后台/息屏持续发热 =====
-  // Web Worker 的 setInterval 不受浏览器后台节流（与主线程 setTimeout 不同），
-  // 即使切后台/锁屏，spirit worker 仍每秒唤起 CPU → 触发 gainSpirit → 响应式更新 + saveData。
-  // 这是"未进入挂机战斗时设备仍发热"的首要原因。切后台时暂停 worker，回前台再恢复（并补算灵回复）。
-  const handleVisibilityChange = () => {
-    if (document.hidden) {
-      if (spiritWorker.value) {
-        spiritWorker.value.postMessage({ type: 'stop' })
-      }
-    } else {
-      // 回前台：先补算息屏期间灵力回复（按已流逝时间，最多回满 maxSpirit），再恢复 worker
-      try { playerStore.regenerateSpirit() } catch (e) { /* 静默 */ }
-      if (!isStartScreen.value) {
-        if (spiritWorker.value) {
-          spiritWorker.value.postMessage({ type: 'start' })
-        } else {
-          startAutoGain()
-        }
-      }
-    }
+  // 灵力只按在线前台实际收到的 tick 增长。
+  const updateSpiritWorker = () => {
+    const active = !isStartScreen.value && !isLoading.value && !document.hidden && navigator.onLine !== false
+    if (spiritWorker.value) spiritWorker.value.postMessage({ type: active ? 'start' : 'stop' })
+    else if (active) startAutoGain()
   }
+  watch(isStartScreen, updateSpiritWorker)
 
   onMounted(() => {
     startAutoGain()
@@ -641,7 +646,9 @@ const BreakthroughEffect = defineAsyncComponent(() => import('./components/Break
     // pagehide 在移动端 Safari / bfcache 场景比 beforeunload 更可靠，作为备份保底
     window.addEventListener('pagehide', flushSave)
     window.addEventListener('keydown', handleEscKey)
-    document.addEventListener('visibilitychange', handleVisibilityChange)
+    document.addEventListener('visibilitychange', updateSpiritWorker)
+    window.addEventListener('online', updateSpiritWorker)
+    window.addEventListener('offline', updateSpiritWorker)
     // 注：人物立绘定义已在 loadGame() 中通过 await initCharacterDefs() 加载完成
     // 此处不再重复调用，避免与加载流程竞争造成 race condition（曾导致头像立绘 5 分钟后才显示）
   })
@@ -658,7 +665,9 @@ const BreakthroughEffect = defineAsyncComponent(() => import('./components/Break
     window.removeEventListener('beforeunload', flushSave)
     window.removeEventListener('pagehide', flushSave)
     window.removeEventListener('keydown', handleEscKey)
-    document.removeEventListener('visibilitychange', handleVisibilityChange)
+    document.removeEventListener('visibilitychange', updateSpiritWorker)
+    window.removeEventListener('online', updateSpiritWorker)
+    window.removeEventListener('offline', updateSpiritWorker)
   })
 
   // 当前路由菜单 key（模板中通过 computed 缓存，避免每次渲染都调用函数）
@@ -709,60 +718,103 @@ const BreakthroughEffect = defineAsyncComponent(() => import('./components/Break
     left: 0;
     right: 0;
     bottom: 0;
-    background: linear-gradient(135deg, #0D0D12 0%, #1A1A2E 50%, #16213E 100%);
+    background: radial-gradient(900px 600px at 50% 0%, rgba(120, 86, 32, 0.22), transparent 60%), linear-gradient(160deg, #080a0f 0%, #0b0f16 55%, #07090d 100%);
     display: flex;
     align-items: center;
     justify-content: center;
+    overflow: hidden;
     z-index: 9999;
   }
+  .loading-aurora {
+    position: absolute;
+    width: 720px;
+    height: 720px;
+    border-radius: 50%;
+    background: conic-gradient(from 120deg, rgba(201, 168, 94, 0.16), rgba(63, 92, 128, 0.12), rgba(124, 211, 168, 0.1), rgba(201, 168, 94, 0.16));
+    filter: blur(60px);
+    animation: loadingBreath 6s ease-in-out infinite;
+    pointer-events: none;
+  }
   .loading-content {
+    position: relative;
     text-align: center;
     padding: 40px;
   }
+  .loading-seal {
+    width: 64px;
+    height: 64px;
+    margin: 0 auto 18px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: radial-gradient(circle at 35% 30%, rgba(246, 231, 193, 0.22), rgba(10, 13, 19, 0.9) 65%);
+    border: 1px solid rgba(233, 207, 149, 0.45);
+    box-shadow: 0 0 0 6px rgba(201, 168, 94, 0.06), 0 0 34px rgba(201, 168, 94, 0.28), inset 0 0 18px rgba(201, 168, 94, 0.18);
+  }
+  .loading-seal span {
+    font-family: 'Ma Shan Zheng', 'KaiTi', serif;
+    font-size: 30px;
+    color: #f6e7c1;
+    text-shadow: 0 0 16px rgba(246, 231, 193, 0.55);
+  }
   .loading-title {
-    font-size: 36px;
+    font-family: 'Ma Shan Zheng', 'KaiTi', serif;
+    font-size: 38px;
     font-weight: bold;
-    color: #FFD700;
-    text-shadow: 0 0 20px rgba(255, 215, 0, 0.5);
-    margin-bottom: 16px;
-    font-family: '楷体', 'KaiTi', serif;
+    letter-spacing: 0.22em;
+    text-indent: 0.22em;
+    background: linear-gradient(180deg, #fff6df 0%, #e9cf95 45%, #b88a3d 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    filter: drop-shadow(0 4px 18px rgba(201, 168, 94, 0.35));
+    margin-bottom: 10px;
   }
   .loading-subtitle {
-    font-size: 16px;
-    color: #9CA3AF;
-    margin-bottom: 24px;
+    font-size: 13px;
+    letter-spacing: 0.16em;
+    color: #9a927f;
+    margin-bottom: 26px;
   }
   .loading-bar-container {
     width: 280px;
-    height: 8px;
-    background: rgba(255, 255, 255, 0.1);
-    border-radius: 4px;
+    height: 6px;
+    background: rgba(255, 255, 255, 0.07);
+    border-radius: 999px;
     overflow: hidden;
     margin: 0 auto 12px;
-    border: 1px solid rgba(255, 215, 0, 0.3);
+    border: 1px solid rgba(201, 168, 94, 0.18);
+    box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.6);
   }
   .loading-bar {
     height: 100%;
-    background: linear-gradient(90deg, #FFD700 0%, #FFA500 50%, #FFD700 100%);
-    border-radius: 4px;
-    transition: width 0.3s ease;
-    box-shadow: 0 0 10px rgba(255, 215, 0, 0.5);
+    background: linear-gradient(90deg, #8a5a1c 0%, #d9b56a 55%, #f6e7c1 100%);
+    border-radius: 999px;
+    transition: width 0.35s ease;
+    box-shadow: 0 0 14px rgba(217, 181, 106, 0.55);
   }
   .loading-percent {
-    font-size: 14px;
-    color: #FFD700;
+    font-size: 12px;
+    letter-spacing: 0.12em;
+    color: #d9b56a;
+    font-variant-numeric: tabular-nums;
     margin-bottom: 20px;
   }
   .loading-tip {
     font-size: 12px;
-    color: #F59E0B;
-    background: rgba(245, 158, 11, 0.1);
+    color: #e0a75a;
+    background: rgba(224, 167, 90, 0.08);
     padding: 12px 20px;
-    border-radius: 8px;
-    border: 1px solid rgba(245, 158, 11, 0.3);
-    max-width: 300px;
+    border-radius: 12px;
+    border: 1px solid rgba(224, 167, 90, 0.24);
+    max-width: 320px;
     margin: 0 auto;
-    line-height: 1.6;
+    line-height: 1.7;
+  }
+  @keyframes loadingBreath {
+    0%, 100% { transform: scale(1); opacity: 0.75; }
+    50% { transform: scale(1.08); opacity: 1; }
   }
 
   .game-container {
@@ -786,14 +838,13 @@ const BreakthroughEffect = defineAsyncComponent(() => import('./components/Break
   .top-bar {
     flex-shrink: 0;
     height: auto;
-    min-height: 56px;
-    background: rgba(20, 25, 30, 0.95);
-    backdrop-filter: blur(20px);
-    border-bottom: 1px solid rgba(139, 69, 19, 0.3);
+    min-height: 64px;
+    background: linear-gradient(180deg, rgba(10, 13, 19, 0.97), rgba(10, 13, 19, 0.86));
+    border-bottom: 1px solid rgba(201, 168, 94, 0.16);
     display: flex;
     align-items: center;
-    padding: 8px 12px;
-    gap: 12px;
+    padding: 10px 16px;
+    gap: 14px;
   }
 
   .player-info {
@@ -803,15 +854,69 @@ const BreakthroughEffect = defineAsyncComponent(() => import('./components/Break
     min-width: 0;
   }
 
+  .player-avatar {
+    width: 38px;
+    height: 38px;
+    flex-shrink: 0;
+    border-radius: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: 'Ma Shan Zheng', 'KaiTi', serif;
+    font-size: 22px;
+    color: #f6e7c1;
+    background:
+      radial-gradient(circle at 32% 26%, rgba(246, 231, 193, 0.25), transparent 62%),
+      linear-gradient(150deg, rgba(60, 44, 20, 0.9), rgba(16, 19, 26, 0.95));
+    border: 1px solid rgba(233, 207, 149, 0.32);
+    box-shadow: inset 0 0 12px rgba(201, 168, 94, 0.16), 0 6px 16px -10px rgba(0, 0, 0, 0.9);
+    text-shadow: 0 0 12px rgba(246, 231, 193, 0.4);
+  }
+
+  .player-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+  }
+
   .player-name-only {
-    font-family: 'Ma Shan Zheng', cursive;
-    font-size: 16px;
-    color: #F5DEB3;
+    font-family: 'Ma Shan Zheng', 'KaiTi', serif;
+    font-size: 17px;
+    line-height: 1.15;
+    color: #f2e8d4;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    max-width: 4em;
+    max-width: 7em;
     letter-spacing: 1px;
+    cursor: default;
+  }
+
+  .player-realm-line {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 10px;
+    line-height: 1.2;
+    color: #9a927f;
+    white-space: nowrap;
+  }
+
+  .player-realm {
+    max-width: 7em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    letter-spacing: 0.04em;
+  }
+
+  .player-level {
+    padding: 0 6px;
+    border-radius: 999px;
+    background: rgba(201, 168, 94, 0.1);
+    border: 1px solid rgba(201, 168, 94, 0.22);
+    color: #d9b56a;
+    font-variant-numeric: tabular-nums;
   }
 
   .resource-bar {
@@ -1029,7 +1134,8 @@ const BreakthroughEffect = defineAsyncComponent(() => import('./components/Break
   html.fx-medium .char-avatar.star-5::after { animation: none; }
 
   .cultivation-pool-fill {
-    background: linear-gradient(90deg, #9b59b6, #8e44ad, #9b59b6);
+    background: linear-gradient(90deg, rgba(201, 168, 94, 0.28), rgba(246, 231, 193, 0.72) 50%, rgba(201, 168, 94, 0.28));
+    box-shadow: 0 0 14px rgba(217, 181, 106, 0.22);
   }
 
   /* 主内容区 */
@@ -1044,9 +1150,8 @@ const BreakthroughEffect = defineAsyncComponent(() => import('./components/Break
   /* 底部导航 */
   .bottom-nav {
     flex-shrink: 0;
-    background: rgba(20, 25, 30, 0.98);
-    backdrop-filter: blur(20px);
-    border-top: 1px solid rgba(139, 69, 19, 0.3);
+    background: linear-gradient(0deg, rgba(8, 10, 15, 0.99), rgba(10, 13, 19, 0.92));
+    border-top: 1px solid rgba(201, 168, 94, 0.18);
   }
 
   .bottom-nav-secondary {
@@ -1058,8 +1163,9 @@ const BreakthroughEffect = defineAsyncComponent(() => import('./components/Break
     display: flex;
     justify-content: space-around;
     align-items: center;
-    height: 50px;
-    padding: 0 4px;
+    height: 54px;
+    padding: 0 6px;
+    gap: 2px;
   }
 
   .nav-item {
@@ -1067,36 +1173,57 @@ const BreakthroughEffect = defineAsyncComponent(() => import('./components/Break
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 2px;
+    gap: 3px;
     flex: 1;
-    height: 100%;
+    height: calc(100% - 10px);
+    margin: 0 1px;
     cursor: pointer;
-    transition: all 0.2s ease;
-    color: #C9C4BA;
-    border-radius: 8px;
-    max-width: 80px;
+    transition: color 0.2s ease, background 0.2s ease, transform 0.15s ease;
+    color: #9a927f;
+    border-radius: 12px;
+    max-width: 84px;
+    position: relative;
   }
 
   .nav-item:active {
     transform: scale(0.95);
-    background: rgba(139, 69, 19, 0.1);
   }
 
   .nav-item.active {
-    color: #DAA520;
+    color: #f0d79c;
+    background: linear-gradient(180deg, rgba(201, 168, 94, 0.16), rgba(201, 168, 94, 0.04));
+    box-shadow: inset 0 0 0 1px rgba(233, 207, 149, 0.18);
+  }
+
+  .nav-item.active::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 50%;
+    width: 18px;
+    height: 2px;
+    transform: translateX(-50%);
+    border-radius: 0 0 2px 2px;
+    background: linear-gradient(90deg, transparent, #f6e7c1, transparent);
+    box-shadow: 0 0 10px rgba(246, 231, 193, 0.7);
   }
 
   .nav-item.active .nav-icon {
-    filter: drop-shadow(0 0 6px rgba(218, 165, 32, 0.6));
+    filter: drop-shadow(0 0 7px rgba(233, 207, 149, 0.55));
   }
 
   .nav-icon {
-    font-size: 20px;
-    transition: all 0.2s ease;
+    font-size: 21px;
+    transition: transform 0.2s ease, filter 0.2s ease;
+  }
+
+  .nav-item.active .nav-icon {
+    transform: translateY(-1px);
   }
 
   .nav-label {
     font-size: 10px;
+    letter-spacing: 0.04em;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1209,13 +1336,15 @@ const BreakthroughEffect = defineAsyncComponent(() => import('./components/Break
       position: fixed;
       left: 0;
       top: 0;
-      width: 80px;
+      width: 84px;
       height: 100vh;
-      background: rgba(15, 18, 25, 0.98);
-      backdrop-filter: blur(20px);
-      border-right: 1px solid rgba(139, 69, 19, 0.25);
+      background:
+        radial-gradient(240px 180px at 50% 0%, rgba(201, 168, 94, 0.12), transparent 70%),
+        linear-gradient(180deg, rgba(10, 13, 19, 0.99), rgba(8, 10, 15, 0.99));
+      border-right: 1px solid rgba(201, 168, 94, 0.16);
       z-index: 100;
       flex-direction: column;
+      box-shadow: 18px 0 40px -36px rgba(0, 0, 0, 0.9);
     }
 
     .desktop-sidebar-inner {
@@ -1225,83 +1354,126 @@ const BreakthroughEffect = defineAsyncComponent(() => import('./components/Break
       justify-content: flex-start;
       height: 100%;
       width: 100%;
-      padding: 16px 0 12px;
+      padding: 18px 8px 14px;
       gap: 4px;
     }
 
     .sidebar-logo {
-      font-size: 28px;
-      margin-bottom: 16px;
-      color: #DAA520;
-      text-shadow: 0 0 10px rgba(218, 165, 32, 0.4);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+      margin-bottom: 18px;
+      color: #e9cf95;
+    }
+
+    .sidebar-logo-text {
+      width: 42px;
+      height: 42px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: 'Ma Shan Zheng', 'KaiTi', serif;
+      font-size: 26px;
+      border-radius: 14px;
+      background: radial-gradient(circle at 32% 26%, rgba(246, 231, 193, 0.22), rgba(12, 15, 21, 0.9) 65%);
+      border: 1px solid rgba(233, 207, 149, 0.3);
+      box-shadow: 0 0 20px rgba(201, 168, 94, 0.18), inset 0 0 14px rgba(201, 168, 94, 0.12);
+      text-shadow: 0 0 14px rgba(246, 231, 193, 0.45);
+    }
+
+    .sidebar-logo-sub {
+      font-size: 9px;
+      letter-spacing: 0.4em;
+      text-indent: 0.4em;
+      color: rgba(233, 207, 149, 0.55);
     }
 
     .desktop-sidebar .nav-item {
       flex-direction: column;
       width: 100%;
       max-width: none;
-      height: 56px;
+      height: 58px;
       flex: none;
-      border-radius: 0;
-      gap: 2px;
-      padding: 6px 0;
-      transition: all 0.2s;
-      border-left: 3px solid transparent;
+      border-radius: 12px;
+      gap: 3px;
+      padding: 7px 0 6px;
+      transition: color 0.2s ease, background 0.2s ease;
+      border-left: none;
     }
 
     .desktop-sidebar .nav-item.active {
-      border-left-color: #DAA520;
-      background: rgba(218, 165, 32, 0.08);
+      background: linear-gradient(180deg, rgba(201, 168, 94, 0.18), rgba(201, 168, 94, 0.05));
+      box-shadow: inset 0 0 0 1px rgba(233, 207, 149, 0.16), 0 8px 20px -16px rgba(201, 168, 94, 0.6);
+      color: #f6e7c1;
+    }
+
+    .desktop-sidebar .nav-item.active::after {
+      content: '';
+      position: absolute;
+      left: 0;
+      top: 50%;
+      width: 2px;
+      height: 24px;
+      transform: translateY(-50%);
+      border-radius: 0 2px 2px 0;
+      background: linear-gradient(180deg, #f6e7c1, #b88a3d);
+      box-shadow: 0 0 10px rgba(246, 231, 193, 0.6);
     }
 
     .desktop-sidebar .nav-item:hover {
-      background: rgba(218, 165, 32, 0.05);
+      background: rgba(201, 168, 94, 0.07);
+      color: #e9cf95;
     }
 
     .desktop-sidebar .nav-icon {
-      font-size: 22px;
+      font-size: 21px;
     }
 
     .desktop-sidebar .nav-label {
       font-size: 10px;
+      letter-spacing: 0.04em;
     }
 
     .sidebar-save-btn {
       margin-top: auto;
-      padding: 10px 0;
+      padding: 10px 0 0;
+      width: 100%;
     }
 
     .main-column {
-      margin-left: 80px;
+      margin-left: 84px;
       flex: 1;
       display: flex;
       flex-direction: column;
       min-height: 100vh;
+      position: relative;
+      z-index: 1;
     }
 
     .top-bar {
       position: sticky;
       top: 0;
       z-index: 50;
-      padding: 10px 24px;
-      gap: 16px;
+      padding: 12px 28px;
+      gap: 18px;
     }
 
     .player-name-only {
-      font-size: 16px;
-      max-width: 4em;
+      font-size: 18px;
+      max-width: 10em;
     }
 
     .resource-bar {
-      gap: 20px;
+      gap: 12px;
     }
 
     .resource-item {
-      padding: 4px 12px;
+      padding: 6px 14px;
     }
 
     .cultivation-bar {
-      padding: 6px 24px;
+      padding: 8px 28px;
     }
 
     .bottom-nav {
@@ -1309,34 +1481,34 @@ const BreakthroughEffect = defineAsyncComponent(() => import('./components/Break
     }
 
     .content-area {
-      max-width: 800px;
+      max-width: 1180px;
       margin: 0 auto;
       width: 100%;
-      padding: 20px 24px;
+      padding: 24px 28px 40px;
     }
   }
 
   /* 大屏幕优化 (≥1440px) */
   @media (min-width: 1440px) {
     .desktop-sidebar {
-      width: 90px;
+      width: 96px;
     }
 
     .main-column {
-      margin-left: 90px;
+      margin-left: 96px;
     }
 
     .content-area {
-      max-width: 960px;
-      padding: 24px 32px;
+      max-width: 1320px;
+      padding: 28px 40px 48px;
     }
 
     .desktop-sidebar .nav-item {
-      height: 60px;
+      height: 62px;
     }
 
     .desktop-sidebar .nav-icon {
-      font-size: 24px;
+      font-size: 23px;
     }
 
     .desktop-sidebar .nav-label {
@@ -1355,7 +1527,7 @@ const BreakthroughEffect = defineAsyncComponent(() => import('./components/Break
   }
 
   html:not(.dark) .top-bar {
-    background: rgba(248, 245, 239, 0.55);
+    background: rgba(248, 245, 239, 0.92);
     border-bottom: 1px solid rgba(122, 158, 126, 0.4);
   }
 
@@ -1431,7 +1603,7 @@ const BreakthroughEffect = defineAsyncComponent(() => import('./components/Break
   }
 
   html:not(.dark) .bottom-nav {
-    background: rgba(248, 245, 239, 0.55);
+    background: rgba(248, 245, 239, 0.94);
     border-top: 1px solid rgba(122, 158, 126, 0.3);
   }
 
@@ -1444,7 +1616,7 @@ const BreakthroughEffect = defineAsyncComponent(() => import('./components/Break
   }
 
   html:not(.dark) .desktop-sidebar {
-    background: rgba(248, 245, 239, 0.55);
+    background: rgba(248, 245, 239, 0.94);
     border-right: 1px solid rgba(122, 158, 126, 0.3);
   }
 

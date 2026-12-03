@@ -5,12 +5,19 @@ import { CombatManager, CombatEntity, CombatType, isBattleOver } from '../plugin
 import { getAllResonanceEffects, applyResonanceToCombatStats } from '../plugins/schoolResonance'
 import { getRandomHerb, getRandomOre, getRandomLiquid, getRandomCore, getRandomSpecial, getRandomZoneMaterial, characterInnerPillList } from '../plugins/materials'
 import { getExclusiveMultiplier } from '../plugins/exclusiveEquipment'
-import { getAffixesForSlot, setBonuses, rarityConfig, calculateEquipmentScore } from '../plugins/buildSystem'
+import { getAffixesForSlot, setBonuses, rarityConfig, calculateEquipmentScore, getEquipmentDropLevel, getEquipmentRequiredLevel } from '../plugins/buildSystem'
+import { buildHeroCombatStats } from '../plugins/heroEquipment'
 import { craftCurrencies, pickCraftCurrency, CRAFT_DROP_CHANCE_BY_ZONE } from '../plugins/craftCurrency'
 import { getSocketsByRarity, getRandomRune } from '../plugins/runes'
 import { equipmentNameParts } from '../plugins/gacha'
 import { BOSS_MATERIALS, getBossEncounterChance, ZONE_BOSSES, getBossMaterialByBossId, BOSS_TICKETS, getBossTicketByBossId, CHARACTER_BOSS_TICKETS } from '../plugins/cultivationSystem'
 import { getCharacterAvatar, getCharacterThumbnail, getCharacterSkinUrl, getSkinCount, characterList as _charList, starConfig as _starCfg, getEffectiveBaseStats, getCharacterDefeatedUrl } from '../plugins/characters'
+import { getHeroArt } from '../plugins/heroArt'
+import { getHeroCombatLoadout } from '../plugins/heroProgression'
+import { heroGear } from '../plugins/heroGear'
+import { getHeroBoss, heroBosses } from '../plugins/heroBosses'
+import { createHeroCombat } from '../plugins/heroCombat'
+import { battleImpact, battleSupport } from '../plugins/battlePresentation'
 import { getInitialSkills, deduplicateSkills, getSkillSchoolByCharacter, getSkillsForBreakthrough } from '../plugins/skills'
 import { getMonsterAvatarSync } from '../plugins/monsters'
 import { getIconUrl } from '../plugins/icons'
@@ -98,6 +105,7 @@ let currentBossBatchId = 0
 // 概率策略：50% 真实最后一击者（若仍存活），50% 从存活出战角色随机挑选（二选一各 25% 期望）。
 // 去重：存活角色 > 1 时，避免与上次展示角色相同，保证角色展示多样性。
 function pickBossKillKiller(allPlayers, lastAttacker) {
+  if (lastAttacker && (allPlayers || []).some(player => player?.heroCombat)) return lastAttacker
   const alivePlayers = (allPlayers || []).filter(p => p && p.currentHealth > 0)
   let killer
   if (alivePlayers.length === 0) {
@@ -120,17 +128,6 @@ function pickBossKillKiller(allPlayers, lastAttacker) {
 // 技能释放事件总线：技能攻击时写入 { skillName, casterName, isBoss, ts }
 // SkillCinematic watch 此 ref 触发技能名全屏特写演出（仅 BOSS 战触发，避免普通战斗喧宾夺主）
 const skillCastEvent = ref(null)
-
-// 跨回合技能演出定时器清理：避免上一回合未触发的 setTimeout 与新回合堆叠
-// 原实现：每回合 roundSkillEvents.forEach 用 setTimeout(idx*1800ms) 串行触发，
-// 若新回合在上一回合定时器未跑完时开始，两组定时器叠加 → 演出指数级堆叠 → 严重卡顿
-// 修复：记录所有待触发定时器 id，新回合开始前 clearTimeout 清空
-let pendingSkillTimers = []
-function clearPendingSkillTimers() {
-  if (pendingSkillTimers.length === 0) return
-  for (const id of pendingSkillTimers) clearTimeout(id)
-  pendingSkillTimers = []
-}
 
 // Dev 调试：浏览器 console 可手动触发技能演出（仅 dev 模式暴露）
 // 用法：在 /exploration 页面 console 执行 testSkillFx('火球术', '测试角色')
@@ -158,8 +155,6 @@ const idleEncounterCount = ref(0)
 const idleProgress = ref(0)
 const idleTimeRemaining = ref('')
 const lastSummary = ref(null)
-const combatState = ref({ inCombat: false, combatManager: null })
-const animState = ref({ playerAttack: false, playerHurt: false, enemyAttack: false, enemyHurt: false })
 const treasureFlash = ref({ show: false, tier: '', title: '', desc: '', icon: '' })
 // 人物 BOSS 入场演出：从屏幕上方滑入、居中展示后向下滑出
 // 字段说明：
@@ -212,7 +207,7 @@ const bossSpawned = ref(false)         // 当前轮是否已有 BOSS 战进行�
 const bossDefeated = ref(false)        // 本次挂机是否曾击杀任意一轮 BOSS（用于横幅/结算）
 const bossSpawnRound = ref(-1)         // 当前进行中 BOSS 所属的轮次索引（-1 表示无）
 const bossAttemptedRound = ref(-1)     // 已刷出过 BOSS 的轮次索引，防止同轮重复刷新
-const bossSpawnTime = ref(0)           // BOSS 刷出时刻（ms 时间戳），用于 1 分钟限时判定
+const bossSpawnTime = ref(0)           // BOSS 刷出时的在线挂机时长（ms）
 const bossRoundsCleared = ref(0)       // 已击杀 BOSS 的轮次数（通过核心挑战的轮次）
 const bossRoundsFailed = ref(0)        // BOSS 未击杀（失败/超时）的轮次数
 const bossTimeRemaining = ref('')     // BOSS 限时剩余（mm:ss），供 UI 倒计时展示
@@ -427,122 +422,10 @@ const MEMBER_ACTIONS = {
   ]
 }
 
-// 怪物攻击动作描写
-const ENEMY_ATTACK_ACTIONS = {
-  normal: [
-    '${n}发出低沉咆哮，利爪带着腥风横扫而至，空气被撕裂出刺耳尖啸！',
-    '${n}猛地扑跃而起，血盆大口直咬向队伍前排，獠牙上还滴落着涎水！',
-    '${n}尾巴如钢鞭般抽击过来，所过之处碎石飞溅、草木成齑！',
-    '${n}猛地一跺脚，震得大地微微颤栗，一股冲击波向四周扩散开来！',
-    '${n}张口喷出一团腥臭黑雾，雾气所过之处草木瞬间枯萎发黑！',
-    '${n}身形陡然加速，化作一道黑影直扑而来，速度快得令人咋舌！',
-    '${n}双爪在胸前一划，两道弧形气刃交叉斩出，所过之处寸草不生！',
-    '${n}仰头发出震天嘶吼，声波化作实质冲击，震得众人气血翻涌！',
-    '${n}猛吸一口气，腹部鼓起如球，随即喷出一道灼热的吐息！',
-    '${n}利爪在地面划出深深沟壑，借着反作用力猛冲而至！'
-  ],
-  elite: [
-    '${n}浑身灵光暴涨，气息节节攀升，显然动了真格！一掌拍出灵力凝聚成兽形虚影！',
-    '${n}双目猩红，周身煞气凝成实质，化作数道黑色利箭破空射来！',
-    '${n}身形一晃分出三道残影，从不同方向同时发动攻击，虚实难辨！',
-    '${n}仰天怒吼，天地间灵气竟被牵引而来，在其头顶凝聚成一颗巨大能量球！',
-    '${n}利爪撕裂虚空，一道漆黑空间裂缝骤然出现，吞噬着周遭一切！',
-    '${n}体表鳞甲泛起幽光，防御力骤增的同时发起了狂暴的连续攻击！',
-    '${n}脚踏诡异步法，身形忽左忽右，每一次现身都伴随着致命一击！',
-    '${n}张口吐出一颗内丹，内丹悬浮半空放射出万道光芒，攻势倍增！',
-    '${n}周身浮现出古老符文，符文流转间威力倍增，一拳轰出地动山摇！',
-    '${n}双翼猛地展开，掀起滔天狂风，风中还夹杂着无数风刃！'
-  ],
-  boss: [
-    '${n}威压如山，举手投足间引动天地法则变色，一只遮天巨手凌空拍下！',
-    '${n}冷笑一声，指尖凝聚出毁天灭地的能量光束，所过之处空间都在崩碎！',
-    '${n}身化万千残影，每一道都拥有本尊八成实力，铺天盖地的攻势从四面八方涌来！',
-    '${n}召唤出领域之力，整个战场都被其法则笼罩，众人只觉灵力运转都变得滞涩！',
-    '${n}口中念念有词，古老的咒语回响在天地间，降下一道道毁灭神雷！',
-    '${n}一掌按向地面，大地崩裂，无尽地火岩浆喷涌而出，化作焚天火海！',
-    '${n}双目绽放出慑人神光，两道实质化的目光贯穿虚空，直射众人心神！',
-    '${n}召唤出本命法宝，法宝悬于头顶大放异彩，一道道恐怖术法接连不断！',
-    '${n}身形暴涨百丈，如远古巨兽般俯瞰众生，一脚踩下仿佛天都要塌了！',
-    '${n}施展出禁忌秘术，以自身精血为引，爆发出远超平常的恐怖战力！',
-    '${n}操控空间之力，身形在战场中瞬间挪移，每一次出现都带来致命打击！',
-    '${n}周身浮现出九道法相，法相同步结印，九道不同属性的攻击同时降临！'
-  ]
-}
-
-// 战斗特效描写
-const COMBAT_EFFECTS = {
-  crit: [
-    '⚡ 暴击！这一击精准命中要害，敌人发出痛苦的嘶吼，鲜血喷涌而出！',
-    '💥 致命一击！灵力在敌人体内轰然爆发，造成了难以置信的伤害！',
-    '🎯 完美命中！找到了敌人灵力运转的破绽，这一击的威力提升了数倍！',
-    '🔥 暴击！真火焚尽敌人护体灵气，直接作用在其本体之上，焦糊味弥漫开来！',
-    '⚔️ 暴击！兵刃深深没入敌人身体，鲜血顺着刃尖滴滴答答洒落一地！'
-  ],
-  combo: [
-    '🌀 连击！攻势如行云流水般连绵不绝，敌人根本无从招架！',
-    '⚡ 连击！一快再快，剑光闪烁间敌人已身中数创，毫无还手之力！',
-    '💨 连击！身形化作残影，从各个角度发动猛攻，敌人只能被动挨打！',
-    '✨ 连击！招式衔接得天衣无缝，一波未平一波又起，彻底压制了敌人！',
-    '🗡️ 连击！数道攻击同时命中，每一击都落在相同位置，伤害层层叠加！'
-  ],
-  dodge: [
-    '💨 闪避！身形一侧，堪堪躲过了这记致命攻击，发丝被劲风削断数缕！',
-    '🌀 闪避！脚下踏着玄妙步法，在间不容发之际避开了敌人的锋芒！',
-    '✨ 闪避！身形如柳絮般轻飘飘荡开，敌人的攻击尽数落空，威势大减！',
-    '🌊 闪避！顺着敌人的攻势借力打力，轻巧地从攻击缝隙中穿梭而过！',
-    '⚡ 闪避！电光火石间身形挪移，敌人的攻击擦着衣角掠过，好险！'
-  ],
-  vampire: [
-    '🩸 吸血！攻击中带着奇异力量，敌人的气血顺着兵刃流入体内，伤势有所恢复！',
-    '🌙 吸血！月牙形的灵力刃划过敌人身体，鲜血化作红光被吸入体内！',
-    '💫 吸血！施展出吸血秘术，敌人的生命力正以肉眼可见的速度流失！',
-    '🔴 吸血！每一次攻击都抽取着敌人的精气，转化为自身的灵力！',
-    '✨ 吸血！血光闪烁间，敌人变得萎靡不振，而我方却精神焕发！'
-  ],
-  stun: [
-    '💫 眩晕！这一击正中敌人头部，它晃了晃脑袋，身形踉跄，一时竟无法行动！',
-    '⚡ 眩晕！灵力冲击着敌人的识海，它目光涣散，呆立在原地动弹不得！',
-    '🌟 眩晕！神魂震荡，敌人如同被施了定身术一般，直挺挺地站在那里！',
-    '🌀 眩晕！天旋地转，敌人连站都站不稳，更别说发动攻击了！',
-    '💥 眩晕！一记重击轰在敌人天灵盖上，它眼冒金星，彻底懵了！'
-  ],
-  counter: [
-    '🛡️ 反击！借着敌人攻击的力道顺势反击，这一击来得又快又猛！',
-    '⚔️ 反击！敌人攻击落空的瞬间，我方抓住破绽反手一剑，正中要害！',
-    '💥 反击！以彼之道还施彼身，敌人的攻势越猛，这记反击就越狠！',
-    '🌀 反击！身法一转绕到敌人侧面，趁其旧力已尽新力未生之时发动猛攻！',
-    '✨ 反击！卸力之后顺势反攻，敌人避无可避，只能硬生生吃下这一击！'
-  ],
-  shield: [
-    '🛡️ 护盾！一道灵光护盾骤然展开，硬生生挡下了这记杀招，护盾上泛起阵阵涟漪！',
-    '💎 护盾！罡气凝为实质铠甲，敌人的攻击打在上面只留下浅浅白痕！',
-    '✨ 护盾！护体灵光暴涨，将敌人的攻击尽数弹开，毫发无伤！',
-    '🔮 护盾！阵法光芒亮起，一层半透明的光罩笼罩全身，防御力大增！',
-    '🌀 护盾！灵力激荡形成防护屏障，任凭狂风骤雨般的攻击也岿然不动！'
-  ],
-  heal: [
-    '💚 治疗！一道碧绿灵光笼罩全身，伤口以肉眼可见的速度愈合着！',
-    '🌿 治疗！药力化开，气血翻涌间伤势好转，精神也振奋了不少！',
-    '✨ 治疗！温和的灵力游走于四肢百骸，修补着受损的经脉与肉身！',
-    '💫 治疗！疗伤圣药效果立竿见影，苍白的面色渐渐变得红润起来！',
-    '🌸 治疗！花瓣般的灵光飘落，每一片都带来生机，滋养着受损的躯体！'
-  ],
-  bleed: [
-    '🩸 流血！敌人身上的伤口血流不止，气息渐渐变得虚弱！',
-    '🌙 流血！月牙形的伤痕深可见骨，鲜血如泉涌般喷出，染红了地面！',
-    '💔 流血：每一次动作都牵扯着伤口，鲜血不断渗出，敌人的动作越来越慢！',
-    '🔴 流血：创伤处血液根本无法凝固，敌人的生命力在飞速流逝！',
-    '💧 流血：鲜血顺着身体不断滴落，地上已经积了一小滩，敌人面色惨白！'
-  ]
-}
-
 // ============ 队伍成员挂机状态（每人独立血条和build） ============
 const teamMemberStates = ref([])
 
 // 兼容旧版血条变量（ZoneSelector.vue 使用）
-const idlePlayerHP = ref(100)
-const idlePlayerMaxHP = ref(100)
-const idlePlayerDefeated = ref(false)
 
 // 队伍总 Build 强度（所有出战成员之和）
 const playerBuildStrength = computed(() => {
@@ -580,6 +463,7 @@ const teamAvgEffectiveHP = computed(() => {
   }
   let sum = 0
   for (const m of team) {
+    if (m.heroProgression) { sum += buildHeroCombatStats(m, computePetMultiplier).maxHealth; continue }
     // 基础+天赋血量
     const eff = getEffectiveBaseStats(m)
     const ts = m.talentStats || {}
@@ -694,14 +578,9 @@ const activePillBuffList = computed(() => {
 
 // 在线每场遭遇间隔：5 秒
 const ENCOUNTER_INTERVAL = 5000
-// BOSS 击杀后下一轮延后时间：已取消（原 2000ms 用于让十杀文案逐字砸入+停留完整播完）
-// 用户要求取消强制 7 秒延时设定，不再为显示击杀文字而强制等待
-const BOSS_KILL_EXTRA_DELAY = 0
-let lastBossKillTs = 0
-// 回合内动画延时：等待 BattleStage 播完当前回合的所有动作（攻击/buff/回复/技能/战场情况），
-// 每动作 1 秒(ACTION_DELAY)，3玩家队伍约 3-4 动作/回合，故等待约 3.5 秒让动画播完再进入下一回合，
-// 避免回合切换太快导致人物抖动频闪
-const ROUND_ANIM_DELAY = 3500
+// 战斗节拍按遭遇类型固定；特效档位不能影响限时挑战能打几轮。
+const IDLE_ROUND_INTERVAL = 2000
+const IDLE_BOSS_ROUND_INTERVAL = 2800
 // BOSS 挑战每回合间隔：3 玩家 × 1秒 + 怪物 1秒 = 4 秒/回合，降低手机运算负担
 // 原硬编码 750ms 在高 HP BOSS（无法秒杀）场景下回合极快，导致移动端 CPU 负担过重
 const BOSS_ROUND_INTERVAL = 4000
@@ -744,10 +623,15 @@ function getPillBuffMultiplier(type) {
 
 let idleInterval = null
 let idleTimer = null
-let idleTimerInterval = 2000 // 前台 2s 更新进度条（精度足够），后台时动态切回 1s 检测漏算
-let visibilityHandler = null // 页面可见性监听器引用（息屏/切后台返回时补算挂机进度）
+const onlineIdlePaused = ref(false)
+const idleNetworkAvailable = ref(typeof navigator === 'undefined' || navigator.onLine !== false)
+const IDLE_CLOCK_INTERVAL = 2000
+let idleElapsed = 0
+let idleClockAt = 0
+let idleDuration = 0
+let resumeIdleRound = null
+let unsubscribeIdleLoad = null
 let isRunning = false // 重入锁
-let isRunningSince = 0 // isRunning 加锁时间戳（死锁保护：超 30s 强制释放）
 let idleEncounterErrorCount = 0 // 挂机遭遇异常日志去重计数（避免刷屏）
 let isFinishingIdle = false // 挂机待结束标志：全队力竭后延迟结束期间置 true，阻止定时器再次触发遭遇
 let idleSessionId = 0 // 挂机会话 ID：每次 startIdle 递增，runIdleEncounter 捕获并校验，确保新挂机能中断上一场残留的遭遇循环
@@ -1155,9 +1039,10 @@ function buildDropParts(reward, info) {
 }
 
 // 合并难度参数，生成一个「有效区域」供战斗/奖励逻辑使用
-function buildEffectiveZone(zone, diff) {
+function buildEffectiveZone(zone, diff, heroRules = false) {
   return {
     ...zone,
+    heroRules,
     rewardMultiplier: diff.rewardMultiplier,
     recommendedStats: diff.recommendedStats,
     difficultyLabel: diff.label,
@@ -1173,21 +1058,6 @@ function buildEffectiveZone(zone, diff) {
 const SLOTS = ['artifact', 'head', 'body', 'legs', 'feet', 'shoulder', 'hands', 'wrist', 'necklace', 'ring1', 'ring2', 'belt']
 const RARITY_MULT = { common: 1, uncommon: 1.3, rare: 1.8, epic: 2.5, legendary: 4, mythic: 7 }
 
-// ===== M0 装备等级 iLvl（决定词缀可 roll 的最好档，决策 1）=====
-// 图序（zones.js 顺序 1~8）：青萝林1…混沌境8
-const ZONE_INDEX = {
-  forest_edge: 1, misty_valley: 2, phoenix_cave: 3, dragon_abyss: 4,
-  ghost_wasteland: 5, ice_palace: 6, immortal_ruins: 7, chaos_realm: 8
-}
-// 难度加成（effectiveZone.difficulty = 难度序号 1~5：游历1/试炼2/凶险3/绝境4/灭世5）
-const DIFF_ILVL_BONUS = { 1: 0, 2: 0, 3: 1, 4: 2, 5: 3 }
-// iLvl = 图序 + 难度加成（上限 11）
-function computeIlvl(effectiveZone) {
-  const zoneIdx = ZONE_INDEX[effectiveZone?.id] || 1
-  const diffBonus = DIFF_ILVL_BONUS[effectiveZone?.difficulty] || 0
-  return Math.min(11, zoneIdx + diffBonus)
-}
-
 // 使用真实装备名库（与抽卡系统一致），避免挂机产出「良品戒」这类虚拟命名
 function getEquipName(slot, rarity, setId = null) {
   const nameParts = equipmentNameParts[slot] || ['未知']
@@ -1201,14 +1071,20 @@ function getEquipName(slot, rarity, setId = null) {
 }
 
 function generateEquipment(rarity, effectiveZone, options = {}) {
-  const slot = SLOTS[Math.floor(Math.random() * SLOTS.length)]
+  const build = heroGear.find(set => set.hero === options.hero)
+  const legendary = options.professionLoot && build && ['legendary', 'mythic'].includes(rarity) && Math.random() < .35
+    ? build.legendary : null
+  const professionSet = options.professionLoot && build && !legendary && ['epic', 'legendary', 'mythic'].includes(rarity) && (options.guaranteedProfession || Math.random() < .45)
+    ? build : null
+  const slots = professionSet?.pieces || SLOTS
+  const slot = legendary?.slot || slots[Math.floor(Math.random() * slots.length)]
   const mult = RARITY_MULT[rarity] || 1
-  const ilvl = computeIlvl(effectiveZone)
+  const ilvl = getEquipmentDropLevel(effectiveZone?.id, effectiveZone?.difficulty)
   const affixes = getAffixesForSlot(slot, rarity, ilvl)
   const sockets = getSocketsByRarity(rarity)
-  let setId = null
-  if (['epic', 'legendary', 'mythic'].includes(rarity) && Math.random() < 0.3) {
-    const availableSets = getSetBonusBySlotMap().get(slot) || []
+  let setId = professionSet?.id ?? null
+  if (!setId && !legendary && ['epic', 'legendary', 'mythic'].includes(rarity) && Math.random() < 0.3) {
+    const availableSets = (getSetBonusBySlotMap().get(slot) || []).filter(set => !set.hero)
     if (availableSets.length > 0) setId = availableSets[Math.floor(Math.random() * availableSets.length)].id
   }
   // 可选：指定初始强化等级（高级难度档 BOSS 掉落用，直接产出 +N 强化装备）
@@ -1234,11 +1110,14 @@ function generateEquipment(rarity, effectiveZone, options = {}) {
     id: Date.now() + Math.random(),
     type: 'equipment',
     slot,
-    name: getEquipName(slot, rarity, setId),
+    name: legendary?.name ?? getEquipName(slot, rarity, setId),
     quality: rarity,
     rarity,
     qualityInfo: { name: (rarityConfig[rarity] || {}).name || rarity, color: (rarityConfig[rarity] || {}).color || '#999' },
     ilvl,          // M0 新增：装备等级（决定词缀可 roll 的最好档，影响极品追逐与地图进度意义）
+    dropZoneId: effectiveZone.id,
+    dropDifficulty: effectiveZone.difficulty,
+    requiredLevel: getEquipmentRequiredLevel(effectiveZone.id, effectiveZone.difficulty, enhanceLevel),
     sockets,       // M1 新增：灵纹槽数（按品质 0~3）
     runes: new Array(sockets).fill(null), // M1 新增：灵纹镶嵌位（与槽数等长，null 表示空槽）
     stats: {
@@ -1249,6 +1128,7 @@ function generateEquipment(rarity, effectiveZone, options = {}) {
     },
     affixes,
     setId,
+    ...(legendary && { legendaryEffect: legendary.id }),
     enhanceLevel,
     value: Math.floor(50 * effectiveZone.difficulty * mult)
   }
@@ -1296,48 +1176,6 @@ function generatePet(rarity, effectiveZone) {
   }
 }
 
-function createPlayerEntity() {
-  const s = store()
-  // 战斗单位直接采用「最终属性」（自然属性 + 已装备 + 套装 + 出战灵宠），
-  // 与人物属性对照面板、Build 计算口径完全一致，确保装备/灵宠真实作用于战斗。
-  const eff = s.getEffectiveStats
-  // 灵宠战斗率/抗性/特殊属性加成：recomputeAttributes 只对四维做 petMult 放大，
-  // 灵宠的 critRate/comboRate 等战斗率需在此处补上（与队伍成员 buildMemberCombatStats 口径一致）
-  const pet = s.activePet
-  const pca = pet?.combatAttributes || {}
-  const baseStats = {
-    health: eff.health || 0,
-    damage: eff.attack || 0,
-    defense: eff.defense || 0,
-    speed: eff.speed || 0,
-    // 灵宠战斗率/抗性独立叠加（移出 1.0 cap，可突破上限对抗敌方抗性）
-    critRate: (eff.critRate || 0) + (pca.critRate || 0),
-    comboRate: (eff.comboRate || 0) + (pca.comboRate || 0),
-    counterRate: (eff.counterRate || 0) + (pca.counterRate || 0),
-    stunRate: (eff.stunRate || 0) + (pca.stunRate || 0),
-    dodgeRate: (eff.dodgeRate || 0) + (pca.dodgeRate || 0),
-    vampireRate: (eff.vampireRate || 0) + (pca.vampireRate || 0),
-    critResist: (eff.critResist || 0) + (pca.critResist || 0),
-    comboResist: (eff.comboResist || 0) + (pca.comboResist || 0),
-    counterResist: (eff.counterResist || 0) + (pca.counterResist || 0),
-    stunResist: (eff.stunResist || 0) + (pca.stunResist || 0),
-    dodgeResist: (eff.dodgeResist || 0) + (pca.dodgeResist || 0),
-    vampireResist: (eff.vampireResist || 0) + (pca.vampireResist || 0),
-    healBoost: (eff.healBoost || 0) + (pca.healBoost || 0),
-    critDamageBoost: (eff.critDamageBoost || 0) + (pca.critDamageBoost || 0),
-    critDamageReduce: (eff.critDamageReduce || 0) + (pca.critDamageReduce || 0),
-    finalDamageBoost: (eff.finalDamageBoost || 0) + (pca.finalDamageBoost || 0),
-    finalDamageReduce: (eff.finalDamageReduce || 0) + (pca.finalDamageReduce || 0),
-    combatBoost: (eff.combatBoost || 0) + (pca.combatBoost || 0),
-    resistanceBoost: (eff.resistanceBoost || 0) + (pca.resistanceBoost || 0),
-    spiritDamage: s.spirit * 0.1,
-    maxHealth: s.baseAttributes.health
-  }
-  // 注意：s.baseAttributes 已由 store.recomputeAttributes 统一烘焙「装备 + 套装 + 出战灵宠(四维)」的全部加成，
-  // 四维切勿再叠加；灵宠的战斗率/抗性/特殊属性 recomputeAttributes 未烘焙，故在此补充。
-  return new CombatEntity(s.name, s.level, baseStats, s.realm)
-}
-
 // BOSS 整体实力倍率：统一应用于所有 BOSS 战斗数值（血量/攻击/防御/速度）
 // 平衡修复（v3）：1.2 倍偏弱，玩家反馈各地图各难度 BOSS 血量太低、过简单。
 // 上调至 1.5，配合小怪整体强化，让 BOSS 战更具挑战性（HP 和 DEF 用此倍率，ATK 单独基于 recommendedStats.health）
@@ -1359,8 +1197,21 @@ function getLateZoneMult(zoneId) {
   return LATE_ZONE_ENEMY_MULT[zoneId] || 1
 }
 
+// 五主角有独立等级轴和固定三席队伍，分别标定小怪承伤、精英压力及首领战长。
+const HERO_ZONE_BALANCE = {
+  forest_edge:    { mobHP: 1.22, mobATK: .90, bossHP: .72, bossATK: .88 },
+  misty_valley:   { mobHP: 1.48, mobATK: .89, bossHP: 1.17, bossATK: .93 },
+  phoenix_cave:   { mobHP: 1.16, mobATK: .66, bossHP: .99, bossATK: .83 },
+  dragon_abyss:   { mobHP: 1.14, mobATK: .91, bossHP: .91, bossATK: .91 },
+  ghost_wasteland:{ mobHP: .94, mobATK: .68, bossHP: .72, bossATK: .82 },
+  ice_palace:     { mobHP: .91, mobATK: .61, bossHP: .26, bossATK: .62 },
+  immortal_ruins: { mobHP: .71, mobATK: .44, bossHP: .087, bossATK: .53 },
+  chaos_realm:    { mobHP: .24, mobATK: .29, bossHP: .017, bossATK: .29 }
+}
+
 function createBossEnemy(bossData, effectiveZone) {
   const secretLv = effectiveZone.difficulty
+  const tuning = effectiveZone.heroRules ? HERO_ZONE_BALANCE[effectiveZone.id] : null
   // 平衡修复（v2）：BOSS 的 HP/DEF/ATK 三维解耦，避免秒杀
   //   - HP/DEF 用 totalBossMult（保证战斗长度和破防需求）
   //   - ATK 基于 zone.recommendedStats.health 设计，让推荐属性玩家能扛 5-7 回合
@@ -1368,7 +1219,7 @@ function createBossEnemy(bossData, effectiveZone) {
   const scale = effectiveZone.enemyScale || 1
   const lateMult = getLateZoneMult(effectiveZone.id)
   const totalBossMult = BOSS_POWER_MULTIPLIER * lateMult
-  const scaledHealth = Math.floor(bossData.stats.health * scale * totalBossMult)
+  const scaledHealth = Math.max(1, Math.floor(bossData.stats.health * scale * totalBossMult * (tuning?.bossHP ?? 1)))
   const scaledDefense = Math.floor((bossData.stats.defense || 0) * scale * totalBossMult)
   const scaledSpeed = Math.floor((bossData.stats.speed || 10) * BOSS_POWER_MULTIPLIER * Math.sqrt(lateMult))
   // BOSS 攻击力：基于推荐血量的固定比例，后期秘境温和增长
@@ -1377,7 +1228,7 @@ function createBossEnemy(bossData, effectiveZone) {
   const recHealth = (effectiveZone.recommendedStats?.health || bossData.stats.health * 0.1) * scale
   const bossAtkLateFactor = 1 + (lateMult - 1) * 0.3
   const bossAtkRatio = 0.22
-  const scaledAttack = Math.floor(recHealth * bossAtkRatio * bossAtkLateFactor)
+  const scaledAttack = Math.max(1, Math.floor(recHealth * bossAtkRatio * bossAtkLateFactor * (tuning?.bossATK ?? 1)))
   // 高难度档 boss 附加额外战斗属性，让其对高 build 玩家有真实威胁
   const bossCombatBoost = Math.min(0.4, Math.max(0, (scale - 1) * 0.15) + (lateMult - 1) * 0.08)
   // finalDamageBoost 温和化（原值过高让 boss 攻击端过强）
@@ -1645,12 +1496,12 @@ function createCharacterBossEnemy(character, effectiveZone, difficultyKey) {
   baseStats.defense = baseStats.defense || refBoss.stats.defense
   baseStats.speed = baseStats.speed || refBoss.stats.speed
 
-  const enemy = new CombatEntity(character.name, effectiveZone.minLevel, baseStats, 'BOSS')
+  const enemy = new CombatEntity(character.ticket ? `${character.name}·道影` : character.name, effectiveZone.minLevel, baseStats, 'BOSS')
   enemy.tier = 'boss'
   enemy.bossId = 'character_' + character.id  // 用 character_ 前缀区分
   enemy.bossData = {
     id: 'character_' + character.id,
-    name: character.name,
+    name: enemy.name,
     description: character.description || '人物形态 BOSS',
     traits: ['人物形态', `${character.star}星`],
     stats: { attack: baseStats.damage, health: baseStats.health, defense: baseStats.defense, speed: baseStats.speed },
@@ -1661,6 +1512,13 @@ function createCharacterBossEnemy(character, effectiveZone, difficultyKey) {
   enemy.isCharacterBoss = true
   enemy.characterBossId = character.id
   enemy.characterBossStar = character.star
+  if (character.ticket) {
+    const art = { templateId: character.id, heroProgression: { unlockedRealm: Math.min(2, Math.floor((getEquipmentRequiredLevel(effectiveZone.id) - 1) / 6)) } }
+    enemy.avatar = getHeroArt(art, 'card')
+    enemy.portrait = getHeroArt(art, 'portrait')
+    enemy.arena = getHeroArt(art, 'arena')
+    return enemy
+  }
   // 登场立绘：优先 skin5（专属 BOSS 立绘），skin5 不存在时用该角色最高编号皮肤作为 BOSS 形态
   // 修复：云隐(char_009)等只有 3 个皮肤的角色无 skin5，原逻辑回退到原立绘导致 BOSS 登场无差异化
   const skinCount = getSkinCount({ id: character.id })
@@ -1734,7 +1592,8 @@ function triggerCharacterBossDefeated(enemy, bossName) {
 // 这样多次 BOSS 窗口都刷同 2 名人物，种类与外部提示一致
 function refreshCharacterBosses() {
   const result = {}
-  for (const zone of zones) {
+  const fixedRoster = store().heroRosterVersion
+  for (const [zoneIndex, zone] of zones.entries()) {
     result[zone.id] = {}
     const diffList = zone.difficulties || []
     for (const diff of diffList) {
@@ -1744,6 +1603,14 @@ function refreshCharacterBosses() {
         continue
       }
       // 灭世难度：分配 2 名人物 BOSS（种类固定，整个挂机期间不变）
+      if (fixedRoster) {
+        result[zone.id][diff.key] = [0, 1].map(offset => {
+          const hero = heroBosses[(zoneIndex + offset) % heroBosses.length]
+          const avatar = getHeroArt({ templateId: hero.id, heroProgression: { unlockedRealm: Math.min(2, zoneIndex) } }, 'card')
+          return { characterId: hero.id, characterName: `${hero.name}·道影`, star: hero.star, avatar }
+        })
+        continue
+      }
       const [minStar, maxStar] = getCharacterBossStarRange(zone.id, diff.key)
       const candidates = []
       const usedIds = new Set()
@@ -1790,7 +1657,7 @@ function tryCreateCharacterBossEnemy(effectiveZone, difficultyKey, candidateInde
   const charBoss = charBosses[idx]
   if (!charBoss) return null
   // 灭世难度必刷，不做概率判定
-  const charTemplate = getCharListMap().get(charBoss.characterId)
+  const charTemplate = getHeroBoss(charBoss.characterId) || getCharListMap().get(charBoss.characterId)
   if (!charTemplate) return null
   return createCharacterBossEnemy(charTemplate, effectiveZone, difficultyKey)
 }
@@ -1820,8 +1687,8 @@ function generateBossEnemies(effectiveZone, difficultyKey) {
   return bosses
 }
 
-function generateZoneEnemy(effectiveZone, encounterCount, difficultyKey = 'xiongxian') {
-  const bossEnemies = generateBossEnemies(effectiveZone, difficultyKey)
+function generateZoneEnemy(effectiveZone, encounterCount, difficultyKey = 'xiongxian', allowBoss = true) {
+  const bossEnemies = allowBoss ? generateBossEnemies(effectiveZone, difficultyKey) : []
   const hasBoss = bossEnemies.length > 0
   const isElite = !hasBoss && encounterCount > 0 && encounterCount % 5 === 0
   const type = hasBoss ? CombatType.BOSS : isElite ? CombatType.ELITE : CombatType.NORMAL
@@ -1838,8 +1705,9 @@ function generateZoneEnemy(effectiveZone, encounterCount, difficultyKey = 'xiong
   // - DEF 倍率 0.15 → 0.20（+33%）
   // 后期秘境额外应用 LATE_ZONE_ENEMY_MULT，重点强化凤凰窟之后的怪物
   const lateMult = getLateZoneMult(effectiveZone.id)
-  const smallHpBase = Math.floor(effectiveZone.recommendedStats.health * 1.10 * scale * lateMult)
-  const smallAtkBase = Math.floor(effectiveZone.recommendedStats.attack * 0.80 * scale * lateMult)
+  const tuning = effectiveZone.heroRules ? HERO_ZONE_BALANCE[effectiveZone.id] : null
+  const smallHpBase = Math.max(1, Math.floor(effectiveZone.recommendedStats.health * 1.10 * scale * lateMult * (tuning?.mobHP ?? 1)))
+  const smallAtkBase = Math.max(1, Math.floor(effectiveZone.recommendedStats.attack * 0.80 * scale * lateMult * (tuning?.mobATK ?? 1)))
   const smallDefBase = Math.floor(effectiveZone.recommendedStats.attack * 0.20 * scale * lateMult)
   // 后期秘境小怪速度小幅提升，让其能跟上后期玩家
   const smallSpeedBonus = Math.floor((lateMult - 1) * 8)
@@ -1951,8 +1819,9 @@ function grantCombatDrops(enemy, zoneId = null, isIdleMode = false, effectiveZon
     }
     // 人物 BOSS：掉落该角色「内丹碎片」(至宝) + 该角色「挑战券」，跳过原怪物 BOSS 素材/挑战券
     if (enemy && enemy.isCharacterBoss && enemy.characterBossId) {
-      const charDrops = grantCharacterBossDrops(enemy)
+      const charDrops = grantCharacterBossDrops(enemy, effectiveZone)
       if (charDrops.length > 0) {
+        runStats.value.equipment += charDrops.filter(d => d.type === 'equipment').length
         // 人物内丹碎片独立统计（character_inner_pill），不再计入 bossMaterials
         runStats.value.characterInnerPills += charDrops.filter(d => d.type === 'character_inner_pill').reduce((sum, d) => sum + (d.amount || 1), 0)
         runStats.value.bossTickets += charDrops.filter(d => d.type === 'boss_ticket').reduce((sum, d) => sum + (d.amount || 1), 0)
@@ -2030,11 +1899,19 @@ function grantBossTicketDrops(enemy, zoneId) {
 // - 必掉 1~2 个该角色「内丹碎片」(至宝类，后续可炼化专属至宝)
 // - 30% 概率额外掉落 1~2 张该角色「挑战券」（用于直接挑战该人物 BOSS）
 // 内丹碎片 id: inner_pill_char_{数字部分}；挑战券定义见 CHARACTER_BOSS_TICKETS
-function grantCharacterBossDrops(enemy) {
+function grantCharacterBossDrops(enemy, effectiveZone) {
   const s = store()
   const drops = []
   const charId = enemy?.characterBossId
   if (!charId) return drops
+  const hero = getHeroBoss(charId)
+  if (hero && effectiveZone) {
+    const rarity = Math.random() < .35 ? 'legendary' : 'epic'
+    const item = generateEquipment(rarity, effectiveZone, { professionLoot: true, guaranteedProfession: true, hero: charId })
+    s.items.push(item)
+    s.itemsFound++
+    drops.push({ type: 'equipment', name: item.name, rarity, info: rarityInfo[rarity], item })
+  }
   // 解析角色 id 数字部分（char_001 -> 001），构造内丹碎片 id
   const numPart = String(charId).replace(/^char_/, '')
   const numStr = numPart.padStart(3, '0')
@@ -2057,7 +1934,7 @@ function grantCharacterBossDrops(enemy) {
     drops.push({ ...pillItem, type: 'character_inner_pill', amount: pillCount })
   }
   // 人物挑战券：70% 概率掉 1~2 张（用户要求提升，原50%偏低）
-  const ticketDef = CHARACTER_BOSS_TICKETS[charId]
+  const ticketDef = hero?.ticket || CHARACTER_BOSS_TICKETS[charId]
   if (ticketDef && Math.random() < 0.70) {
     const amount = Math.floor(Math.random() * 2) + 1 // 1~2 张
     const ticketItem = {
@@ -2195,7 +2072,7 @@ async function runBossChallenge(zoneId, bossId, count) {
   }
 
   // 构建 BOSS 战的 effective zone（用于 grantReward 发放奖励 + createBossEnemy 强化倍率）
-  const effectiveZone = buildEffectiveZone(zone, diff)
+  const effectiveZone = buildEffectiveZone(zone, diff, Boolean(s.heroRosterVersion))
 
   // ===== 重置挑战会话状态（与挂机 startIdle 对齐，确保仪表盘/结算栏从 0 开始累积） =====
   runStats.value = { victories: 0, defeats: 0, spiritStones: 0, cultivation: 0, equipment: 0, exp: 0, healAmount: 0, buffCount: 0, shieldAmount: 0, damageBoost: 0, phantomCrystals: 0, totalDamageDealt: 0, totalDamageTaken: 0, totalShieldAbsorbed: 0, bossTickets: 0, bossMaterials: 0, characterInnerPills: 0 }
@@ -2328,7 +2205,6 @@ async function runBossChallenge(zoneId, bossId, count) {
       }
       bossKillEvent.value = killEvt
       // 标记本场为 BOSS 击杀，下方场次间隔延时额外 +2s 让十杀文案完整播完
-      lastBossKillTs = Date.now()
       // 诊断日志：确认手动挑战击杀事件已发出
       console.log('[useIdleSystem] 手动BOSS挑战击杀事件已发出', killEvt)
       // 发放 BOSS 标准奖励（10x 数量型奖励，参考挂机 BOSS）
@@ -2461,7 +2337,7 @@ function pickChallengeZoneForCharacter(character) {
   // 用户要求：3星≥鬼荒原级(idx4)、4星≥冰雪宫级(idx5)、5星≥仙墟级(idx6)
   // 原映射偏低（3星→迷雾谷 idx1），导致人物 BOSS 过弱
   const starToZoneIdx = { 3: 4, 4: 5, 5: 6 }
-  const zoneIdx = starToZoneIdx[character.star] ?? 4
+  const zoneIdx = character.challengeZoneIndex ?? starToZoneIdx[character.star] ?? 4
   const zone = zones[Math.min(zoneIdx, zones.length - 1)]
   if (!zone) return null
   // 选取该图「灭世」档作为挑战基准难度，确保人物 BOSS 强度达标
@@ -2489,15 +2365,15 @@ async function runCharacterBossChallenge(characterId, count) {
   }
 
   // 校验角色
-  const character = getCharListMap().get(characterId)
+  const character = getHeroBoss(characterId) || getCharListMap().get(characterId)
   if (!character) {
     result.message = '角色不存在'
     return result
   }
-  result.bossName = `${character.name}（人物形态）`
+  result.bossName = character.ticket ? `${character.name}·道影` : `${character.name}（人物形态）`
 
   // 查找挑战券定义
-  const ticketDef = CHARACTER_BOSS_TICKETS[characterId]
+  const ticketDef = character.ticket || CHARACTER_BOSS_TICKETS[characterId]
   if (!ticketDef) {
     result.message = '该角色未配置挑战券'
     return result
@@ -2531,7 +2407,7 @@ async function runCharacterBossChallenge(characterId, count) {
     return result
   }
   const { zone, diff } = picked
-  const effectiveZone = buildEffectiveZone(zone, diff)
+  const effectiveZone = buildEffectiveZone(zone, diff, Boolean(s.heroRosterVersion))
 
   // 重置挑战会话状态（与 runBossChallenge 对齐）
   runStats.value = { victories: 0, defeats: 0, spiritStones: 0, cultivation: 0, equipment: 0, exp: 0, healAmount: 0, buffCount: 0, shieldAmount: 0, damageBoost: 0, phantomCrystals: 0, totalDamageDealt: 0, totalDamageTaken: 0, totalShieldAbsorbed: 0, bossTickets: 0, bossMaterials: 0, characterInnerPills: 0 }
@@ -2650,7 +2526,7 @@ async function runCharacterBossChallenge(characterId, count) {
       const killer = pickBossKillKiller(currentEncounter.value.players, roundResult.lastPlayerAttacker)
       // 人物 BOSS 被击败时仅在最后一场触发 CharacterBossIntro 显示击败立绘
       // 此时 BossKillCinematic 应跳过全屏演出，避免黑色背景遮挡击败立绘
-      const willShowDefeatedIntro = bossEnemy.isCharacterBoss && i === count - 1
+      const willShowDefeatedIntro = bossEnemy.isCharacterBoss && i === count - 1 && !!getCharacterDefeatedUrl({ id: bossEnemy.characterBossId })
       const killEvt = {
         killerMemberId: killer?.memberId || null,
         killerName: killer?.name || '',
@@ -2667,7 +2543,6 @@ async function runCharacterBossChallenge(characterId, count) {
         defeatedIntroShown: willShowDefeatedIntro
       }
       bossKillEvent.value = killEvt
-      lastBossKillTs = Date.now()
       // 人物 BOSS 被击败：仅在最后一场触发 defeated 立绘演出
       // 连挑 N 场时中间场次不弹击败立绘，避免反复打断；末场才显示该角色陨落立绘
       if (willShowDefeatedIntro) {
@@ -2680,13 +2555,13 @@ async function runCharacterBossChallenge(characterId, count) {
       // 标准奖励（按 BOSS 计算）
       rewards = grantReward(effectiveZone, false, true)
       // 人物 BOSS 专属掉落（内丹碎片 + 挑战券返还）
-      const charDrops = grantCharacterBossDrops(bossEnemy)
+      const charDrops = grantCharacterBossDrops(bossEnemy, effectiveZone)
       for (const d of charDrops) {
         rewards.push({ type: d.type, name: d.name, amount: d.amount || 1, ...d })
       }
       result.drops.push(...charDrops)
       accumulateMaterials(rewards)
-      accumulateMaterials(charDrops)
+      runStats.value.equipment += charDrops.filter(d => d.type === 'equipment').length
       runStats.value.victories++
       // 装备掉落累计
       rewards.forEach(r => {
@@ -2895,7 +2770,11 @@ function grantReward(effectiveZone, isIdleMode = false, isBoss = false) {
         }
         // 高级难度档（天道）BOSS 掉落直接产出 +3~6 强化的仙品/神品装备
         // 限制：仅 BOSS 且装备品质为 legendary/mythic 时才应用高强化
-        const equipOptions = {}
+        const hero = isBoss && s.heroRosterVersion ? s.getTeamMembersDetail().filter(member => member.heroProgression) : []
+        const equipOptions = hero.length ? {
+          professionLoot: true,
+          hero: hero[Math.floor(Math.random() * hero.length)].templateId
+        } : {}
         if (isBoss && effectiveZone.highGradeDrop && (rarity === 'legendary' || rarity === 'mythic')) {
           equipOptions.enhanceLevel = [3, 6]
         }
@@ -2952,7 +2831,7 @@ function grantReward(effectiveZone, isIdleMode = false, isBoss = false) {
   }
 
   // 工艺货币掉落（M0-B）：按图序+难度触发，从已解锁货币池按权重抽 1 个（决策 2）
-  const craftZoneIdx = ZONE_INDEX[effectiveZone.id] || 1
+  const craftZoneIdx = getEquipmentDropLevel(effectiveZone.id, 1)
   const craftDropChance = Math.min(1, (CRAFT_DROP_CHANCE_BY_ZONE[craftZoneIdx] || 0) * (effectiveZone.dropBonus || 1))
   if (Math.random() < craftDropChance) {
     const cur = pickCraftCurrency(craftZoneIdx, isBoss)
@@ -2992,85 +2871,6 @@ function grantReward(effectiveZone, isIdleMode = false, isBoss = false) {
 
   return rewards
 }
-
-const sleep = (ms) => new Promise(r => setTimeout(r, ms))
-
-
-// ============ 手动「探索」实时战斗（逐回合实时引擎，HP 跨场保留） ============
-// 复用挂机同款逐回合实时引擎（executeRound + currentEncounter）：
-// 每回合结算后立即反映到 currentEncounter（BattleStage 实时渲染血量/日志），
-// 战斗结束自动写回 teamMemberStates，从而让角色 HP/状态跨场保留，不再每场满血重建。
-const MANUAL_ROUND_INTERVAL = 750 // 手动战斗每回合间隔(ms)，实时反馈节奏
-async function runManualBattle(effectiveZone) {
-  const s = store()
-  ensureTeamMemberStates()
-
-  // 全队阵亡保护（ensureTeamMemberStates 已复活）仍为空则无法出战
-  if (teamMemberStates.value.every(ms => ms.hp <= 0)) {
-    return { victory: false, enemy: null, finished: true }
-  }
-
-  const enemyData = generateZoneEnemy(effectiveZone, 1, lockedDiffKey.value || selectedDifficultyKey.value)
-  const enemy = enemyData.mainEnemy
-  enemy.avatar = enemy.isCharacterBoss ? enemy.avatar : getMonsterAvatarSync(enemy.name, 'thumbnail')
-  enemy.portrait = enemy.isCharacterBoss ? enemy.portrait : getMonsterAvatarSync(enemy.name, 'full')
-
-  const playerEntities = []
-  for (const ms of teamMemberStates.value) {
-    if (ms.hp <= 0) continue
-    const member = s.sectMembers.find(m => m.id === ms.memberId)
-    if (!member) continue
-    const entity = createMemberCombatEntity(member)
-    // 继承上一次战斗后的剩余血量（跨场保留）
-    entity.currentHealth = Math.min(ms.hp, entity.stats.maxHealth)
-    entity.memberId = ms.memberId
-    entity.role = member.role || 'vanguard'
-    entity.avatar = getCharacterThumbnail(member)
-    playerEntities.push(entity)
-  }
-  if (playerEntities.length === 0) {
-    return { victory: false, enemy: null, finished: true }
-  }
-
-  currentEncounter.value = {
-    enemy,
-    players: playerEntities,
-    round: 0,
-    inProgress: true,
-    combatLog: [],
-    combatStats: {},
-    manager: null,
-    enemyData,
-    // 正向血量播放：初始血量快照
-    initialEnemyHp: enemy.stats.maxHealth,
-    initialPlayerHp: Object.fromEntries(playerEntities.map(p => [p.memberId, p.currentHealth]))
-  }
-  combatState.value = { inCombat: true, combatManager: null }
-
-  let guard = 0
-  let victory = false
-  while (guard < 400) {
-    guard++
-    const r = await executeRound(effectiveZone)
-    if (r.finished) {
-      victory = r.victory
-      break
-    }
-    // 实时节奏：每回合停顿，让 BattleStage 实时反馈本回合结果
-    await sleep(MANUAL_ROUND_INTERVAL)
-  }
-
-  combatState.value = { inCombat: false, combatManager: null }
-  // 怪物掉落（仅胜利时）
-  let drops = []
-  if (victory && enemy) drops = grantCombatDrops(enemy, effectiveZone.id, isIdleMode, effectiveZone)
-  // 保留最终画面短暂时间，让 BattleStage 展示胜负结果与最终血量，再收尾重置
-  currentEncounter.value = { ...currentEncounter.value, inProgress: false }
-  await sleep(1600)
-  currentEncounter.value = { enemy: null, players: [], round: 0, inProgress: false, combatLog: [], combatStats: {}, manager: null, enemyData: null }
-  return { victory, enemy, finished: true, drops }
-}
-
 
 // ============ 宝物高亮弹窗 ============
 let flashTimer = null
@@ -3166,7 +2966,7 @@ function hideTreasureFlash() {
 }
 
 // ============ 生动日志：单场遭遇 ============
-function logEncounter(zone, diff, count, enemy, victory, rewards, loss, combatResults = [], roleEffects = [], enemyStatusEffects = []) {
+function logEncounter(zone, diff, count, enemy, victory, rewards, loss, combatResults = [], roleEffects = []) {
   const s = store()
   const team = s.getTeamMembersDetail()
 
@@ -3230,7 +3030,7 @@ function logEncounter(zone, diff, count, enemy, victory, rewards, loss, combatRe
       // 显示每回合详细战斗数据
       const roundDetails = cs?.roundDetails || []
       if (roundDetails.length > 0) {
-        const memberRounds = roundDetails.filter(r => r.attacker === member.name || r.defender === member.name)
+        const memberRounds = roundDetails.filter(r => r.attackerId === member.id || r.defenderId === member.id)
         if (memberRounds.length > 0 && memberRounds.length <= 6) {
           for (const rd of memberRounds) {
             const hpPercent = rd.defenderMaxHP > 0 ? Math.round(rd.defenderHP / rd.defenderMaxHP * 100) : 0
@@ -3276,55 +3076,6 @@ function logEncounter(zone, diff, count, enemy, victory, rewards, loss, combatRe
     const actions = 2 + (enemy.tier !== 'normal' ? 1 : 0)
     for (let i = 0; i < actions; i++) {
       const a = pick(COMBAT_ACTIONS); addLog('combat', a.text)
-    }
-  }
-
-  const enemyAttackCount = enemy.tier === 'boss' ? 3 : 2
-  const enemyAttackPool = ENEMY_ATTACK_ACTIONS[enemy.tier] || ENEMY_ATTACK_ACTIONS.normal
-  const usedEnemyAttacks = new Set()
-  for (let i = 0; i < enemyAttackCount; i++) {
-    let idx
-    do {
-      idx = Math.floor(Math.random() * enemyAttackPool.length)
-    } while (usedEnemyAttacks.has(idx) && usedEnemyAttacks.size < enemyAttackPool.length)
-    usedEnemyAttacks.add(idx)
-    let attackText = enemyAttackPool[idx]
-    attackText = attackText.replace(/\$\{n\}/g, enemy.name)
-    
-    const totalEnemyDamage = combatResults.reduce((sum, cr) => sum + (cr.combatStats?.enemyDamage || 0), 0)
-    const avgDamage = enemyAttackCount > 0 ? Math.floor(totalEnemyDamage / enemyAttackCount) : 0
-    if (avgDamage > 0 && i === 0) {
-      attackText += `\uFF08\u521B\u6210 ${avgDamage} 点伤害\uFF09`
-    }
-    
-    addLog('enemy-' + enemy.tier, attackText)
-  }
-
-  const effectTypes = ['crit', 'combo', 'dodge', 'vampire', 'stun', 'counter', 'shield', 'heal']
-  const effectCount = 2 + Math.floor(Math.random() * 2)
-  const shuffledEffects = [...effectTypes].sort(() => Math.random() - 0.5)
-  const selectedEffects = shuffledEffects.slice(0, effectCount)
-  for (const effectType of selectedEffects) {
-    const effectPool = COMBAT_EFFECTS[effectType]
-    if (effectPool && effectPool.length > 0) {
-      addLog('combat', pick(effectPool))
-    }
-  }
-
-  if (victory) {
-    // 优先使用调用方传入的状态效果列表（与仪表盘怪物面板同步），否则本地随机
-    const selectedStatus = enemyStatusEffects.length > 0
-      ? enemyStatusEffects
-      : (() => {
-          const possibleStatus = ['stun', 'bleed']
-          const statusCount = 1 + Math.floor(Math.random() * 2)
-          return [...possibleStatus].sort(() => Math.random() - 0.5).slice(0, statusCount)
-        })()
-    for (const statusType of selectedStatus) {
-      const statusPool = COMBAT_EFFECTS[statusType]
-      if (statusPool && statusPool.length > 0) {
-        addLog('enemy-' + enemy.tier, pick(statusPool))
-      }
     }
   }
 
@@ -3425,6 +3176,7 @@ function triggerSkit(team) {
 
 // 根据 sectMembers 中的成员数据，计算完整的战斗属性
 function buildMemberCombatStats(member) {
+  if (member.heroProgression) return buildHeroCombatStats(member, computePetMultiplier)
   const baseStats = member.baseStats || {}
   const combatAttrs = member.combatAttributes || {}
   const combatResist = member.combatResistance || {}
@@ -3531,7 +3283,13 @@ function buildMemberCombatStats(member) {
 
 function createMemberCombatEntity(member) {
   const stats = buildMemberCombatStats(member)
-  return new CombatEntity(member.name, member.level, stats, member.schoolName)
+  const entity = new CombatEntity(member.name, member.level, stats, member.schoolName)
+  entity.heroCombat = getHeroCombatLoadout(member)
+  entity.memberId = member.id
+  entity.role = member.role || 'vanguard'
+  entity.portrait = getHeroArt(member, 'card')
+  entity.arenaSprite = getHeroArt(member, 'arena')
+  return entity
 }
 
 // 职业AI行为选择（基于角色真实技能）
@@ -3764,7 +3522,7 @@ function buildActionFromSkill(skill, memberState, teamStates, enemy, getSkillEff
 }
 
 // 执行一回合战斗（用于挂机遭遇）
-async function executeRound(effectiveZone) {
+async function executeRound(effectiveZone, { animate = true } = {}) {
   const encounter = currentEncounter.value
   if (!encounter.inProgress) return { finished: false }
 
@@ -3772,6 +3530,19 @@ async function executeRound(effectiveZone) {
   const enemy = encounter.enemy
   encounter.round++
   const roundLog = []
+  const events = animate ? [] : null
+  const snapshotHp = () => Object.fromEntries([...players, enemy].map(actor => [actor.memberId ?? 'enemy', actor.currentHealth]))
+  const startHp = events && snapshotHp()
+  const recordImpact = events ? hit => events.push(battleImpact(hit)) : undefined
+  const recordSupport = (kind, source, target, amount, skillName) => {
+    if (events && amount > 0) events.push(battleSupport(kind, source, target, amount, skillName))
+  }
+  const recordDot = target => {
+    const amount = target.tickDebuffs()
+    if (amount > 0 && events) events.push({ ...battleSupport('dot', target, target), hpLost: amount, skillName: '持续伤害' })
+    return amount
+  }
+  const applyBuffs = actor => actor.applyBuffs(events ? amount => recordSupport('heal', actor, actor, amount, '持续恢复') : undefined)
 
   // 初始化每个玩家的 combatStats（如果还没有）
   for (const p of players) {
@@ -3798,24 +3569,44 @@ async function executeRound(effectiveZone) {
     }
   }
 
-  // 1. 结算正面效果（减少 buff duration、触发光环）
+  const hasHeroes = players.some(player => player.heroCombat)
+  // 五主角的持续状态每轮只在回合末扣一次；遗留阵容保留原有结算口径。
   for (const p of players) {
     if (p.currentHealth > 0) {
-      p.applyBuffs()
-      p.tickDebuffs()
+      applyBuffs(p)
+      if (!hasHeroes) recordDot(p)
     }
   }
   if (enemy.currentHealth > 0) {
-    enemy.applyBuffs()
-    enemy.tickDebuffs()
+    applyBuffs(enemy)
+    if (!hasHeroes) recordDot(enemy)
   }
 
   // 2. 玩家行动：每个存活角色按职业AI选择行为
   const attackingPlayers = []
   const s = store()
-  // 本回合收集的技能释放事件：循环内同步赋值会被 Vue watch batching 合并只触发一次
-  // 改为收集到数组，循环结束后逐个延时触发，让每个角色的技能演出都能显示
-  const roundSkillEvents = []
+  let castStart = 0
+  const heroContext = hasHeroes ? (encounter.heroContext ||= createHeroCombat(players, enemy)) : null
+  if (heroContext) heroContext.reportTo({
+    heal: (source, target, amount) => {
+      if (amount > 0) {
+        encounter.combatStats[source.memberId].playerHeal += amount
+        roundLog.push(`💚 ${source.name}为${target.name}恢复${amount}点气血`)
+        recordSupport('heal', source, target, amount)
+      }
+    },
+    shield: events ? (source, target, amount) => recordSupport('shield', source, target, amount) : undefined,
+    impact: recordImpact,
+    startCast: events ? () => { castStart = events.length } : undefined,
+    cast: (player, skill, support, target) => {
+      if (support) roundLog.push(`✨ ${player.name}施展「${skill.name}」`)
+      if (!support || !events) return
+      const effects = events.slice(castStart).filter(event => event.attackerId === player.memberId)
+      if (effects.length) effects.forEach(event => { event.skillName = skill.name })
+      else events.push(battleSupport('cast', player, target, 0, skill.name))
+    }
+  })
+  const heroResults = heroContext?.beginRound() || []
   // 刷新每个成员的实时 buff 标记（hasShield/hasBuff）与实时血量，供 chooseMemberAction 智能选目标
   // player.buffs 是实时战斗实体上的 buff 列表，shield/buff 施加后立即可见
   // 修复 BUG D：原仅同步 hasShield/hasBuff，未同步 ms.hp → AI 用上一回合的旧 HP 判定 selfHPpct，
@@ -3836,6 +3627,7 @@ async function executeRound(effectiveZone) {
   }
   for (const p of players) {
     if (p.currentHealth <= 0) continue
+    if (p.heroCombat) { attackingPlayers.push(p); continue }
     const memberState = teamMemberStates.value.find(ms => ms.memberId === p.memberId)
     if (!memberState) continue
     const action = chooseMemberAction(memberState, teamMemberStates.value, enemy)
@@ -3850,22 +3642,10 @@ async function executeRound(effectiveZone) {
       p.stats.damage = Math.floor(p.stats.damage * damagePercent)
       p._skillName = action.skillName
       attackingPlayers.push(p)
-      // 收集技能释放事件（循环结束后统一延时触发）
-      const isBossFight = isBossChallengeInProgress.value || bossSpawned.value || !!encounter.enemyData?.hasBoss
-      if (isBossFight && action.skillName) {
-        roundSkillEvents.push({
-          skillName: action.skillName,
-          casterName: p.name,
-          isBoss: true,
-          skillType: 'skill_attack',
-          casterSide: 'player',
-          ts: Date.now()
-        })
-      }
     } else if (action.type === 'heal') {
       // 复活类治疗：目标已阵亡时将其复活并恢复生命值
       if (action.revive) {
-        const targetEntity = players.find(pl => pl.name === action.target?.name)
+          const targetEntity = players.find(pl => pl.memberId === action.target?.memberId)
         if (targetEntity && targetEntity.currentHealth <= 0) {
           targetEntity.currentHealth = Math.min(targetEntity.stats.maxHealth, Math.max(1, Math.floor(action.value)))
           const cs = encounter.combatStats[p.memberId]
@@ -3874,31 +3654,28 @@ async function executeRound(effectiveZone) {
           const ms = teamMemberStates.value.find(m => m.memberId === targetEntity.memberId)
           if (ms) ms.hp = targetEntity.currentHealth
           roundLog.push(`💫 ${p.name}施展${action.skillName || '复活'}，${targetEntity.name}复活并恢复${targetEntity.currentHealth}点气血`)
+          recordSupport('heal', p, targetEntity, targetEntity.currentHealth, action.skillName)
         }
       } else if (action.isTeam) {
         for (const pl of players) {
           if (pl.currentHealth > 0) {
             const healed = pl.heal(action.value)
+            recordSupport('heal', p, pl, healed, action.skillName)
             const cs = encounter.combatStats[p.memberId]
             if (cs) cs.playerHeal += healed
           }
         }
         roundLog.push(`💚 ${p.name}施展${action.skillName || '治疗'}，全队恢复${Math.floor(action.value)}点气血`)
       } else {
-        const targetEntity = players.find(pl => pl.name === action.target?.name) || p
+        const targetEntity = players.find(pl => pl.memberId === action.target?.memberId) || p
         const healed = targetEntity.heal(action.value)
+        recordSupport('heal', p, targetEntity, healed, action.skillName)
         const cs = encounter.combatStats[p.memberId]
         if (cs) cs.playerHeal += healed
         roundLog.push(`💚 ${p.name}施展${action.skillName || '治疗'}，为${targetEntity.name}恢复${Math.floor(healed)}点气血`)
       }
-      // 治疗/增益/防御类技能也收集事件，让所有角色的技能都能显示特写
-      const isBossFight = isBossChallengeInProgress.value || bossSpawned.value || !!encounter.enemyData?.hasBoss
-      if (isBossFight && action.skillName) {
-        roundSkillEvents.push({ skillName: action.skillName, casterName: p.name, isBoss: true, skillType: 'heal', casterSide: 'player', ts: Date.now() })
-      }
     } else if (action.type === 'buff') {
       // 增益技能：isTeam 时给全队加 buff，否则给目标
-      const isBossFight = isBossChallengeInProgress.value || bossSpawned.value || !!encounter.enemyData?.hasBoss
       if (action.isTeam) {
         for (const pl of players) {
           if (pl.currentHealth > 0) {
@@ -3907,34 +3684,25 @@ async function executeRound(effectiveZone) {
         }
         roundLog.push(`✨ ${p.name}施展${action.skillName || '增益'}，全队获得${action.buffType}（持续${action.duration}回合）`)
       } else {
-        const targetEntity = players.find(pl => pl.name === action.target?.name) || p
+        const targetEntity = players.find(pl => pl.memberId === action.target?.memberId) || p
         targetEntity.addBuff({ type: action.buffType, value: action.value, duration: action.duration, source: p.name })
         roundLog.push(`✨ ${p.name}施展${action.skillName || '增益'}，${targetEntity.name}获得${action.buffType}（持续${action.duration}回合）`)
       }
-      if (isBossFight && action.skillName) {
-        roundSkillEvents.push({ skillName: action.skillName, casterName: p.name, isBoss: true, skillType: 'buff', casterSide: 'player', ts: Date.now() })
-      }
+      events?.push(battleSupport('cast', p, players.find(pl => pl.memberId === action.target?.memberId) || p, 0, action.skillName))
     } else if (action.type === 'defend') {
-      const targetEntity = players.find(pl => pl.name === action.target?.name) || p
+      const targetEntity = players.find(pl => pl.memberId === action.target?.memberId) || p
       targetEntity.addBuff({ type: 'defense_up', value: action.value, duration: action.duration, source: p.name })
+      events?.push(battleSupport('cast', p, targetEntity, 0, action.skillName))
       roundLog.push(`🛡️ ${p.name}施展${action.skillName || '防御'}，为${targetEntity.name}展开防御姿态，防御提升`)
-      const isBossFight = isBossChallengeInProgress.value || bossSpawned.value || !!encounter.enemyData?.hasBoss
-      if (isBossFight && action.skillName) {
-        roundSkillEvents.push({ skillName: action.skillName, casterName: p.name, isBoss: true, skillType: 'defend', casterSide: 'player', ts: Date.now() })
-      }
     } else if (action.type === 'debuff') {
       // 减益技能：给敌人施加属性降低效果
       enemy.addBuff({ type: action.statDebuff, value: action.value, duration: action.duration, source: p.name })
+      events?.push(battleSupport('cast', p, enemy, 0, action.skillName))
       const debuffNameMap = { attack_down: '攻击', defense_down: '防御', speed_down: '速度', critRate_down: '暴击率', dodgeRate_down: '闪避率' }
       const debuffName = debuffNameMap[action.statDebuff] || action.statDebuff.replace('_down', '')
       roundLog.push(`💀 ${p.name}施展${action.skillName || '减益'}，敌人${debuffName}降低（持续${action.duration}回合）`)
-      const isBossFight = isBossChallengeInProgress.value || bossSpawned.value || !!encounter.enemyData?.hasBoss
-      if (isBossFight && action.skillName) {
-        roundSkillEvents.push({ skillName: action.skillName, casterName: p.name, isBoss: true, skillType: 'debuff', casterSide: 'player', ts: Date.now() })
-      }
     } else if (action.type === 'control') {
       // 控制技能：眩晕 / 混乱（受概率判定）
-      const isBossFight = isBossChallengeInProgress.value || bossSpawned.value || !!encounter.enemyData?.hasBoss
       if (Math.random() <= (action.chance != null ? action.chance : 1.0)) {
         if (action.isStun) {
           enemy.addBuff({ type: 'stun', value: 0, duration: action.duration, source: p.name })
@@ -3946,23 +3714,18 @@ async function executeRound(effectiveZone) {
           enemy.addBuff({ type: 'stun', value: 0, duration: action.duration, source: p.name })
           roundLog.push(`🔮 ${p.name}施展${action.skillName || '控制'}，敌人被控制（持续${action.duration}回合）`)
         }
+        events?.push({ ...battleSupport('cast', p, enemy, 0, action.skillName), isStun: !action.isConfusion || action.isStun })
       } else {
         roundLog.push(`🔮 ${p.name}施展${action.skillName || '控制'}，但被敌人抵抗了`)
       }
-      if (isBossFight && action.skillName) {
-        roundSkillEvents.push({ skillName: action.skillName, casterName: p.name, isBoss: true, skillType: 'control', casterSide: 'player', ts: Date.now() })
-      }
     } else if (action.type === 'shield') {
       // 护盾技能：给目标添加护盾 buff（吸收伤害）
-      const targetEntity = players.find(pl => pl.name === action.target?.name) || p
+      const targetEntity = players.find(pl => pl.memberId === action.target?.memberId) || p
       // 修复 BUG C：防御过低时 shieldValue 可能为 0，0 值护盾不吸收伤害且滞留导致 hasShield 误报
       const shieldValue = Math.max(1, Math.floor(action.value || 0))
       targetEntity.addBuff({ type: 'shield', value: shieldValue, duration: action.duration, source: p.name })
+      recordSupport('shield', p, targetEntity, shieldValue, action.skillName)
       roundLog.push(`🛡️ ${p.name}施展${action.skillName || '护盾'}，为${targetEntity.name}添加${shieldValue}点护盾（持续${action.duration}回合）`)
-      const isBossFight = isBossChallengeInProgress.value || bossSpawned.value || !!encounter.enemyData?.hasBoss
-      if (isBossFight && action.skillName) {
-        roundSkillEvents.push({ skillName: action.skillName, casterName: p.name, isBoss: true, skillType: 'shield', casterSide: 'player', ts: Date.now() })
-      }
     } else if (action.type === 'shield_team') {
       // 团队护盾技能：给所有存活队友添加护盾 buff（target: 'team' 的高阶盾系技能）
       // 修复 BUG：原 shield 分支只给单个目标加盾，团队盾形同虚设，盾系角色伤害吸收统计为 0
@@ -3972,18 +3735,14 @@ async function executeRound(effectiveZone) {
       if (targets.length === 0) targets.push(p)
       for (const tgt of targets) {
         tgt.addBuff({ type: 'shield', value: teamShieldValue, duration: action.duration, source: p.name })
+        recordSupport('shield', p, tgt, teamShieldValue, action.skillName)
       }
       const names = targets.map(t => t.name).join('、')
       roundLog.push(`🛡️ ${p.name}施展${action.skillName || '团队护盾'}，为${names}各添加${teamShieldValue}点护盾（持续${action.duration}回合）`)
-      const isBossFight = isBossChallengeInProgress.value || bossSpawned.value || !!encounter.enemyData?.hasBoss
-      if (isBossFight && action.skillName) {
-        roundSkillEvents.push({ skillName: action.skillName, casterName: p.name, isBoss: true, skillType: 'shield', casterSide: 'player', ts: Date.now() })
-      }
     }
   }
 
   // 本回合技能事件触发：修复"一次攻击多次显示技能效果导致卡顿"恶性 Bug
-  // 原实现：roundSkillEvents.forEach 用 setTimeout(idx*1800ms) 串行触发 N 条事件
   //   问题1：5 人小队 BOSS 战单回合可产生 5-8 条事件，全部排队 → 演出严重堆叠
   //   问题2：新回合开始时未清理上一回合未触发的 setTimeout → 定时器指数级堆积
   //   问题3：事件间隔 1.8s < 单次演出 4.6s → 多次演出重叠 → GPU 负载暴涨
@@ -3991,31 +3750,12 @@ async function executeRound(effectiveZone) {
   //   1) 新回合开始前 clearTimeout 清空上一回合所有待触发定时器
   //   2) 每回合最多触发 1 条事件（按优先级 skill_attack > heal > buff > debuff > control > shield > defend > shield_team 选最有展示价值的）
   //   3) 同名同施法者 5 秒内不重复（由 SkillCinematic 端节流兜底）
-  if (roundSkillEvents.length > 0) {
-    clearPendingSkillTimers()
-    // 按技能类型优先级挑选本回合唯一展示事件
-    const typePriority = { skill_attack: 1, heal: 2, buff: 3, debuff: 4, control: 5, shield: 6, shield_team: 7, defend: 8 }
-    const picked = roundSkillEvents
-      .slice()
-      .sort((a, b) => (typePriority[a.skillType] || 99) - (typePriority[b.skillType] || 99))[0]
-    const id = setTimeout(() => {
-      skillCastEvent.value = { ...picked, ts: Date.now() }
-      // 触发完成后从待清理列表移除（已无需 clearTimeout）
-      pendingSkillTimers = pendingSkillTimers.filter(x => x !== id)
-    }, 200)
-    pendingSkillTimers.push(id)
-  }
+  const manager = encounter.manager ||= new CombatManager(null, null)
+  if (manager.round === 0) manager.start()
+  const allAlivePlayers = players.filter(p => p && p.currentHealth > 0)
+  const turnResult = manager.executeTurn(attackingPlayers, enemy, allAlivePlayers, heroContext, recordImpact)
 
   // 3. 怪物行动 + 玩家攻击：executeTurn 按速度排序处理所有攻击者
-  if (!encounter.manager) {
-    encounter.manager = new CombatManager(null, null)
-    encounter.manager.start()
-  }
-  // 关键修复：怪物选目标时必须从「所有存活玩家」里选，不能只从 attackingPlayers 里选
-  // 否则只加盾/治疗不普攻的盾系、医者角色永远不会被怪物攻击，70% 嘲讽逻辑形同虚设
-  // executeTurn 内部会用 players 数组做 alive 过滤和嘲讽目标筛选
-  const allAlivePlayers = players.filter(p => p && p.currentHealth > 0)
-  const turnResult = encounter.manager.executeTurn(attackingPlayers, enemy, allAlivePlayers)
 
   // 追踪本回合受到伤害的玩家（供下一回合盾系AI判定"上回合是否受伤害→给自己加盾"）
   const tookDamageThisRound = new Set()
@@ -4023,10 +3763,10 @@ async function executeRound(effectiveZone) {
   // 收集 executeTurn 结果到 combatStats 和 roundLog
   let lastPlayerAttacker = null  // 追踪最后一击的玩家攻击者（用于击杀BOSS立绘突入）
   let killBlowAttacker = null    // 精确追踪致命一击者（defenderHP 降为 0 的那次攻击的攻击者）
-  if (turnResult && turnResult.results) {
-    for (const r of turnResult.results) {
-      const attackerPlayer = players.find(pl => pl.name === r.attacker)
-      const defenderPlayer = players.find(pl => pl.name === r.defender)
+  {
+    for (const r of [...heroResults, ...(turnResult?.results || [])]) {
+      const attackerPlayer = r.attackerId == null ? null : players.find(pl => pl.memberId === r.attackerId)
+      const defenderPlayer = r.defenderId == null ? null : players.find(pl => pl.memberId === r.defenderId)
       const isPlayerAttacker = !!attackerPlayer
       // 追踪最后一次有效攻击的玩家攻击者（用于击杀BOSS立绘突入）
       // 修复：原条件 enemy.currentHealth > 0 永远不成立（executeTurn 内部已把 enemy 打死），
@@ -4036,7 +3776,7 @@ async function executeRound(effectiveZone) {
       }
       // 精确追踪致命一击：玩家攻击 enemy 且非闪避，且 defenderHP 降为 0（或以下）
       // 这是真正的斩杀者，优先于 lastPlayerAttacker 使用
-      if (isPlayerAttacker && attackerPlayer && !r.isDodged && r.defenderHP <= 0) {
+      if (isPlayerAttacker && !defenderPlayer && !r.isDodged && r.defenderHP <= 0) {
         killBlowAttacker = attackerPlayer
       }
 
@@ -4081,6 +3821,8 @@ async function executeRound(effectiveZone) {
             round: encounter.round,
             attacker: r.attacker,
             defender: r.defender,
+            attackerId: r.attackerId,
+            defenderId: r.defenderId,
             damage: Math.round(r.damage),
             rawDamage: Math.round(r.rawDamage !== undefined ? r.rawDamage : r.damage),
             shieldAbsorbed: Math.round(r.shieldAbsorbed || 0),
@@ -4100,7 +3842,7 @@ async function executeRound(effectiveZone) {
       }
 
       // 战斗日志文本
-      const skillName = isPlayerAttacker && attackerPlayer?._skillName
+      const skillName = r.skillName || (isPlayerAttacker && attackerPlayer?._skillName)
       if (r.isDodged) {
         roundLog.push(`💨 ${r.attacker}${skillName ? '施展「' + skillName + '」' : '攻击'}${r.defender}被闪避`)
       } else {
@@ -4142,7 +3884,7 @@ async function executeRound(effectiveZone) {
   // 4. 结算负面效果（DoT伤害）
   for (const p of players) {
     if (p.currentHealth <= 0) continue
-    const dotDmg = p.tickDebuffs()
+    const dotDmg = recordDot(p)
     if (dotDmg > 0) {
       roundLog.push(`🔥 ${p.name}受到${dotDmg}点持续伤害`)
       const cs = encounter.combatStats[p.memberId]
@@ -4151,7 +3893,7 @@ async function executeRound(effectiveZone) {
       tookDamageThisRound.add(p.memberId)
     }
   }
-  const enemyDot = enemy.tickDebuffs()
+  const enemyDot = recordDot(enemy)
   if (enemyDot > 0) {
     roundLog.push(`🔥 ${enemy.name}受到${enemyDot}点持续伤害`)
   }
@@ -4166,6 +3908,16 @@ async function executeRound(effectiveZone) {
 
   // 检查战斗是否结束
   const battleStatus = isBattleOver(players, enemy)
+  if (events) {
+    encounter.presentation = {
+      round: encounter.round,
+      createdAt: performance.now(),
+      events,
+      startHp,
+      hp: snapshotHp(),
+      finished: battleStatus.over
+    }
+  }
   if (battleStatus.over) {
     // 同步血量回 teamMemberStates
     for (const p of players) {
@@ -4186,8 +3938,8 @@ async function executeRound(effectiveZone) {
 }
 
 // 构建挂机仪表盘怪物快照（怪物信息面板数据源：currentIdleEnemy）
-// currentHealth 传入实时血量，便于战斗中逐回合刷新；statusEffects 仅在战斗结束时附带 debuff
-function buildIdleEnemySnapshot(enemy, currentHealth, statusEffects = []) {
+// currentHealth 传入实时血量，便于战斗中逐回合刷新。
+function buildIdleEnemySnapshot(enemy, currentHealth) {
   const maxHealth = Math.round(enemy.stats?.maxHealth || enemy.maxHealth || 0)
   const curHP = Math.round(currentHealth ?? maxHealth)
   const hpPercent = maxHealth > 0
@@ -4205,11 +3957,9 @@ function buildIdleEnemySnapshot(enemy, currentHealth, statusEffects = []) {
     defense: Math.round(enemy.stats?.defense || 0),
     speed: Math.round(enemy.stats?.speed || 0),
     critRate: enemy.stats?.critRate != null ? (enemy.stats.critRate * 100).toFixed(0) + '%' : '—',
-    effects: statusEffects.map(statusType => ({
-      type: 'debuff',
-      name: statusType === 'stun' ? '眩晕' : '流血',
-      duration: statusType === 'stun' ? 1 : 3
-    }))
+    effects: curHP <= 0 ? [] : (enemy.buffs || [])
+      .filter(buff => buff.duration > 0 && ['stun', 'damage_over_time', 'heal_down'].includes(buff.type))
+      .map(buff => ({ type: 'debuff', name: { stun: '眩晕', damage_over_time: '持续伤害', heal_down: '减疗' }[buff.type], duration: buff.duration }))
   }
 }
 
@@ -4219,38 +3969,11 @@ async function runIdleEncounter() {
   idleDiag.value.lastCall = new Date().toLocaleTimeString()
   idleDiag.value.lastStage = '入口'
   idleDiag.value.isRunningStuck = isRunning
-  if (!isIdling.value) { idleDiag.value.lastStage = '跳过:isIdling=false'; idleDiag.value.skipCount++; return }
+  if (!isIdling.value || !canAdvanceIdle() || onlineIdlePaused.value) return
   if (isFinishingIdle) { idleDiag.value.lastStage = '跳过:待结束中'; idleDiag.value.skipCount++; return }
-  // 已取消 BOSS 击杀延时保护：原逻辑距上次击杀不足 7s 则跳过本次遭遇，
-  // 用户要求不再为显示击杀文字而强制等待，直接进入下一场
-  // 防御：若 selectedZone 丢失（极端情况下组件状态异常），从持久化的 idleExploration.zoneId 恢复，
-  // 确保后台挂机不会因状态丢失而静默中断（切换界面不应停止挂机）
-  if (!selectedZone.value) {
-    const saved = store().idleExploration
-    if (saved && saved.zoneId) {
-      const z = getZoneById(saved.zoneId)
-      if (z) selectedZone.value = z
-    }
-    if (!selectedZone.value) { idleDiag.value.lastStage = '跳过:selectedZone为空'; idleDiag.value.skipCount++; return }
-  }
-  // isRunning 死锁保护：后台节流可能导致 await setTimeout 长时间不返回，isRunning 卡死。
-  // 记录加锁时间，超过 30s（前台一场战斗最多 50 回合×3.5s=175s，但后台 animDelay=0 应秒完）
-  // 视为死锁，强制释放。正常战斗绝不会持续这么久（后台无动画延迟，前台有用户在看不卡）。
-  if (isRunning) {
-    if (isRunningSince > 0 && (Date.now() - isRunningSince) > 30000) {
-      console.warn('[useIdleSystem] isRunning 死锁超过 30s，强制释放', {
-        lastStage: idleDiag.value.lastStage,
-        hidden: document.hidden
-      })
-      isRunning = false
-    } else {
-      idleDiag.value.lastStage = '跳过:isRunning重入锁'
-      idleDiag.value.skipCount++
-      return
-    }
-  }
+  if (isRunning) return
+  if (getOnlineIdleElapsed() >= idleDuration) { finishIdle(); return }
   isRunning = true
-  isRunningSince = Date.now()
   encounterAborted = false // 新一轮遭遇开始，清除上一场可能的超时中断标记
   const mySessionId = idleSessionId // 捕获当前挂机会话 ID，用于循环中校验是否已被新挂机中断
   const s = store()
@@ -4267,13 +3990,12 @@ async function runIdleEncounter() {
   let isBossEncounter = false
   try {
     isRunning = true
-    effectiveZone = buildEffectiveZone(zone, diff)
+    effectiveZone = buildEffectiveZone(zone, diff, Boolean(s.heroRosterVersion))
     idleDiag.value.lastZone = zone.id
     idleDiag.value.lastDiff = diff.key
     idleDiag.value.lastStage = 'effectiveZone已构建'
-    s.regenerateSpirit()
     if (s.spiritStones < diff.spiritCost) {
-      addLog('warning', '灵石不足，挂机探索暂停，恢复灵石后可继续。')
+      addLog('warning', '灵石不足，本次在线挂机结束。')
       stopIdle()
       return
     }
@@ -4283,11 +4005,8 @@ async function runIdleEncounter() {
     const ratio = buildRatio.value
     idleDiag.value.lastStage = '遭遇#' + count + '开始(team=' + teamMemberStates.value.length + ',ratio=' + ratio.toFixed(2) + ')'
 
-    // 按轮阶段判定：每轮 5 分钟，前 4 分钟小怪阶段，最后 1 分钟为 BOSS 决战窗口
-    const ie = s.idleExploration
-    const idleDuration = (ie && ie.duration) || 1    // ms
-    const idleRemaining = s.getIdleRemainingTime()   // ms
-    const elapsedMs = Math.max(0, idleDuration - idleRemaining)
+    // 每轮先打小怪，随后进入本轮 BOSS 窗口。
+    const elapsedMs = getOnlineIdleElapsed()
     const roundIndex = Math.floor(elapsedMs / IDLE_ROUND_MS)
     const roundElapsed = elapsedMs - roundIndex * IDLE_ROUND_MS
     // 仅当本轮 BOSS 窗口起点落在总挂机时间内，才在本轮刷 BOSS（避免不完整尾轮误刷）
@@ -4323,7 +4042,7 @@ async function runIdleEncounter() {
         bossSpawned.value = true
         bossSpawnRound.value = roundIndex
         bossAttemptedRound.value = roundIndex
-        bossSpawnTime.value = Date.now()
+        bossSpawnTime.value = elapsedMs
         // 灭世难度：必刷1~2个人物BOSS；其他难度：尝试人物BOSS，未命中走原怪物BOSS
         // 使用挂机锁定的 diff.key（而非 selectedDifficultyKey.value），避免挂机中切难度导致判定漂移
         const allBosses = []
@@ -4370,7 +4089,7 @@ async function runIdleEncounter() {
         bossSpawned.value = true
         bossSpawnRound.value = roundIndex
         bossAttemptedRound.value = roundIndex
-        bossSpawnTime.value = Date.now()
+        bossSpawnTime.value = elapsedMs
         enemy = tryCreateCharacterBossEnemy(effectiveZone, diff.key)
         if (!enemy) {
           const bossData = effectiveZone.bosses[Math.floor(Math.random() * effectiveZone.bosses.length)]
@@ -4464,10 +4183,17 @@ async function runIdleEncounter() {
     // 追踪已同步到完整战斗日志的行数，确保逐回合增量追加（含进行中的当前场）
     let combatLogSynced = currentEncounter.value.combatLog.length
     while (isIdling.value && !isFinishingIdle && mySessionId === idleSessionId && !encounterAborted && !roundResult.finished && roundsExecuted < MAX_IDLE_ROUNDS) {
+      if (!canAdvanceIdle() || onlineIdlePaused.value) await waitForOnlineIdle(mySessionId)
+      if (!isIdling.value || mySessionId !== idleSessionId) return
+      const elapsed = getOnlineIdleElapsed()
+      if (elapsed >= idleDuration) { finishIdle(); return }
+      if (bossSpawned.value && elapsed - bossSpawnTime.value >= BOSS_TIME_LIMIT_MS) encounterAborted = true
+      if (encounterAborted) break
       roundsExecuted++
       idleDiag.value.lastStage = '执行回合#' + currentEncounter.value.round + '(本轮第' + roundsExecuted + '次)'
       idleDiag.value.lastPlaybackSet = '是(回合#' + currentEncounter.value.round + ')'
       roundResult = await executeRound(effectiveZone)
+      if (!isIdling.value || mySessionId !== idleSessionId) return
       // 将本回合新增的战斗日志增量追加到「完整战斗日志」累积源（实时覆盖进行中的当前场）
       const cl = currentEncounter.value.combatLog
       if (cl.length > combatLogSynced) {
@@ -4484,27 +4210,25 @@ async function runIdleEncounter() {
           : '0%'
         currentIdleEnemy.value.dead = liveHP <= 0
       }
-      // 等待 BattleStage 播完当前回合的攻击/受击动画再进入下一回合，
-      // 避免回合切换太快导致动画堆叠跳动。
-      // 后台/息屏时 setTimeout 被浏览器严重节流（最低 1s/次），一场 50 回合的战斗
-      // 若每回合等 3.5s 会耗时数分钟，isRunning 锁卡死导致后续遭遇全部跳过、挂机停滞。
-      // 后台时跳过动画等待（玩家看不到动画），让战斗逻辑快速推进，前台恢复正常动画延迟。
-      // 低特效档位下减少等待时间（动画播放更快），减少 JS 定时器和 DOM 更新频率
-      const fxq = store().fxQuality
-      const baseDelay = fxq === 'low' ? 800 : fxq === 'medium' ? 2000 : ROUND_ANIM_DELAY
-      const animDelay = document.hidden ? 0 : baseDelay
-      await new Promise(resolve => setTimeout(resolve, animDelay))
+      // 已打完的遭遇立即结算，避免演出等待期间关闭页面导致丢失战果。
+      if (roundResult.finished) break
+      const interval = currentEncounter.value.enemy.tier === 'boss' ? IDLE_BOSS_ROUND_INTERVAL : IDLE_ROUND_INTERVAL
+      await new Promise(resolve => setTimeout(resolve, interval))
     }
     idleDiag.value.lastFinished = 'finished=' + roundResult.finished + ',victory=' + roundResult.victory + ',rounds=' + roundsExecuted
 
+    if (!roundResult.finished && isIdling.value && mySessionId === idleSessionId && (!canAdvanceIdle() || onlineIdlePaused.value)) {
+      await waitForOnlineIdle(mySessionId)
+    }
     // 挂机被停止（isIdling=false）、全队力竭待结束（isFinishingIdle=true）、或新挂机已启动（sessionId 变化）时，
     // 不做本场结算直接退出。finishIdle 会负责清理 currentEncounter 与生成挂机总结，避免读取已被清空的 currentEncounter。
     if (!isIdling.value || isFinishingIdle || mySessionId !== idleSessionId) {
-      isRunning = false
       idleDiag.value.lastStage = '中断退出(isIdling=' + isIdling.value + ',isFinishingIdle=' + isFinishingIdle + ',sessionChanged=' + (mySessionId !== idleSessionId) + ')'
       return
     }
 
+    let killEvt
+    let finalBeatDelay = 0
     // 3. 如果战斗结束，发放奖励/惩罚，重置 currentEncounter
     if (roundResult.finished) {
       const victory = roundResult.victory
@@ -4529,6 +4253,7 @@ async function runIdleEncounter() {
       // 修复：generateZoneEnemy 在普通遭遇中也有概率生成 BOSS，旧逻辑只检测 bossSpawned.value，
       // 导致大量随机 BOSS 击杀时立绘不弹出。
       const isBossEnemy = bossSpawned.value || enemy?.tier === 'boss'
+      finalBeatDelay = isBossEnemy ? 1510 : 760
       if (isBossEnemy && victory) {
         bossDefeated.value = true
         // 发出击杀事件：触发立绘突入动画（由 BossKillCinematic watch bossKillEvent）
@@ -4540,8 +4265,8 @@ async function runIdleEncounter() {
         const killer = pickBossKillKiller(encounter.players, roundResult.lastPlayerAttacker)
         // 人物 BOSS 被击败时会触发 CharacterBossIntro 显示击败立绘
         // 此时 BossKillCinematic 应跳过全屏演出，避免黑色背景遮挡击败立绘
-        const willShowDefeatedIntro = !!enemy?.isCharacterBoss
-        const killEvt = {
+        const willShowDefeatedIntro = !!enemy?.isCharacterBoss && !!getCharacterDefeatedUrl({ id: enemy.characterBossId })
+        killEvt = {
           killerMemberId: killer?.memberId || null,
           killerName: killer?.name || '',
           bossName: enemy?.name || '',
@@ -4552,18 +4277,6 @@ async function runIdleEncounter() {
           // 标记已由 CharacterBossIntro 展示击败立绘，BossKillCinematic 据此跳过全屏演出
           defeatedIntroShown: willShowDefeatedIntro
         }
-        bossKillEvent.value = killEvt
-        // 记录 BOSS 击杀时间戳，runIdleEncounter 入口据此延时保护，
-        // 让十杀文案演出完整播完再进下一场（额外延后 BOSS_KILL_EXTRA_DELAY=2s）
-        lastBossKillTs = Date.now()
-        // 人物 BOSS 被击败：触发 defeated 立绘全屏滑入演出（与登场展示方式一致）
-        // 挂机路径无 batchId，每次击败都触发
-        if (willShowDefeatedIntro) {
-          triggerCharacterBossDefeated(enemy, killEvt.bossName)
-        }
-        // 诊断日志：确认击杀事件已发出（排查挂机立绘不弹出的关键证据）
-        logUserAction('[BOSS击杀]', `${killEvt.killerName} 击败 ${killEvt.bossName} @${killEvt.zoneId}`)
-        console.log('[useIdleSystem] BOSS击杀事件已发出', killEvt)
       }
 
       if (victory) {
@@ -4610,6 +4323,10 @@ async function runIdleEncounter() {
         // 战斗掉落（挂机模式：isIdleMode=true，触发素材掉率下调）
         const drops = grantCombatDrops(enemy, effectiveZone.id, true, effectiveZone)
         for (const d of drops) {
+          if (d.type === 'equipment' && d.item) {
+            d.item._pickedAt = Date.now()
+            foundEquipment.value.push(d.item)
+          }
           // 修复：普通战斗掉落素材（herb/ore/liquid/core 等）只有 kind 字段无 type 字段，
           // 导致日志生成时按 r.type 过滤被排除，整条"获得素材"日志缺失、icon 不显示。
           // 用 kind 作为 type 回退，让普通素材能进入日志的 materialParts 渲染。
@@ -4643,16 +4360,7 @@ async function runIdleEncounter() {
         runStats.value.defeats++
       }
 
-      // 怪物状态效果
-      let enemyStatusEffects = []
-      if (victory) {
-        const possibleStatus = ['stun', 'bleed']
-        const statusCount = 1 + Math.floor(Math.random() * 2)
-        enemyStatusEffects = [...possibleStatus].sort(() => Math.random() - 0.5).slice(0, statusCount)
-      }
-
-      // 构建怪物快照（战斗结束时带入 debuff 状态，覆盖战斗中逐回合刷新的快照）
-      currentIdleEnemy.value = buildIdleEnemySnapshot(enemy, enemy.currentHealth, enemyStatusEffects)
+      currentIdleEnemy.value = buildIdleEnemySnapshot(enemy, enemy.currentHealth)
 
       // 构建 combatResults（兼容 logEncounter）
       const combatResults = []
@@ -4676,7 +4384,7 @@ async function runIdleEncounter() {
         runStats.value.totalShieldAbsorbed += Math.max(0, Math.round(cs.shieldAbsorbed || 0))
       }
 
-      logEncounter(zone, diff, count, enemy, victory, rewards, loss, combatResults, roleEffects, enemyStatusEffects)
+      logEncounter(zone, diff, count, enemy, victory, rewards, loss, combatResults, roleEffects)
 
       // 实时战斗模式：currentEncounter 已在 runIdleEncounter 中按回合推进，
       // BattleStage 直接渲染 currentEncounter。战斗结束后仅置 inProgress=false，
@@ -4700,7 +4408,6 @@ async function runIdleEncounter() {
       // 衰减 buff 剩余场次
       idleBuffs.value.forEach(b => b.remaining--)
       idleBuffs.value = idleBuffs.value.filter(b => b.remaining > 0)
-      s.updateIdleExploration({ encounterCount: count, lastEncounterTime: Date.now() })
       s.queueSave()
       idleEncounterErrorCount = 0
 
@@ -4709,13 +4416,13 @@ async function runIdleEncounter() {
         // 延迟结束挂机：先让 BattleStage 显示败北动画（finishIdle 会清空 currentEncounter），
         // 否则玩家会看到"直接结算"而看不到战斗失败画面
         isFinishingIdle = true
-        setTimeout(() => { finishIdle() }, 4000)
-        return
+        setTimeout(() => { if (mySessionId === idleSessionId) finishIdle() }, 4000)
       }
+
     } else {
       // 战斗未结束（达到最大回合数仍未分出胜负，视为僵局）
       const encounter = currentEncounter.value
-      addLog('combat', `—— 第 ${encounter.round} 回合（已达最大回合数，本场僵局收场）——`)
+      addLog('combat', `—— 第 ${encounter.round} 回合（${encounterAborted ? '本轮 BOSS 战超时' : '已达最大回合数，本场僵局收场'}）——`)
       // 播报战场状态
       for (const p of encounter.players) {
         const hpPct = p.stats.maxHealth > 0 ? Math.round((p.currentHealth / p.stats.maxHealth) * 100) : 0
@@ -4743,7 +4450,6 @@ async function runIdleEncounter() {
         runStats.value.totalShieldAbsorbed += Math.max(0, Math.round(cs.shieldAbsorbed || 0))
       }
 
-      s.updateIdleExploration({ encounterCount: count, lastEncounterTime: Date.now() })
       s.queueSave()
     }
 
@@ -4758,7 +4464,15 @@ async function runIdleEncounter() {
       // 解除本轮 BOSS 进行中标记；bossAttemptedRound 保留，避免同轮重复刷新
       bossSpawned.value = false
       bossSpawnRound.value = -1
+      bossTimeRemaining.value = ''
       // 总挂机时间已耗尽则结束；否则下一轮小怪由计时器按时触发
+    }
+    // 奖励已经入账，首领倒计时已经停止，只让斩杀立绘等到最后一击之后。
+    if (finalBeatDelay && canAdvanceIdle()) await new Promise(resolve => setTimeout(resolve, finalBeatDelay))
+    if (killEvt && mySessionId === idleSessionId && isIdling.value && canAdvanceIdle()) {
+      if (killEvt.defeatedIntroShown) triggerCharacterBossDefeated(currentEncounter.value.enemy, killEvt.bossName)
+      bossKillEvent.value = { ...killEvt, ts: Date.now() }
+      logUserAction('[BOSS击杀]', `${killEvt.killerName} 击败 ${killEvt.bossName} @${killEvt.zoneId}`)
     }
   } catch (err) {
     // 单次遭遇异常只跳过本次，不卡死重入锁、不终止挂机
@@ -4773,170 +4487,104 @@ async function runIdleEncounter() {
       idleEncounterErrorCount++
     }
   } finally {
-    isRunning = false
-    idleDiag.value.isRunningStuck = false
+    if (mySessionId === idleSessionId) {
+      isRunning = false
+      idleDiag.value.isRunningStuck = false
+    }
   }
 }
 
 
-// ============ 离线补算（轻量结算，避免卡顿） ============
-function runOfflineEncounter(zone, diff, count) {
-  const s = store()
-  s.regenerateSpirit()
-  if (s.spiritStones < diff.spiritCost) return false
-  s.spiritStones -= diff.spiritCost
-  // 修复：原实现用 s.buildStrength（玩家单人 Build）与按队伍总 Build 标定的 recommendedBuild 比较，
-  // 导致 3 人队伍时 ratio 被错算成 ~1/3，winChance 被 clamp 到 0.05 下限 → 95% 失败率。
-  // 现统一使用 getTeamTotalBuild()（与 UI buildRatio 口径一致），无队伍时回退到单人 Build。
-  const teamBuild = (typeof s.getTeamTotalBuild === 'function') ? s.getTeamTotalBuild() : (s.buildStrength || 1)
-  // 队伍有效属性聚合：取所有出战成员的 attack/health 之和（与推荐值标定口径一致）
-  let pAtk = s.baseAttributes.attack
-  let pHp = s.baseAttributes.health
-  const team = (typeof s.getTeamMembersDetail === 'function') ? s.getTeamMembersDetail() : []
-  if (team.length > 0) {
-    pAtk = team.reduce((sum, m) => sum + ((m.stats && m.stats.attack) || 0), 0)
-    pHp = team.reduce((sum, m) => sum + ((m.stats && m.stats.health) || 0), 0)
+function canAdvanceIdle() {
+  return !document.hidden && navigator.onLine !== false
+}
+
+function getOnlineIdleElapsed() {
+  const now = performance.now()
+  if (isIdling.value && !onlineIdlePaused.value && canAdvanceIdle()) {
+    // 休眠可能没有 visibilitychange。丢弃超出正常调度间隔的时长。
+    idleElapsed += Math.min(now - idleClockAt, IDLE_CLOCK_INTERVAL + 250)
   }
-  // 胜率公式：以队伍总 Build 匹配度为主，叠加属性比修正
-  const recBuild = diff.recommendedBuild || 1
-  const ratio = teamBuild / recBuild
-  const recAtk = Math.max(1, diff.recommendedStats.attack)
-  const recHp = Math.max(1, diff.recommendedStats.health)
-  const atkRatio = pAtk / recAtk - 1
-  const hpRatio = pHp / recHp - 1
-  const winChance = Math.min(0.97, Math.max(0.05,
-    0.5 + (ratio - 1) * 0.4 + atkRatio * 0.2 + hpRatio * 0.15))
-  const victory = Math.random() < winChance
-  const effectiveZone = buildEffectiveZone(zone, diff)
-  if (victory) {
-    const rewards = grantReward(effectiveZone, true)
-    accumulateMaterials(rewards)
-    s.dungeonTotalKills++; s.explorationCount++
-    logEncounter(zone, diff, count, { name: zone.monsters[0], tier: 'normal' }, true, rewards, 0)
-    runStats.value.victories++
-  } else {
-    const loss = applyCultivationLoss(s)
-    s.dungeonDeathCount++
-    logEncounter(zone, diff, count, { name: zone.monsters[0], tier: 'normal' }, false, [], loss)
-    runStats.value.defeats++
+  idleClockAt = now
+  return idleElapsed
+}
+
+function releaseIdleRound() {
+  const resume = resumeIdleRound
+  resumeIdleRound = null
+  resume?.()
+}
+
+async function waitForOnlineIdle(sessionId) {
+  while (sessionId === idleSessionId && isIdling.value && (!canAdvanceIdle() || onlineIdlePaused.value)) {
+    await new Promise(resolve => { resumeIdleRound = resolve })
   }
-  return victory
+}
+
+function updateOnlineIdleAvailability() {
+  idleNetworkAvailable.value = navigator.onLine !== false
+  const paused = !canAdvanceIdle()
+  if (!isIdling.value || paused === onlineIdlePaused.value) return
+  const now = performance.now()
+  if (paused) idleElapsed += Math.min(now - idleClockAt, IDLE_CLOCK_INTERVAL + 250)
+  onlineIdlePaused.value = paused
+  idleClockAt = now
+  if (!paused) releaseIdleRound()
 }
 
 // ============ 挂机控制 ============
 function startIdleTimers() {
-  if (idleInterval) clearInterval(idleInterval)
-  if (idleTimer) clearInterval(idleTimer)
-  idleInterval = setInterval(() => { runIdleEncounter() }, ENCOUNTER_INTERVAL)
-  // 监听页面可见性：移动端息屏/切后台时 setInterval 会被浏览器节流导致挂机停滞，
-  // 亮屏返回时补算漏掉的遭遇，使挂机进度在息屏后依然推进。
-  if (!visibilityHandler) {
-    visibilityHandler = () => {
-      if (document.visibilityState === 'visible') {
-        // 前台时进度条定时器降频到 2s（精度足够，减少 CPU 唤醒）
-        if (idleTimerInterval !== 2000) {
-          idleTimerInterval = 2000
-          if (idleTimer) {
-            clearInterval(idleTimer)
-            idleTimer = setInterval(idleTimerCallback, idleTimerInterval)
-          }
-        }
-        // 修复后台挂机停滞：原逻辑在 isRunning=true 时直接 return 跳过补算，但后台时
-        // runIdleEncounter 可能卡在 await setTimeout(ROUND_ANIM_DELAY) 节流中，isRunning
-        // 长时间为 true，导致切回前台后补算永不触发、挂机彻底停滞。
-        // 现在即使 isRunning=true 也尝试补算：catchUpMissedEncounters 内部有 catchUpInProgress
-        // 防重入，且补算只补「漏掉的遭遇数」(expected - encounterCount)，不会与正在跑的
-        // 实时战斗重复发奖（实时战斗的 idleEncounterCount 已在 runIdleEncounter 入口自增）。
-        // 若正在实时战斗中（含 BOSS 挑战），跳过补算避免与实时战斗并发造成状态混乱——
-        // 实时战斗有自己的 sessionId 校验机制，熄屏恢复后会自行继续或被新遭遇取代。
-        const inRealtimeCombat = currentEncounter.value && currentEncounter.value.inProgress
-        if (inRealtimeCombat) {
-          return
-        }
-        // 防抖：亮屏后延迟 200ms 再补算，避免某些浏览器连续触发 visibilitychange
-        setTimeout(() => {
-          if (document.visibilityState === 'visible' && !isFinishingIdle) {
-            catchUpMissedEncounters({ forceFinish: false })
-          }
-        }, 200)
-      } else if (document.visibilityState === 'hidden') {
-        // 后台时定时器切回 1s：浏览器节流后实际执行频率远低于设定值，
-        // 更短的间隔更可能在节流间隙获得执行机会来检测漏算
-        if (idleTimerInterval !== 1000) {
-          idleTimerInterval = 1000
-          if (idleTimer) {
-            clearInterval(idleTimer)
-            idleTimer = setInterval(idleTimerCallback, idleTimerInterval)
-          }
-        }
-      }
-    }
-    document.addEventListener('visibilitychange', visibilityHandler)
-  }
-  // idleTimer 回调抽取为独立函数，便于 visibilitychange 动态调整频率时复用
-  idleTimer = setInterval(idleTimerCallback, idleTimerInterval)
+  initIdle()
+  idleInterval = setInterval(runIdleEncounter, ENCOUNTER_INTERVAL)
+  idleTimer = setInterval(idleTimerCallback, IDLE_CLOCK_INTERVAL)
+  window.addEventListener('pagehide', finishIdle)
+  unsubscribeIdleLoad = store().$onAction?.(({ name }) => {
+    if (['loadFromSlot', 'importData', 'initializePlayer'].includes(name)) finishIdle({ save: false })
+  }, true)
 }
 
-// idleTimer 回调：更新进度条/倒计时、后台漏算检测、BOSS 阶段控制
 function idleTimerCallback() {
-    // 守卫：仅当挂机真正进行中且存档状态一致时才推进/结束，避免状态不一致时误触发 finishIdle
-    if (!isIdling.value || !store().idleExploration.isActive) return
-    const remaining = store().getIdleRemainingTime()
-    const elapsed = store().idleExploration.duration - remaining
-    const total = store().idleExploration.duration
-    idleProgress.value = total > 0 ? (elapsed / total) * 100 : 0
-    const min = Math.floor(remaining / 60000)
-    const sec = Math.floor((remaining % 60000) / 1000)
-    idleTimeRemaining.value = `${min}:${String(sec).padStart(2, '0')}`
-    // 后台漏算主动检测：页面隐藏时 setInterval(runIdleEncounter, 5s) 被浏览器节流到可能
-    // 60s+ 才触发一次甚至不触发，遭遇数严重落后墙钟。idleTimer 虽也被节流但比 5s 间隔
-    // 更可能触发，在此检测漏掉的遭遇数，若 >= 3 场则主动补算，避免回到前台才一次性补算。
-    // 不在实时战斗中才补（inProgress=true 时实时战斗自己会推进，补算会重复发奖）。
-    if (document.hidden && !catchUpInProgress && !isFinishingIdle) {
-      const idleState = store().idleExploration
-      if (idleState && idleState.isActive) {
-        const expectedNow = Math.floor((Date.now() - idleState.startTime) / ENCOUNTER_INTERVAL)
-        const missedNow = expectedNow - idleState.encounterCount
-        if (missedNow >= 3 && !(currentEncounter.value && currentEncounter.value.inProgress)) {
-          catchUpMissedEncounters({ forceFinish: false })
-        }
-      }
+  updateOnlineIdleAvailability()
+  if (!isIdling.value || onlineIdlePaused.value) return
+  const elapsed = getOnlineIdleElapsed()
+  const remaining = Math.max(0, idleDuration - elapsed)
+  idleProgress.value = Math.min(100, elapsed / idleDuration * 100)
+  const min = Math.floor(remaining / 60000)
+  const sec = Math.floor((remaining % 60000) / 1000)
+  idleTimeRemaining.value = min + ':' + String(sec).padStart(2, '0')
+  if (remaining <= 0) {
+    finishIdle()
+    return
+  }
+  if (bossSpawned.value) {
+    const left = Math.max(0, BOSS_TIME_LIMIT_MS - (elapsed - bossSpawnTime.value))
+    const bossMin = Math.floor(left / 60000)
+    const bossSec = Math.floor((left % 60000) / 1000)
+    bossTimeRemaining.value = bossMin + ':' + String(bossSec).padStart(2, '0')
+    if (left <= 0 && !encounterAborted) {
+      encounterAborted = true
+      addLog('warning', '本轮 BOSS 战超时，挑战失败。')
     }
-    // 按轮阶段：进入某轮的 BOSS 窗口且本轮尚未刷过 BOSS 时，立即刷新 BOSS（避免等 2.5s 定时才有首场）
-    const elapsedMs = Math.max(0, elapsed * 1000)
-    const roundIndex = Math.floor(elapsedMs / IDLE_ROUND_MS)
-    const roundElapsed = elapsedMs - roundIndex * IDLE_ROUND_MS
-    const roundHasBossWindow = (roundIndex * IDLE_ROUND_MS + ROUND_MOB_MS) < total
-    if (roundElapsed >= ROUND_MOB_MS && roundHasBossWindow && !bossSpawned.value && bossAttemptedRound.value !== roundIndex) {
+  } else {
+    bossTimeRemaining.value = ''
+    const roundIndex = Math.floor(elapsed / IDLE_ROUND_MS)
+    const windowStart = roundIndex * IDLE_ROUND_MS + ROUND_MOB_MS
+    if (elapsed >= windowStart && windowStart < idleDuration && bossAttemptedRound.value !== roundIndex) {
       runIdleEncounter()
     }
-    // BOSS 限时 1 分钟：超时仍未击杀则本轮挑战失败，令当前遭遇循环中断，进入下一轮
-    if (bossSpawned.value && bossSpawnTime.value && (Date.now() - bossSpawnTime.value) > BOSS_TIME_LIMIT_MS) {
-      encounterAborted = true
-      addLog('warning', `⏳ 第 ${bossSpawnRound.value + 1} 轮 BOSS 战超时（1 分钟未击杀），本轮挑战失败，进入下一轮！`)
-    }
-    // BOSS 限时倒计时展示（供 UI）
-    if (bossSpawned.value && bossSpawnTime.value) {
-      const left = Math.max(0, BOSS_TIME_LIMIT_MS - (Date.now() - bossSpawnTime.value))
-      const bmin = Math.floor(left / 60000)
-      const bsec = Math.floor((left % 60000) / 1000)
-      bossTimeRemaining.value = `${bmin}:${String(bsec).padStart(2, '0')}`
-    } else {
-      bossTimeRemaining.value = ''
-    }
-    // 总挂机时间耗尽
-    if (remaining <= 0) {
-      // 时间耗尽时若仍有 BOSS 进行中且未击杀：本轮挑战失败
-      if (bossSpawned.value && !bossDefeated.value) {
-        addLog('warning', `⏳ 时间耗尽，未能在限定时间内击杀 BOSS【${currentEncounter.value.enemy?.name || '秘境BOSS'}】——本轮挑战失败。`)
-      }
-      finishIdle()
-    }
+  }
 }
 
-// 由队伍成员构建单条战斗状态（含天赋/装备/灵宠加成）
-// 抽离出来，供 startIdle（每次挂机重置为满血）与 ensureTeamMemberStates（跨场保留血量）共用
 function buildTeamMemberState(member, s) {
+  if (member.heroProgression) {
+    const stats = buildHeroCombatStats(member, computePetMultiplier)
+    return {
+      ...stats, memberId: member.id, name: member.name, role: member.role,
+      hp: stats.maxHealth, maxHP: stats.maxHealth,
+      skills: member.skills,
+      buildStrength: s.getCharacterBuildStrength(member)
+    }
+  }
   const baseStats = member.baseStats || {}
   const talentStats = member.talentStats || {}
 
@@ -5011,7 +4659,7 @@ function buildTeamMemberState(member, s) {
   const hasOldSkills = Array.isArray(memberSkills) && memberSkills.some(s =>
     s && s.id && !NEW_SKILL_ID_PATTERN.test(s.id)
   )
-  if (hasOldSkills || !memberSkills || memberSkills.length === 0) {
+  if (!member.heroProgression && (hasOldSkills || !memberSkills || memberSkills.length === 0)) {
     // 按角色 school+role 重新分配技能：初始技能 + 已突破等级对应的所有技能
     memberSkills = getInitialSkills(memberSchool, memberRole)
     for (let bt = 1; bt <= (member.breakThrough || 0); bt++) {
@@ -5082,10 +4730,14 @@ function ensureTeamMemberStates() {
 function startIdle(durationMinutes) {
   logUserAction('[挂机] 启动', `zone=${selectedZone.value} diff=${selectedDifficultyKey.value} dur=${durationMinutes}min`)
   const s = store()
-  if (!selectedZone.value) return
+  if (!selectedZone.value || isIdling.value || currentEncounter.value.inProgress || isBossChallengeInProgress.value || !canAdvanceIdle()) return
+  if (!Number.isFinite(durationMinutes) || durationMinutes <= 0) return
   const diff = getZoneDifficulty(selectedZone.value, selectedDifficultyKey.value)
-  if (s.spiritStones < diff.spiritCost) return
-  s.startIdleExploration(selectedZone.value.id, selectedDifficultyKey.value, durationMinutes)
+  if (!diff || s.spiritStones < diff.spiritCost) return
+  idleDuration = durationMinutes * 60000
+  idleElapsed = 0
+  idleClockAt = performance.now()
+  onlineIdlePaused.value = false
   // 挂机锁定快照：捕获当前 zone/difficulty，挂机期间 runIdleEncounter 优先使用快照，
   // 避免挂机中查看别的地图/点击难度导致当前挂机难度被悄悄变更
   lockedZone.value = selectedZone.value
@@ -5132,6 +4784,7 @@ function startIdle(durationMinutes) {
     logs.value.push({ id: ++logIdCounter, type: 'info', text: `🛡️ Build 匹配度 ${match}%，队伍气血充盈，可稳定挂机。`, time: new Date().toLocaleTimeString() })
   }
   startIdleTimers()
+  idleTimerCallback()
   // 立即触发首场遭遇，消除 setInterval 的 10 秒首延迟：点击挂机开始即弹出实时战斗界面
   runIdleEncounter()
   s.queueSave()
@@ -5139,23 +4792,29 @@ function startIdle(durationMinutes) {
 }
 
 function stopIdle() {
+  if (!isIdling.value) return
   logUserAction('[挂机] 停止', `encounters=${idleEncounterCount.value}`)
   finishIdle()
 }
 
-function finishIdle() {
+function finishIdle({ save = true } = {}) {
   if (!isIdling.value) return
+  const duration = Math.min(idleDuration, getOnlineIdleElapsed())
   if (idleInterval) clearInterval(idleInterval)
   if (idleTimer) clearInterval(idleTimer)
   idleInterval = null; idleTimer = null
-  idleTimerInterval = 2000 // 重置为前台默认间隔
-  // 注销页面可见性监听，避免挂机结束后残留监听触发补算
-  if (visibilityHandler) {
-    document.removeEventListener('visibilitychange', visibilityHandler)
-    visibilityHandler = null
-  }
+  window.removeEventListener('pagehide', finishIdle)
+  unsubscribeIdleLoad?.()
+  unsubscribeIdleLoad = null
+  onlineIdlePaused.value = false
   isFinishingIdle = false // 清除待结束标志
   idleSessionId++ // 递增会话 ID，让残留的 runIdleEncounter 循环检测到变化并立即退出，避免清空后又被覆盖
+  isRunning = false
+  releaseIdleRound()
+  const failed = bossRoundsFailed.value + Number(bossSpawned.value && !bossDefeated.value && duration >= idleDuration)
+  const bossResult = (bossRoundsCleared.value > 0 || failed > 0)
+    ? { cleared: bossRoundsCleared.value, failed }
+    : null
   // 清理实时战斗舞台，避免停止挂机后 BattleStage 仍渲染旧战斗
   currentEncounter.value = { enemy: null, players: [], round: 0, inProgress: false, combatLog: [], combatStats: {}, manager: null, enemyData: null }
   currentIdleEnemy.value = null
@@ -5173,7 +4832,7 @@ function finishIdle() {
   flushAllPendingLogs()
   const s = store()
   // 清理仅本次挂机生效的 buff 类丹药（idleOnly 标记）——buff 丹药不再有分钟级持续时长
-  s.clearIdleOnlyBuffs()
+  s.clearIdleOnlyBuffs?.()
   const allDead = teamMemberStates.value.every(ms => ms.hp <= 0)
   // 结算使用挂机锁定快照，避免挂机中切地图/难度导致结算显示漂移
   const summaryZone = lockedZone.value || selectedZone.value
@@ -5185,8 +4844,8 @@ function finishIdle() {
   lastSummary.value = {
     zoneName: summaryZone?.name || '未知',
     difficulty: summaryDiffKey,
-    duration: s.idleExploration.duration,
-    encounters: idleEncounterCount.value,
+    duration,
+    encounters: runStats.value.victories + runStats.value.defeats,
     victories: runStats.value.victories,
     defeats: runStats.value.defeats,
     totalStones: runStats.value.spiritStones,
@@ -5201,18 +4860,17 @@ function finishIdle() {
     totalBossMaterials: runStats.value.bossMaterials,
     totalCharacterInnerPills: runStats.value.characterInnerPills,
     defeated: allDead,
-    bossResult: (bossRoundsCleared.value > 0 || bossRoundsFailed.value > 0)
-      ? { cleared: bossRoundsCleared.value, failed: bossRoundsFailed.value }
-      : null,
+    bossResult,
     logs: [...logs.value],
     equipmentList: [...foundEquipment.value],
     materialSummary: buildMaterialSummary(),
     teamStates: [...teamMemberStates.value]
   }
-  s.stopIdleExploration()
-  s.saveData()
-  s.saveToCurrentSlot().catch(err => console.error('挂机结束自动存档失败:', err))
   isIdling.value = false
+  if (save) {
+    s.saveData()
+    s.saveToCurrentSlot().catch(err => console.error('挂机结束自动存档失败:', err))
+  }
   idleProgress.value = 100
   idleTimeRemaining.value = '已完成'
   // 挂机结束后随机刷新各图各难度的人物形态 BOSS（下一轮挂机生效）
@@ -5230,109 +4888,13 @@ function finishIdle() {
   }
 }
 
-function processOfflineIdle() {
-  // 启动恢复时统一走补算流程并强制收尾（原行为：离线期间按概率结算后直接出结算页）
-  // 改为异步：不阻塞 loadGame，让游戏先进入界面，补算在后台分批进行
-  catchUpMissedEncounters({ forceFinish: true })
-}
-
-// 补算漏掉的遭遇：移动端息屏/切后台期间 setInterval 被浏览器节流，导致 runIdleEncounter 未触发，
-// 遭遇数与奖励落后于墙钟。页面恢复可见时调用本函数，用轻量的 runOfflineEncounter（概率结算）补齐。
-// forceFinish=true 时无论时长是否到都收尾（用于启动恢复）；否则仅当墙钟耗尽才收尾，继续实时挂机。
-// 优化：改为异步分批补算（每批 30 场，用 setTimeout(0) 让出主线程），避免一次性补算 500 场卡死 UI
-let catchUpInProgress = false
-async function catchUpMissedEncounters({ forceFinish = false } = {}) {
-  // 防止重入：熄屏恢复时如果上一次补算还没结束，直接跳过
-  if (catchUpInProgress) return
-  const s = store()
-  const idleState = s.idleExploration
-  if (!idleState || !idleState.isActive) return
-  // 挂机正在收尾时跳过，避免与 finishIdle 竞争
-  if (isFinishingIdle) return
-  const zone = getZoneById(idleState.zoneId)
-  if (!zone) { s.stopIdleExploration(); return }
-  const diff = getZoneDifficulty(zone, idleState.difficultyKey)
-  if (!diff) return
-  const now = Date.now()
-  const elapsed = now - idleState.startTime
-  const totalDuration = idleState.duration
-  const expected = Math.floor(elapsed / ENCOUNTER_INTERVAL)
-  const missed = Math.max(0, expected - idleState.encounterCount)
-  if (missed > 0) {
-    // 上限保护：避免一次性补算过多卡死 UI（例如挂机数小时后返回）
-    // 进一步降低上限：补算过多意义不大（收益已封顶），200 场足够覆盖 8 分钟息屏
-    const MAX_CATCHUP = 200
-    const BATCH_SIZE = 30  // 每批 30 场，让出主线程避免卡顿
-    const toCatch = Math.min(missed, MAX_CATCHUP)
-    const tip = missed > toCatch
-      ? `⏳ 后台/息屏期间漏掉 ${missed} 场遭遇，补算最近 ${toCatch} 场……`
-      : `⏳ 后台/息屏期间漏掉 ${missed} 场遭遇，正在补算……`
-    logs.value.push({ id: ++logIdCounter, type: 'info', text: tip, time: new Date().toLocaleTimeString() })
-    const baseCount = idleState.encounterCount
-    catchUpInProgress = true
-    try {
-      for (let i = 0; i < toCatch; i += BATCH_SIZE) {
-        const end = Math.min(i + BATCH_SIZE, toCatch)
-        for (let j = i; j < end; j++) {
-          runOfflineEncounter(zone, diff, baseCount + j + 1)
-        }
-        // 每批之间让出主线程，让 UI 能响应（加载进度条/动画不卡死）
-        await new Promise(r => setTimeout(r, 0))
-        // 中途检测挂机是否已被用户手动停止，避免补算到已结束的会话
-        if (!s.idleExploration || !s.idleExploration.isActive) break
-      }
-      // 同步本地计数与持久化状态，使后续实时遭遇从正确序号继续
-      const newCount = baseCount + toCatch
-      idleEncounterCount.value = newCount
-      s.updateIdleExploration({ encounterCount: newCount, lastEncounterTime: Date.now() })
-      // 补算收益立即落盘，防止丢失
-      s.saveData()
-    } finally {
-      catchUpInProgress = false
-    }
-  }
-  // 时间耗尽或强制结束 → 收尾；否则继续实时挂机
-  if (forceFinish || elapsed >= totalDuration) {
-    finishIdle()
-  }
-}
-
-// App.vue 常驻初始化：恢复挂机状态并启动推进
-// 优化：先启动定时器与 UI，再延后异步补算离线遭遇，避免阻塞 loadGame 的 80% 阶段
 function initIdle() {
-  const s = store()
-  s.regenerateSpirit()
-  // 初始化时若人物 BOSS 尚未刷新（首次进入游戏），先刷新一轮，确保首场挂机即可遇到人物形态 BOSS
+  document.addEventListener('visibilitychange', updateOnlineIdleAvailability)
+  window.addEventListener('online', updateOnlineIdleAvailability)
+  window.addEventListener('offline', updateOnlineIdleAvailability)
+  updateOnlineIdleAvailability()
   if (!characterBosses.value || Object.keys(characterBosses.value).length === 0) {
     refreshCharacterBosses()
-  }
-  const idleState = s.idleExploration
-  if (idleState && idleState.isActive) {
-    const zone = getZoneById(idleState.zoneId)
-    if (zone) {
-      selectedZone.value = zone
-      selectedDifficultyKey.value = idleState.difficultyKey || 'xiongxian'
-      // 页面恢复挂机时，同步恢复挂机锁定快照，确保 runIdleEncounter 使用挂机开始时的 zone/difficulty
-      lockedZone.value = zone
-      lockedDiffKey.value = idleState.difficultyKey || 'xiongxian'
-      isIdling.value = true
-      idleEncounterCount.value = idleState.encounterCount || 0
-      idlePlayerDefeated.value = false
-      const probe = createPlayerEntity()
-      idlePlayerMaxHP.value = probe.stats.maxHealth
-      idlePlayerHP.value = probe.stats.maxHealth
-      runStats.value = { victories: 0, defeats: 0, spiritStones: 0, cultivation: 0, equipment: 0, exp: 0, healAmount: 0, buffCount: 0, shieldAmount: 0, damageBoost: 0, phantomCrystals: 0, totalDamageDealt: 0, totalDamageTaken: 0, totalShieldAbsorbed: 0, bossTickets: 0, bossMaterials: 0, characterInnerPills: 0 }
-      logs.value = []
-      // 先启动定时器，让 UI 立即显示挂机进行中的状态
-      startIdleTimers()
-      // 延后异步补算：用 setTimeout(0) 推到下一个事件循环，让 loadGame 先完成（isLoading=false）
-      // 这样补算即使耗时，用户也已看到游戏界面，不会感觉卡在加载中
-      setTimeout(() => {
-        processOfflineIdle()
-      }, 0)
-    } else {
-      s.stopIdleExploration()
-    }
   }
 }
 
@@ -5359,9 +4921,9 @@ function clearIdleLogs() {
 const canStartIdle = computed(() => {
   const s = store()
   const zone = selectedZone.value
-  if (!zone) return false
+  if (!zone || !idleNetworkAvailable.value || isIdling.value || isBossChallengeInProgress.value) return false
   const diff = getZoneDifficulty(zone, selectedDifficultyKey.value)
-  return s.spiritStones >= diff.spiritCost
+  return !!diff && s.spiritStones >= diff.spiritCost
 })
 
 const idleDashboard = computed(() => {
@@ -5435,6 +4997,8 @@ export function useIdleSystem() {
     selectedZone,
     selectedDifficultyKey,
     isIdling,
+    onlineIdlePaused,
+    idleNetworkAvailable,
     logs,
     displayLogs,
     clearIdleLogs,
@@ -5442,8 +5006,6 @@ export function useIdleSystem() {
     idleProgress,
     idleTimeRemaining,
     lastSummary,
-    combatState,
-    animState,
     treasureFlash,
     characterBossIntro,
     canStartIdle,
@@ -5451,9 +5013,6 @@ export function useIdleSystem() {
     foundEquipment,
     currentEncounterSummary,
     idleBuffs,
-    idlePlayerHP,
-    idlePlayerMaxHP,
-    idlePlayerDefeated,
     currentIdleEnemy,
     currentEncounter,
     idleCombatLog,
@@ -5492,7 +5051,6 @@ export function useIdleSystem() {
     startIdle,
     stopIdle,
     initIdle,
-    runManualBattle,
     executeRound,
     grantReward,
     showTreasureFlash,
@@ -5504,4 +5062,4 @@ export function useIdleSystem() {
 
 // 模块级命名导出 initIdle：App.vue 通过 `const { initIdle } = await import('./composables/useIdleSystem')` 动态加载
 // initIdle 定义在上方（模块作用域），此处仅补充导出声明
-export { initIdle }
+export { initIdle, generateEquipment, generateZoneEnemy, createBossEnemy, createCharacterBossEnemy, createMemberCombatEntity }

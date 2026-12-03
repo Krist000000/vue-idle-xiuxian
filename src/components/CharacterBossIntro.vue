@@ -302,4 +302,9 @@ watch(
       0 2px 4px rgba(0, 0, 0, 0.8);
   }
 }
+:global(html.fx-low) .char-boss-intro-title,
+:global(html.fx-low) .char-boss-intro-title .title-char { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .char-boss-intro-overlay, .char-boss-intro-overlay * { animation: none !important; transition: none !important; }
+}
 </style>

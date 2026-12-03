@@ -27,8 +27,17 @@ export default defineConfig({
   base: './',
   server: {
     host: '0.0.0.0',
+    fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/archive/**'] },
     port: 2025,
     allowedHosts: true,
+    // 本地开发：把 /api 转发到 wrangler pages dev（Cloudflare Functions + 本地 D1）
+    // 启动顺序：pnpm dev 之外另开一个终端跑 pnpm dev:api
+    proxy: {
+      '/api': {
+        target: process.env.VITE_API_TARGET || 'http://127.0.0.1:8788',
+        changeOrigin: true
+      }
+    },
     watch: {
       ignored: [
         '**/.pnpm-store/**',

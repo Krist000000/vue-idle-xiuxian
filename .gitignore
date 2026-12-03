@@ -30,6 +30,12 @@ docs
 # 本地 wrangler 开发缓存（miniflare D1）
 .wrangler/
 
+# 本地归档素材、独立编辑器与临时部署产物（不参与构建、不进仓库）
+archive/
+tools/
+.deploy/
+.deploy-compress.mjs
+
 # Android 签名密钥（敏感文件，不能进 git）
 android-signing/
 *.jks

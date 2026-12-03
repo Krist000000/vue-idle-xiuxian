@@ -315,7 +315,7 @@
 
 <script setup>
   import { usePlayerStore } from '../stores/player'
-  import { ref, computed } from 'vue'
+  import { ref, computed, watch } from 'vue'
   import { useMessage } from 'naive-ui'
   import { GiftOutlined, InfoCircleOutlined } from '@ant-design/icons-vue'
   import { getStatName, formatStatValue } from '../plugins/stats'
@@ -366,7 +366,11 @@
     { key: 'equipment', name: '装备池', cost: gachaPools.equipment.cost, desc: '武器/法宝为主' },
     { key: 'pet', name: '灵宠池', cost: gachaPools.pet.cost, desc: '灵宠为主' },
     { key: 'character', name: '人物池', cost: gachaPools.character.cost, desc: '人物为主' }
-  ])
+  ].filter(pool => !playerStore.heroRosterVersion || (pool.key !== 'all' && pool.key !== 'character')))
+
+  watch(poolList, pools => {
+    if (!pools.some(pool => pool.key === currentPool.value)) switchPool(pools[0].key)
+  }, { flush: 'sync' })
 
   const currentPoolConfig = computed(() => gachaPools[currentPool.value])
 
@@ -393,6 +397,7 @@
     currentPool.value = key
     gachaResults.value = []
   }
+  if (playerStore.heroRosterVersion) switchPool('equipment')
 
   const showMessage = (type, content) => {
     logRef.value?.addLog(type, content)

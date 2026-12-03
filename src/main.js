@@ -3,6 +3,7 @@ import { createPinia } from 'pinia'
 import App from './App.vue'
 import router from './router'
 import './styles/theme.css'
+import './styles/ui-refresh.css'
 import { installDebugLog } from './composables/useDebugLog'
 
 // 启用日志收集（环形缓冲 200 条，dev/prod 都启用，供调试面板查看）

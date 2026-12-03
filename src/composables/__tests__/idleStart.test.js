@@ -17,16 +17,10 @@ vi.mock('../../stores/player', () => {
       baseAttributes: { attack: 100, health: 100, defense: 50, speed: 30 },
       spiritStones: 999999,
       cultivationPool: 1000,
-      idleExploration: { isActive: true, zoneId: 'z', duration: 5 },
       items: [], itemsFound: 0, phantomCrystals: 0, petFragments: 0, pillRecipes: [], pillBuffs: [],
       getActivePillEffects: () => [],
-      regenerateSpirit: vi.fn(),
       getCharacterBuildStrength: () => 1,
       getTeamTotalBuild: () => 1,
-      startIdleExploration: vi.fn(),
-      stopIdleExploration: vi.fn(),
-      updateIdleExploration: vi.fn(),
-      getIdleRemainingTime: () => 999999,
       queueSave: vi.fn(),
       saveData: vi.fn(),
       saveToCurrentSlot: () => Promise.resolve(),
@@ -40,7 +34,7 @@ vi.mock('../../stores/player', () => {
 const fakeDiff = {
   key: 'xiongxian', label: '游历', color: '#fff', spiritCost: 1,
   difficulty: 1, enemyScale: 1, dropBonus: 1, rewardMultiplier: 1,
-  recommendedStats: { attack: 100, health: 100 },
+  recommendedStats: { attack: 100, health: 5000 },
 }
 vi.mock('../../plugins/zones', () => ({
   zones: [],
@@ -55,7 +49,7 @@ import { useIdleSystem } from '../useIdleSystem.js'
 const idle = useIdleSystem()
 const { startIdle, stopIdle, setSelectedZone, currentEncounter, currentIdleEnemy, idleCombatLog } = idle
 
-const zoneStub = { id: 'z', name: '测试秘境', monsters: ['测试妖兽'], minLevel: 1 }
+const zoneStub = { id: 'z', name: '测试秘境', monsters: ['测试妖兽'], minLevel: 1, rewards: [] }
 
 describe('点击挂机开始：实时战斗立即弹出 + 怪物信息仪表盘立即显示（Issues 1 & 2）', () => {
   beforeEach(() => {
@@ -65,6 +59,8 @@ describe('点击挂机开始：实时战斗立即弹出 + 怪物信息仪表盘�
   afterEach(() => {
     // 停止挂机以清除 setInterval / setInterval 日志定时器，避免测试进程挂起
     try { stopIdle() } catch (e) { /* 忽略清理异常 */ }
+    vi.useRealTimers()
+    vi.restoreAllMocks()
   })
 
   it('startIdle 同步触发首场遭遇：currentEncounter 立即 inProgress 且 currentIdleEnemy 立即填充', () => {
@@ -98,5 +94,36 @@ describe('点击挂机开始：实时战斗立即弹出 + 怪物信息仪表盘�
 
     // startIdle 重置了上一场残留：累积源从空开始（分隔符是首条），证明每轮挂机重新累积
     expect(idleCombatLog.value[0].indexOf('第 1 次探索')).toBeGreaterThanOrEqual(0)
+  })
+
+  it('后台和断网冻结场次与回合，恢复后不补结算；离开页面终止会话', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance'] })
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
+    vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    startIdle(5)
+    await vi.advanceTimersByTimeAsync(0)
+    const round = currentEncounter.value.round
+    const encounters = idle.idleEncounterCount.value
+    hidden.mockReturnValue(true)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(360000)
+    online.mockReturnValue(false)
+    hidden.mockReturnValue(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(360000)
+    expect(idle.onlineIdlePaused.value).toBe(true)
+    expect(currentEncounter.value.round).toBe(round)
+    expect(idle.idleEncounterCount.value).toBe(encounters)
+    online.mockReturnValue(true)
+    window.dispatchEvent(new Event('online'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(currentEncounter.value.round, JSON.stringify(idle.idleDiag.value)).toBe(round + 1)
+    expect(idle.idleEncounterCount.value).toBe(encounters)
+    window.dispatchEvent(new Event('pagehide'))
+    await vi.advanceTimersByTimeAsync(360000)
+    expect(idle.isIdling.value).toBe(false)
+    expect(currentEncounter.value.inProgress).toBe(false)
+    expect(idle.idleEncounterCount.value).toBe(encounters)
   })
 })

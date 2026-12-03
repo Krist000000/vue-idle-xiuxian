@@ -1,6 +1,7 @@
 import { reactive } from 'vue'
 import { GameDB } from '../stores/db'
 import { getInitialSkills, getSkillSchoolByCharacter, skillSchools } from './skills'
+import { getHeroArt, getHeroSkinCount, isHero } from './heroArt'
 
 export const characterSchools = {
   sword: { name: '剑宗', color: '#4169E1', icon: '🗡️' },
@@ -230,18 +231,7 @@ export async function loadSharedPortraits() {
   if (portraitsLoaded) return
   const base = import.meta.env.BASE_URL || './'
 
-  // 1. 立即用静态回退填充 sharedPortraitMap，头像立绘立即可见（不阻塞游戏加载）
-  //    同时按命名规则预填 thumbnail 字段（thumbnails/char_XXX_thumb.webp），
-  //    避免列表场景先加载全尺寸 JPG、manifest 回来后又切换到 webp 的双重加载问题。
-  //    webp 缩略图体积远小于 JPG，可显著加快列表首屏渲染。
-  characterList.forEach(c => {
-    if (!sharedPortraitMap[c.id]) {
-      sharedPortraitMap[c.id] = {
-        full: `${base}portraits/${c.id}.jpg`,
-        thumbnail: `${base}portraits/thumbnails/${c.id}_thumb.webp`
-      }
-    }
-  })
+  // 五主角由独立素材表解析；旧角色仅允许当前清单中明确登记的资源。
   portraitsLoaded = true
 
   // 2. 后台异步加载 manifest.json（不阻塞 initCharacterDefs）
@@ -283,6 +273,7 @@ export function getCharacterAvatar(member, size = 'full') {
   if (!member) return null
   const id = member.templateId || member.id
   if (!id) return null
+  if (isHero(member)) return getHeroArt(member, size === 'thumbnail' ? 'card' : 'portrait')
   // 修复头像底片 bug：站点共享立绘包（manifest.json 中已登记的 JPG/webp 文件）
   // 优先于旧的 base64 自定义头像。这样重新生成并发布的文件总能覆盖浏览器中
   // 持久化的旧 base64 数据，避免「底片式」头像残留。
@@ -302,10 +293,7 @@ export function getCharacterAvatar(member, size = 'full') {
     const av = characterDefMap[id].avatar
     if (typeof av === 'string' && av.startsWith('data:')) return av
   }
-  // 静态回退：sharedPortraitMap 尚未加载完成时，构造默认 URL（假设图片文件存在）
-  // 这样头像可以立即显示，无需等待 manifest.json 加载完成
-  const base = import.meta.env.BASE_URL || './'
-  return `${base}portraits/${id}.jpg`
+  return null
 }
 
 export function getCharacterThumbnail(member) {
@@ -317,6 +305,7 @@ export function getCharacterThumbnail(member) {
  */
 export function getSkinCount(member) {
   if (!member) return 0
+  if (isHero(member)) return getHeroSkinCount(member)
   const id = member.templateId || member.id
   return skinMap[id] || 0
 }
@@ -330,12 +319,9 @@ export function getCharacterSkinUrl(member, skin) {
   if (!member || !skin || skin < 1) return null
   const id = member.templateId || member.id
   if (!id) return null
+  if (isHero(member)) return getHeroArt(member, 'portrait', skin)
   const count = skinMap[id] || 0
-  // skins.json 异步加载，未加载完成时 count=0 会误判皮肤不存在
-  // 放宽校验：skin<=7（最大皮肤数）时即使 manifest 未加载也返回构造 URL
-  // 让浏览器去请求，文件不存在则由调用方的 onError 回退处理
-  if (count > 0 && skin > count) return null
-  if (count === 0 && skin > 7) return null
+  if (skin > count) return null
   const base = import.meta.env.BASE_URL || './'
   return `${base}portraits/${id}_skin${skin}.jpg`
 }
@@ -345,7 +331,7 @@ export function getCharacterSkinUrl(member, skin) {
 export function getCharacterDefeatedUrl(member) {
   if (!member) return null
   const id = member.templateId || member.id
-  if (!id) return null
+  if (!id || !sharedPortraitMap[id]) return null
   const base = import.meta.env.BASE_URL || './'
   return `${base}portraits/${id}_defeated.jpg`
 }

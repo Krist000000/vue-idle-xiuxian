@@ -197,7 +197,7 @@ export const generateEquipment = (playerLevel = 1, specificType = null) => {
   // 套装（epic+ 30% 概率，且与当前部位匹配）
   let setId = null
   if (['epic', 'legendary', 'mythic'].includes(rarity) && Math.random() < 0.3) {
-    const candidateSets = setBonuses.filter(s => s.pieces.includes(type))
+    const candidateSets = setBonuses.filter(s => !s.hero && s.pieces.includes(type))
     if (candidateSets.length > 0) {
       setId = candidateSets[Math.floor(Math.random() * candidateSets.length)].id
     }

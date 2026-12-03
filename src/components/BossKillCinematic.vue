@@ -1,11 +1,15 @@
 <template>
   <!-- 击杀BOSS立绘突入演出层：纯CSS动画，GPU合成层，pointer-events:none不挡挂机 -->
   <teleport to="body">
-    <div v-if="show" class="boss-kill-cinematic" aria-hidden="true">
+    <div v-if="show" class="boss-kill-cinematic" :class="'quality-' + playerStore.fxQuality" aria-hidden="true">
       <!-- 全屏一闪：斩杀冲击白光 -->
       <div :key="`flash-${animKey}`" class="kill-flash"></div>
       <!-- 中心顿帧光晕 -->
       <div :key="`glow-${animKey}`" class="kill-glow"></div>
+      <!-- 暗角 + 电影黑边：把立绘衬得更静、更贵气 -->
+      <div class="kill-vignette" aria-hidden="true"></div>
+      <div class="kill-letterbox top" aria-hidden="true"></div>
+      <div class="kill-letterbox bottom" aria-hidden="true"></div>
       <!-- 击杀者立绘：左下突入→中心旋转→右上消失，纯 transform+opacity 走 GPU 合成层 -->
       <!-- :key=animKey 强制每次击杀都重建 <img>，确保 CSS 动画可靠重启
            （旧实现复用同一 <img> 仅换 src 时 CSS 动画不会重启，导致挂机连斩第二只起立绘不再弹出） -->
@@ -69,6 +73,7 @@ import { useRoute } from 'vue-router'
 import { useIdleSystem } from '../composables/useIdleSystem'
 import { usePlayerStore } from '../stores/player'
 import { getCharacterAvatar, getCharacterSkinUrl, getSkinCount } from '../plugins/characters'
+import { getHeroArt, getHeroSkinLimit, isHero } from '../plugins/heroArt'
 import { getPetAvatar, getPetSkinUrl, getPetSkinCount, getUnlockedSkinCount, getPetTemplateId } from '../plugins/pets'
 
 const { bossKillEvent, teamMemberStates, characterBossIntro } = useIdleSystem()
@@ -316,7 +321,7 @@ function scheduleAutoHide() {
       petPortraitUrl.value = null
     }
     hideTimerId = null
-  }, 16000)
+  }, window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 1400 : playerStore.fxQuality === 'low' ? 1600 : 10000)
 }
 
 // 记录已演出过的批次：同批次连挑仅第 0 场演出立绘，避免 N 次全屏动画叠加卡顿
@@ -326,7 +331,7 @@ let lastShownBatchId = null
 watch(bossKillEvent, (evt) => {
   // 诊断日志：确认 watch 是否被触发（排查挂机立绘不弹出的关键证据）
   console.log('[BossKillCinematic] watch 触发', evt)
-  if (!evt || !evt.ts) {
+  if (!evt || !evt.ts || document.hidden) {
     console.warn('[BossKillCinematic] 事件无效，跳过', evt)
     return
   }
@@ -388,7 +393,7 @@ watch(bossKillEvent, (evt) => {
     if (killer) {
       // 确认击杀者存活（hp > 0 或无状态记录时默认存活）
       const hp = statesMap[killer.id]
-      if (hp === undefined || hp > 0) {
+      if (isHero(killer) || hp === undefined || hp > 0) {
         member = killer
       }
     }
@@ -426,9 +431,12 @@ watch(bossKillEvent, (evt) => {
   // 旧实现用 member.id || member.templateId，与保存时的 templateId || id 不匹配，
   // 导致查找结果恒为 undefined，立绘永远回退到原皮肤（用户反馈的 bug）
   const characterKey = member.templateId || member.id
-  const skinIdx = Number(playerStore.characterKillSkins?.[characterKey]) || 0
+  const selectedSkin = playerStore.characterKillSkins?.[characterKey]
+  const skinIdx = Number(selectedSkin) || 0
   let url = null
-  if (skinIdx > 0) {
+  if (isHero(member)) {
+    if (Number.isInteger(selectedSkin) && selectedSkin <= getHeroSkinLimit(member)) url = getHeroArt(member, 'portrait', selectedSkin)
+  } else if (skinIdx > 0) {
     const skinCount = getSkinCount(member)
     if (skinIdx <= skinCount) {
       url = getCharacterSkinUrl(member, skinIdx)
@@ -467,6 +475,7 @@ watch(bossKillEvent, (evt) => {
 // （避免每次击杀都强制弹出灵宠，节奏过于喧宾夺主；30% 让灵宠出现保持新鲜感）
 const PET_PORTRAIT_CHANCE = 0.3
 function schedulePetPortrait() {
+  if (playerStore.fxQuality !== 'high' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
   const pet = playerStore.activePet
   if (!pet) return
   // 30% 概率才播放灵宠立绘；未命中则本次不弹出灵宠
@@ -836,8 +845,180 @@ const onPetAnimEnd = () => {
   }
 }
 
-/* 尊重无障碍：减弱动画偏好下不播放演出 */
+/* =========================================================
+   v3 斩杀演出：静美立绘 + 电影黑边 + 慢推镜
+   不再旋转立绘；只用 transform/opacity，避免大面积重绘
+   ========================================================= */
+.boss-kill-cinematic {
+  background: radial-gradient(circle at 50% 42%, rgba(26, 19, 10, 0.5) 0%, rgba(0, 0, 0, 0.9) 72%, rgba(0, 0, 0, 0.95) 100%);
+}
+
+.kill-vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, transparent 40%, rgba(0, 0, 0, 0.5) 100%);
+  z-index: 2;
+}
+
+.kill-letterbox {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: clamp(26px, 6.5vh, 64px);
+  background: linear-gradient(180deg, #05070a 0%, rgba(5, 7, 10, 0.9) 100%);
+  z-index: 4;
+}
+
+.kill-letterbox.top {
+  top: 0;
+  border-bottom: 1px solid rgba(201, 168, 94, 0.2);
+}
+
+.kill-letterbox.bottom {
+  bottom: 0;
+  border-top: 1px solid rgba(201, 168, 94, 0.2);
+  background: linear-gradient(0deg, #05070a 0%, rgba(5, 7, 10, 0.9) 100%);
+}
+
+/* 人物立绘：淡入 → 极慢推镜 → 淡出，像一幅被缓缓展开的画卷 */
+.kill-portrait {
+  position: relative;
+  z-index: 3;
+  width: min(48vw, 420px);
+  max-height: 74vh;
+  object-fit: contain;
+  border-radius: 0;
+  -webkit-mask-image:
+    linear-gradient(180deg, transparent 0%, #000 7%, #000 90%, transparent 100%),
+    linear-gradient(90deg, transparent 0%, #000 9%, #000 91%, transparent 100%);
+  mask-image:
+    linear-gradient(180deg, transparent 0%, #000 7%, #000 90%, transparent 100%),
+    linear-gradient(90deg, transparent 0%, #000 9%, #000 91%, transparent 100%);
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
+  animation: boss-portrait-in 3.4s cubic-bezier(0.2, 0.7, 0.2, 1) forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes boss-portrait-in {
+  0% { opacity: 0; transform: translateY(4vh) scale(0.985); }
+  12% { opacity: 1; transform: translateY(0) scale(1); }
+  72% { opacity: 1; transform: translateY(-1vh) scale(1.035); }
+  100% { opacity: 0; transform: translateY(-2vh) scale(1.05); }
+}
+
+/* 灵宠立绘：从右下轻轻滑入，不再旋转 */
+.kill-pet-portrait {
+  z-index: 3;
+  width: min(36vw, 300px);
+  max-height: 52vh;
+  right: 7%;
+  bottom: 12%;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 8%, #000 88%, transparent 100%);
+  mask-image: linear-gradient(180deg, transparent 0%, #000 8%, #000 88%, transparent 100%);
+  animation: pet-portrait-in 3.4s cubic-bezier(0.2, 0.7, 0.2, 1) forwards;
+}
+
+@keyframes pet-portrait-in {
+  0% { opacity: 0; transform: translate(10%, 8%) scale(0.97); }
+  14% { opacity: 0.95; transform: translate(0, 0) scale(1); }
+  74% { opacity: 0.95; transform: translate(0, -2%) scale(1.02); }
+  100% { opacity: 0; transform: translate(0, -4%) scale(1.03); }
+}
+
+/* 斩杀文案：底部居中名牌，细金线分隔 */
+.kill-text {
+  position: absolute;
+  left: 50%;
+  bottom: max(13vh, 92px);
+  transform: translateX(-50%);
+  z-index: 6;
+  text-align: center;
+  pointer-events: none;
+  white-space: nowrap;
+  animation: none;
+  opacity: 1;
+}
+
+.kill-text::before {
+  content: '';
+  position: absolute;
+  inset: -20px -48px -14px;
+  z-index: -1;
+  background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.74) 0%, rgba(0, 0, 0, 0.36) 52%, transparent 76%);
+  pointer-events: none;
+}
+
+.kill-subtitle {
+  font-family: 'Ma Shan Zheng', 'STKaiti', 'KaiTi', serif;
+  font-size: 13px;
+  letter-spacing: 0.6em;
+  text-indent: 0.6em;
+  color: #e9cf95;
+  opacity: 0;
+  animation: kill-plate-in 0.5s ease-out 0.25s forwards;
+}
+
+.kill-subtitle::after {
+  content: '';
+  display: block;
+  width: 42px;
+  height: 1px;
+  margin: 7px auto 8px;
+  background: linear-gradient(90deg, transparent, rgba(233, 207, 149, 0.85), transparent);
+}
+
+.kill-bossname {
+  font-family: 'Ma Shan Zheng', 'STKaiti', 'KaiTi', serif;
+  font-size: clamp(24px, 3.8vw, 40px);
+  letter-spacing: 0.16em;
+  color: #fff3d4;
+  text-shadow: 0 3px 18px rgba(0, 0, 0, 0.9), 0 0 26px rgba(201, 168, 94, 0.22);
+  opacity: 0;
+  animation: kill-plate-in 0.55s ease-out 0.35s forwards;
+}
+
+@keyframes kill-plate-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* 冲击白光改暖、减弱刺眼感 */
+.kill-flash {
+  background: radial-gradient(circle at 50% 46%, #fff7e3 0%, #f3d79a 42%, rgba(255, 255, 255, 0) 78%);
+  mix-blend-mode: screen;
+  animation-duration: 0.42s;
+}
+
+/* 连击文案统一为金色，避免与整体玫瑰金立绘撞色 */
+.kill-combo .combo-count,
+.kill-combo .combo-text .combo-char {
+  color: #f2d98e !important;
+  background: none !important;
+  -webkit-text-fill-color: currentColor !important;
+  text-shadow: 0 3px 14px rgba(0, 0, 0, 0.9), 0 0 18px rgba(201, 168, 94, 0.35);
+}
+
+@media (max-width: 640px) {
+  .kill-portrait {
+    width: min(68vw, 360px);
+    max-height: 64vh;
+  }
+
+  .kill-bossname {
+    font-size: clamp(22px, 7vw, 32px);
+  }
+
+  .kill-text {
+    bottom: max(8vh, 44px);
+  }
+}
+.quality-medium .kill-particle { display: none; }
+.quality-low :is(.kill-flash, .kill-glow, .kill-particle, .kill-combo) { display: none; }
+.quality-low :is(.kill-portrait, .kill-subtitle, .kill-bossname) { opacity: 1; animation: none; transform: none; }
 @media (prefers-reduced-motion: reduce) {
-  .boss-kill-cinematic { display: none; }
+  .boss-kill-cinematic :is(.kill-flash, .kill-glow, .kill-particle, .kill-combo, .kill-pet-portrait) { display: none; }
+  .boss-kill-cinematic :is(.kill-portrait, .kill-text, .kill-subtitle, .kill-bossname) { opacity: 1; animation: none; transform: none; }
 }
 </style>

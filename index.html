@@ -8,6 +8,15 @@
     <link rel="icon" href="favicon.ico" />
     <link rel="apple-touch-icon" href="apple-touch-icon.png" />
     <title>凡人修仙</title>
+    <!-- 字体非阻塞加载：外网不可达时也不会阻塞首屏渲染，回退到系统宋体/楷体 -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Ma+Shan+Zheng&family=Noto+Serif+SC:wght@400;500;600;700&display=swap"
+      media="print"
+      onload="this.media='all'"
+    />
     <!-- PWA manifest：让游戏可"添加到主屏幕"作为客户端应用 -->
     <link rel="manifest" href="manifest.webmanifest" />
     <meta name="theme-color" content="#FFD700" />
@@ -22,12 +31,13 @@
   <body>
     <div id="app">
       <!-- JS bundle 下载/解析期间的占位 loading，Vue mount 后自动替换 -->
-      <div id="initial-loading" style="position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:linear-gradient(135deg,#0D0D12 0%,#1A1A2E 50%,#16213E 100%);color:#FFD700;font-family:'楷体','KaiTi',serif;z-index:9999;">
-        <div style="font-size:36px;font-weight:bold;text-shadow:0 0 20px rgba(255,215,0,0.5);margin-bottom:24px;">修仙梦途</div>
-        <div style="width:240px;height:6px;background:rgba(255,255,255,0.1);border-radius:3px;overflow:hidden;border:1px solid rgba(255,215,0,0.3);">
-          <div style="height:100%;width:30%;background:linear-gradient(90deg,#FFD700,#FFA500,#FFD700);border-radius:3px;animation:ilp 1.4s ease-in-out infinite;"></div>
+      <div id="initial-loading" style="position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:radial-gradient(900px 600px at 50% 0%,rgba(120,86,32,0.22),transparent 60%),linear-gradient(160deg,#080a0f 0%,#0b0f16 55%,#07090d 100%);color:#f6e7c1;font-family:'Noto Serif SC','Songti SC','KaiTi',serif;z-index:9999;">
+        <div style="width:56px;height:56px;margin-bottom:20px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-family:'Ma Shan Zheng','KaiTi',serif;font-size:26px;color:#f6e7c1;border:1px solid rgba(233,207,149,0.45);box-shadow:0 0 0 6px rgba(201,168,94,0.06),0 0 34px rgba(201,168,94,0.28),inset 0 0 18px rgba(201,168,94,0.18);">仙</div>
+        <div style="font-family:'Ma Shan Zheng','KaiTi',serif;font-size:34px;font-weight:bold;letter-spacing:0.18em;text-indent:0.18em;background:linear-gradient(180deg,#fff6df,#e9cf95 45%,#b88a3d);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;filter:drop-shadow(0 4px 18px rgba(201,168,94,0.35));margin-bottom:22px;">修仙问道</div>
+        <div style="width:240px;height:6px;background:rgba(255,255,255,0.07);border-radius:999px;overflow:hidden;border:1px solid rgba(201,168,94,0.18);">
+          <div style="height:100%;width:30%;background:linear-gradient(90deg,#8a5a1c,#d9b56a,#f6e7c1);border-radius:999px;animation:ilp 1.4s ease-in-out infinite;box-shadow:0 0 14px rgba(217,181,106,0.55);"></div>
         </div>
-        <div style="margin-top:16px;font-size:14px;color:#9CA3AF;letter-spacing:2px;">正在加载游戏资源...</div>
+        <div style="margin-top:16px;font-size:12px;color:#b3aa95;letter-spacing:0.16em;">正在加载游戏资源…</div>
       </div>
       <style>@keyframes ilp{0%,100%{transform:translateX(-100%)}50%{transform:translateX(200%)}}</style>
     </div>

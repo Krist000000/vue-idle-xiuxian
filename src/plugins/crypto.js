@@ -54,11 +54,22 @@ export const decryptToString = encryptedData => {
 export const compressEncrypt = async obj => {
   try {
     const json = JSON.stringify(obj)
-    const compressed = await compressSave(json)
-    return encryptString(compressed)
+    return await compressEncryptJson(json)
   } catch (e) {
     console.error('[compressEncrypt] 失败，降级为普通加密:', e)
     return encryptData(obj)
+  }
+}
+
+// 已序列化 JSON -> gzip -> AES。供 Worker 及云同步链路复用，避免重复 JSON.stringify。
+export const compressEncryptJson = async json => {
+  try {
+    if (typeof json !== 'string') throw new Error('compressEncryptJson 需要 JSON 字符串')
+    const compressed = await compressSave(json)
+    return encryptString(compressed)
+  } catch (e) {
+    console.error('[compressEncryptJson] 失败，降级为普通加密:', e)
+    return encryptString(json)
   }
 }
 

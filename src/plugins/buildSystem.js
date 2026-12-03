@@ -1,5 +1,56 @@
 // 装备Build系统：词条、套装、评分
 import { getRuneStats } from './runes.js'
+import { heroGear } from './heroGear.js'
+
+const zoneDropOrder = ['forest_edge', 'misty_valley', 'phoenix_cave', 'dragon_abyss', 'ghost_wasteland', 'ice_palace', 'immortal_ruins', 'chaos_realm']
+
+export function getEquipmentDropLevel(zoneId, difficulty) {
+  const zoneRank = Math.max(1, zoneDropOrder.indexOf(zoneId) + 1)
+  const difficultyBonus = Math.max(0, Math.min(8, Math.floor(Number(difficulty) || 1)) - 2)
+  return Math.min(11, zoneRank + difficultyBonus)
+}
+
+const zoneEquipmentLevels = [1, 7, 13, 19, 25, 31, 43, 49]
+
+export function getEquipmentRequiredLevel(zoneId, difficulty = 1, enhanceLevel = 0) {
+  const source = zoneEquipmentLevels[zoneDropOrder.indexOf(zoneId)]
+  if (source == null) return null
+  const difficultyStep = Math.max(0, Math.min(7, Math.floor(Number(difficulty) || 1) - 1))
+  const enhanceStep = Math.max(0, Math.floor(Number(enhanceLevel) || 0))
+  return Math.min(55, source + Math.floor(difficultyStep / 2) + Math.floor(enhanceStep / 4))
+}
+
+const coreEquipmentStats = new Set(['attack', 'health', 'defense', 'speed'])
+
+export function getItemRequiredLevel(item) {
+  if (!item) return 1
+  const fromDrop = getEquipmentRequiredLevel(item.dropZoneId, item.dropDifficulty, item.enhanceLevel)
+  if (fromDrop) return fromDrop
+  const base = Number(item.requiredLevel ?? item.requiredRealm)
+  if (Number.isFinite(base) && base > 0) return Math.min(55, Math.floor(base))
+  // 无来源旧件按已有物品档估算，保留原物品、词缀及强化；不改旧角色的装备判定。
+  const inferred = [1, 1, 7, 13, 19, 25, 31, 37, 43, 49, 55][Math.max(1, Math.min(11, Math.floor(Number(item.ilvl) || 1))) - 1]
+  return Math.min(55, inferred + Math.floor(Math.max(0, Number(item.enhanceLevel) || 0) / 4))
+}
+
+export function getEffectiveHeroEquipment(item, level) {
+  if (!item) return item
+  const required = getItemRequiredLevel(item)
+  if (level >= required) return item
+  const gap = required - Math.max(1, Number(level) || 1)
+  const scale = 1.08 ** -gap * 1.20 ** -Math.max(0, gap - 6)
+  return {
+    ...item,
+    stats: Object.fromEntries(Object.entries(item.stats || {}).map(([key, value]) => [key, coreEquipmentStats.has(key) ? Math.floor(value * scale) : value * scale])),
+    affixes: (item.affixes || []).filter(Boolean).map(affix => ({ ...affix, value: affix.value * scale })),
+    runes: (item.runes || []).map(rune => rune ? { ...rune, value: rune.value * scale } : null),
+    effectiveRuneScale: scale,
+    setId: null,
+    legendaryEffect: null,
+    isExclusive: false,
+    requiredLevel: required
+  }
+}
 
 const rarityConfig = {
   common: { name: '凡品', color: '#808080', affixCount: [0, 0], scoreMultiplier: 1 },
@@ -45,6 +96,7 @@ const affixPool = [
 ]
 
 const setBonuses = [
+  ...heroGear,
   {
     id: 'flame_blade',
     name: '烈焰刃',
@@ -452,10 +504,10 @@ function applySetBonusStats(equippedArtifacts, baseStats) {
   const bonusStats = { ...baseStats }
   activeSets.forEach(setInfo => {
     setInfo.bonuses.forEach(bonus => {
+      if (!bonus.stat) return // 职业套装在回合引擎中触发。
       if (bonus.valueType === 'percent') {
-        if (bonusStats[bonus.stat] !== undefined) {
-          bonusStats[bonus.stat] = (bonusStats[bonus.stat] || 0) * (1 + bonus.value)
-        }
+        const previous = bonusStats[bonus.stat] || 0
+        bonusStats[bonus.stat] = coreEquipmentStats.has(bonus.stat) ? previous * (1 + bonus.value) : previous + bonus.value
       } else {
         if (bonusStats[bonus.stat] !== undefined) {
           bonusStats[bonus.stat] = (bonusStats[bonus.stat] || 0) + bonus.value

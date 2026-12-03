@@ -12,12 +12,22 @@
         <div class="title-ornament bottom">✦ ✦ ✦</div>
       </div>
 
-      <!-- 未登录：登录 / 注册面板 -->
+      <!-- 未登录：本地试玩为默认入口，账号登录 / 注册可选 -->
       <div v-if="!auth.isLoggedIn" class="auth-panel">
         <div class="auth-header">
           <div class="auth-title">登 录 修 仙</div>
-          <div class="auth-sub">登录后即可开启云存档，多端续命</div>
+          <div class="auth-sub">免登录即可试玩，进度仅保存在本机浏览器；登录后可云存档、多端续命</div>
         </div>
+
+        <!-- 本地试玩（游客）：默认入口，纯本地存档，不进行云同步 -->
+        <button class="btn-guest-entry" @click="enterDevMode">
+          <span class="btn-icon">🎮</span>
+          <span class="btn-text">本地试玩（免登录）</span>
+        </button>
+        <div class="guest-tip">进度保存在本机浏览器，清除缓存或换设备后不可找回</div>
+
+        <div class="auth-divider">账号登录 / 注册（云存档）</div>
+
         <div class="auth-form">
           <div class="auth-field">
             <span class="auth-label">账 号</span>
@@ -61,22 +71,11 @@
           </button>
         </div>
 
-        <!-- 免登录（调试）：跳过账号验证直接进入游戏，仅本地存档，用于后期调试 -->
-        <button class="btn-dev-entry" @click="enterDevMode">
-          <span class="btn-icon">🚪</span>
-          <span class="btn-text">免登录（调试）</span>
-        </button>
-
         <div class="auth-hint">
           <span v-if="loginMode === 'login'">没有账号？<a @click="loginMode = 'register'">立即注册</a></span>
           <span v-else>已有账号？<a @click="loginMode = 'login'">前往登录</a></span>
         </div>
-        <!-- 免登录进入：仅使用本地存档，不进行云同步 -->
-        <button class="btn-guest-entry" @click="enterDevMode">
-          <span class="btn-icon">🎮</span>
-          <span class="btn-text">免登录进入</span>
-        </button>
-        <!-- 开发者通道：仅触发后显示，玩家不可见 -->
+        <!-- 开发者通道：仅连击标题 10 次后显示，玩家不可见 -->
         <button v-if="showDevEntry" class="btn-dev-entry" @click="enterDevMode">
           <span class="btn-icon">🛠</span>
           <span class="btn-text">开发者通道</span>
@@ -292,7 +291,6 @@ const startNewGame = async () => {
 const loadGame = async (slot) => {
   try {
     await playerStore.loadFromSlot(slot)
-    playerStore.regenerateSpirit() // 加载存档后恢复离线灵力
   } catch (error) {
     console.error('加载存档失败:', error)
     message.error('加载存档失败: ' + (error.message || error))
@@ -524,21 +522,21 @@ const handleTitleClick = () => {
   }, 2000)
 }
 
-// 开发者通道：无需密码，直接进入游戏（专为智能体调试设计）
+// 本地试玩（游客）：无需密码，直接进入游戏，仅使用本地存档，不进行云同步
 const enterDevMode = async () => {
   auth.enableDevMode()
-  message.success('开发者模式已启用，正在进入游戏...')
-  // 开发者模式：直接新建角色并进入游戏（仅本地存档）
+  // 已有本地存档则直接续玩、不覆盖；无存档才新建角色
   try {
-    await playerStore.clearData()
-    playerStore.$reset()
-    playerStore.initNewPlayer()
-    await playerStore.saveData()
+    if (playerStore.isNewPlayer) {
+      playerStore.initNewPlayer()
+      await playerStore.saveData()
+    }
   } catch (e) {
-    console.error('开发者模式初始化失败:', e)
+    console.error('本地试玩初始化失败:', e)
     message.error('初始化失败: ' + (e.message || e))
     return
   }
+  message.success('已进入本地试玩，正在进入游戏...')
   router.push('/cultivation')
 }
 
@@ -726,6 +724,32 @@ onMounted(() => {
   font-size: 12px;
   color: #8B7355;
   letter-spacing: 1px;
+}
+
+.guest-tip {
+  text-align: center;
+  font-size: 11px;
+  color: #6B7F6B;
+  letter-spacing: 1px;
+  margin: 8px 0 18px;
+}
+
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0 16px;
+  font-size: 12px;
+  color: #8B7355;
+  letter-spacing: 2px;
+}
+
+.auth-divider::before,
+.auth-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: rgba(139, 105, 20, 0.35);
 }
 
 .auth-form {

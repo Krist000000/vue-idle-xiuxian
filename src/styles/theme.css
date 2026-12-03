@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Ma+Shan+Zheng&family=Noto+Serif+SC:wght@400;500;600;700&display=swap');
+/* 字体在 index.html 中以非阻塞方式加载（避免 fonts.googleapis.com 不可达时阻塞首屏） */
 
 :root {
   --color-primary: #8B4513;

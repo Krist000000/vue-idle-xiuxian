@@ -132,11 +132,12 @@ class CombatEntity {
     this.buffs.push(buff)
   }
   // 应用正面buff效果（如持续治疗、光环）
-  applyBuffs() {
+  applyBuffs(onHeal) {
     for (const buff of [...this.buffs]) {
       if (buff.duration <= 0) continue
       if (buff.type === 'heal_over_time') {
-        this.heal(buff.value)
+        const recovered = this.heal(buff.value)
+        if (recovered > 0) onHeal?.(recovered, buff)
       }
     }
   }
@@ -174,18 +175,21 @@ class CombatEntity {
     return this.buffs.some(b => b.type === 'stun' && b.duration > 0)
   }
   // 受到伤害
-  takeDamage(amount, source) {
+  takeDamage(amount, source, options = {}) {
     // 计算实际闪避率（考虑攻击方的抗闪避）
     const actualDodgeRate = Math.max(0, Math.min(1, this.stats.dodgeRate - (source ? source.stats.dodgeResist : 0)))
     // 闪避判定
-    if (Math.random() < actualDodgeRate) {
+    if (!options.cannotDodge && Math.random() < actualDodgeRate) {
       return { dodged: true, damage: 0, shieldAbsorbed: 0 }
     }
     // 计算实际伤害（取整，避免 HP 出现小数尾）
-    let reducedDamage = Math.floor(this.stats.calculateDamageReduction(amount))
+    const rawDamage = options.mitigated ? Math.floor(amount) : Math.floor(this.stats.calculateDamageReduction(amount, options.attack))
+    let reducedDamage = rawDamage - Math.floor(rawDamage * (options.bypassShield || 0))
+    const bypassed = rawDamage - reducedDamage
     // 护盾吸收：优先使用 shield 类型 buff 吸收伤害，剩余伤害再扣减生命值
     // 多个护盾按剩余吸收量从大到小依次消耗（让最厚的护盾先扛，避免碎片护盾被一次清空浪费）
     let shieldAbsorbed = 0
+    const shieldSources = new Set()
     const shields = (this.buffs || []).filter(b => b.type === 'shield' && b.duration > 0 && b.value > 0)
       .sort((a, b) => b.value - a.value)
     for (const shield of shields) {
@@ -194,15 +198,19 @@ class CombatEntity {
       shield.value -= absorb
       reducedDamage -= absorb
       shieldAbsorbed += absorb
+      if (shield.source) shieldSources.add(shield.source)
     }
     // 移除已耗尽的护盾（value<=0），避免下一击继续被当作可用护盾
     // 修复 BUG B：原条件 shields.length > 0 会导致所有护盾耗尽时不清理，残留空壳护盾让 hasShield 误报
     this.buffs = this.buffs.filter(b => !(b.type === 'shield' && b.value <= 0))
     // 扣减生命值
+    reducedDamage += bypassed
+    const redirected = Math.min(reducedDamage, options.redirect?.(reducedDamage) || 0)
+    reducedDamage -= redirected
     this.currentHealth = Math.max(0, Math.floor(this.currentHealth - reducedDamage))
     // 计算反击（考虑攻击方的抗反击）
     let isCounter = false
-    if (source) {
+    if (source && !options.derived) {
       const finalCounterRate = Math.max(0, Math.min(1, this.stats.counterRate - source.stats.counterResist))
       if (Math.random() < finalCounterRate) {
         isCounter = true
@@ -211,8 +219,9 @@ class CombatEntity {
     return {
       dodged: false,
       damage: reducedDamage,
-      rawDamage: Math.floor(this.stats.calculateDamageReduction(amount)),
+      rawDamage,
       shieldAbsorbed,
+      shieldSources: [...shieldSources],
       currentHealth: this.currentHealth,
       isDead: this.currentHealth <= 0,
       isCounter: isCounter
@@ -222,7 +231,8 @@ class CombatEntity {
   heal(amount) {
     const oldHealth = this.currentHealth
     // healBoost 为正数时增疗，为负时减疗；乘法叠加
-    const boosted = Math.floor(amount * (1 + (this.stats.healBoost || 0)))
+    const suppression = Math.max(0, ...this.buffs.filter(b => b.type === 'heal_down' && b.duration > 0).map(b => b.value))
+    const boosted = Math.max(0, Math.floor(amount * (1 + (this.stats.healBoost || 0)) * (1 - suppression)))
     this.currentHealth = Math.min(this.stats.maxHealth, Math.floor(this.currentHealth + boosted))
     return Math.floor(this.currentHealth - oldHealth)
   }
@@ -260,7 +270,7 @@ class CombatManager {
   // 执行回合（支持多玩家）
   // 参数：players 本回合参与攻击的玩家；enemy 敌人；allPlayers 用于怪物选目标的完整存活列表
   // （allPlayers 与 players 分离，让只加盾/治疗不普攻的盾系/医者也能被怪物攻击）
-  executeTurn(players, enemy, allPlayers) {
+  executeTurn(players, enemy, allPlayers, hooks, onImpact) {
     const activePlayers = players || this.players || (this.player ? [this.player] : [])
     const activeEnemy = enemy || this.enemy
     // 怪物选目标的候选池：优先用调用方传入的 allPlayers（含未参与攻击的盾系/医者），
@@ -286,7 +296,8 @@ class CombatManager {
 
     for (const attacker of allActors) {
       if (this.state !== CombatState.IN_PROGRESS) break
-      if (attacker.currentHealth <= 0) continue
+      if (attacker.currentHealth <= 0 || attacker.isStunned()) continue
+      if (activeEnemy.currentHealth <= 0) break
 
       // 确定目标
       let defender
@@ -309,6 +320,8 @@ class CombatManager {
         if (activeEnemy.currentHealth <= 0) break
         defender = activeEnemy
       }
+      const action = hooks?.plan(attacker, defender)
+      if (action?.skipAttack) continue
 
       // 攻击
       // 应用 buff 增益：attack_up/defense_up 等 buff 在攻击/防御时生效
@@ -321,16 +334,20 @@ class CombatManager {
       if (typeof defender.getEffectiveStat === 'function') {
         defender.stats.defense = defender.getEffectiveStat('defense')
       }
+      attacker.stats.damage *= action?.multiplier ?? 1
+      defender.stats.defense *= action?.defenseMultiplier ?? 1
       const attack = attacker.stats.calculateDamage(defender)
-      const result = defender.takeDamage(attack.damage, attacker)
+      const hpBefore = defender.currentHealth
+      const result = defender.takeDamage(attack.damage, attacker, action ? { ...action, attack } : undefined)
       // 恢复原始 stats（buff 增益仅在本次攻击计算时生效，不持久修改）
       attacker.stats.damage = _origDamage
       defender.stats.defense = _origDefense
 
       // 吸血
+      let recovered = 0
       if (attack.isVampire && !result.dodged) {
         const healAmount = result.damage * 0.3
-        attacker.heal(healAmount)
+        recovered = attacker.heal(healAmount)
       }
 
       // 记录日志
@@ -346,31 +363,44 @@ class CombatManager {
         }
         if (attack.isCrit) attackLog += `（暴击！）`
         if (attack.isCombo) attackLog += `（连击！）`
-        if (attack.isVampire) attackLog += `（吸血恢复${(result.damage * 0.3).toFixed(1)}点生命值！）`
+        if (recovered > 0) attackLog += `（吸血恢复${recovered}点生命值！）`
         if (attack.isStun) attackLog += `（眩晕目标！）`
       }
       this.log.push(attackLog)
 
-      results.push({
+      const hit = {
         attacker: attacker.name,
         defender: defender.name,
+        attackerId: attacker.memberId ?? null,
+        defenderId: defender.memberId ?? null,
+        skillName: action?.skill?.name || attacker._skillName,
         damage: result.damage,
+        hpLost: hpBefore - defender.currentHealth,
         rawDamage: result.rawDamage !== undefined ? result.rawDamage : result.damage,
         shieldAbsorbed: result.shieldAbsorbed || 0,
         isCrit: attack.isCrit,
         isCombo: attack.isCombo,
         isDodged: result.dodged,
         isVampire: attack.isVampire,
-        isStun: attack.isStun,
+        recovered,
+        isStun: attack.isStun && !result.dodged && defender.isStunned(),
         isCounter: result.isCounter || false,
         attackerHP: Math.round(attacker.currentHealth),
         defenderHP: Math.round(defender.currentHealth),
         attackerMaxHP: attacker.stats.maxHealth,
         defenderMaxHP: defender.stats.maxHealth
-      })
+      }
+      results.push(hit)
+      onImpact?.(hit)
+      hooks?.afterHit(attacker, defender, action, result, results)
+      if (isEnemy && activeEnemy.currentHealth <= 0) {
+        this.state = CombatState.VICTORY
+        this.log.push(`${activeEnemy.name}被反击击败！`)
+        break
+      }
 
       // 检查被攻击者是否死亡
-      if (result.isDead) {
+      if (defender.currentHealth <= 0) {
         if (defender === activeEnemy) {
           this.state = CombatState.VICTORY
           this.log.push(`${attacker.name}击败了${defender.name}！`)

@@ -3,10 +3,11 @@
     <!-- 1. 宗门概览 -->
     <div class="sect-overview glass-card">
       <h2 class="sect-title">宗门【{{ playerStore.name }}】</h2>
+      <button v-if="!playerStore.heroRosterVersion" class="btn btn-small btn-primary" @click="confirmHeroRoster">启用五主角阵容</button>
       <div class="sect-stats">
         <div class="sect-stat-item">
           <span class="sect-stat-label">成员</span>
-          <span class="sect-stat-value">{{ sectSize }} / {{ sectMax }}</span>
+          <span class="sect-stat-value">{{ sectSize }} / {{ playerStore.heroRosterVersion ? 5 : sectMax }}</span>
         </div>
         <div class="sect-stat-item">
           <span class="sect-stat-label">出战队伍</span>
@@ -36,7 +37,7 @@
       <div class="allocate-section" v-if="selectedMember">
         <div class="allocate-header">
           <span>分配给：{{ selectedMember.name }}</span>
-          <span class="current-exp">当前：Lv.{{ selectedMember.level }} ({{ selectedMember.experience || 0 }} / {{ getRequiredExp(selectedMember.level) }})</span>
+          <span class="current-exp">当前：Lv.{{ selectedMember.level }} ({{ selectedMember.experience || 0 }} / {{ getRequiredExp(selectedMember) }})</span>
         </div>
         <div class="allocate-controls">
           <input 
@@ -95,10 +96,17 @@
             <span class="star-badge">{{ '★'.repeat(selectedMember.star || 1) }}</span>
           </div>
           <div class="char-meta">
-            <span class="char-school">{{ characterSchools[selectedMember.school]?.name || selectedMember.school || '未知流派' }}</span>
-            <span class="char-talent">{{ characterTalents[selectedMember.talent]?.name || selectedMember.talent || '未知天赋' }}</span>
+            <span class="char-school">{{ selectedMember.profession || characterSchools[selectedMember.school]?.name || selectedMember.school || '未知流派' }}</span>
+            <span class="char-talent">{{ selectedMember.mechanic || characterTalents[selectedMember.talent]?.name || selectedMember.talent || '未知天赋' }}</span>
           </div>
-          <div class="char-level">Lv.{{ selectedMember.level }}</div>
+          <div class="char-level">{{ selectedMember.heroProgression ? getHeroRealm(selectedMember.heroProgression) + ' · ' : '' }}Lv.{{ selectedMember.level }}</div>
+          <div v-if="selectedMember.heroProgression && selectedMember.experience >= selectedMember.maxExperience">
+            <button v-if="selectedMember.level < 60" class="btn btn-small" @click="breakthroughSelectedHero">突破境界</button>
+            <template v-else-if="selectedMember.heroProgression.cycle === 1">
+              <button class="btn btn-small" @click="confirmTranscend('left')">转生 · {{ natalBranches[selectedMember.templateId][0] }}</button>
+              <button class="btn btn-small" @click="confirmTranscend('right')">转生 · {{ natalBranches[selectedMember.templateId][1] }}</button>
+            </template>
+          </div>
           <div class="build-strength">
             <span class="build-label">战力</span>
             <span class="build-value">{{ formatNumber(getCachedStrength(selectedMember)) }}</span>
@@ -363,6 +371,28 @@
           </div>
 
           <!-- 技能列表（含装备按钮，不再重复显示） -->
+          <p v-if="detailMember.heroProgression" class="skill-unlock-hint">被动 {{ detailMember.equippedPassives?.length || 0 }}/4</p>
+          <div v-if="detailMember.heroProgression" class="attr-block">
+            <h4 class="sub-title">辅助符印 {{ detailMember.heroProgression.sigils?.length || 0 }}/{{ getHeroSigilSlots(detailMember.heroProgression) }}</h4>
+            <p v-if="!getHeroSigilSlots(detailMember.heroProgression)" class="skill-unlock-hint">返虚、大乘各开放一槽；金仙转生额外开放一槽。</p>
+            <div v-else class="skill-list">
+              <div v-for="(sigil, id) in heroSigils" :key="id" class="skill-item">
+                <div class="skill-info"><div class="skill-name">{{ sigil.name }}</div></div>
+                <div class="skill-desc">{{ sigil.description }}</div>
+                <button class="btn-equip-toggle" :class="{ equipped: detailMember.heroProgression.sigils?.includes(id) }"
+                  @click="showActionResult(playerStore.toggleHeroSigil(detailMember.id, id))">
+                  {{ detailMember.heroProgression.sigils?.includes(id) ? '已装' : '装备' }}
+                </button>
+              </div>
+            </div>
+            <template v-if="detailMember.level >= 25">
+              <h4 class="sub-title">职业天赋（二选一）</h4>
+              <button class="btn-equip-toggle" :class="{ equipped: detailMember.heroProgression.talent === 'origin' }"
+                @click="showActionResult(playerStore.setHeroTalent(detailMember.id, 'origin'))">本源 · 元婴主动每战首次冷却 −1</button>
+              <button class="btn-equip-toggle" :class="{ equipped: detailMember.heroProgression.talent === 'mastery' }"
+                @click="showActionResult(playerStore.setHeroTalent(detailMember.id, 'mastery'))">精研 · 返虚以上主动获得同境强化</button>
+            </template>
+          </div>
           <div class="skill-list">
             <div v-for="skill in detailMember.skills" :key="skill.id" class="skill-item" :class="skill.type">
               <div class="skill-icon">{{ getSkillCategoryIcon(skill.category) }}</div>
@@ -378,6 +408,11 @@
                 @click="onEquipBtnClick(detailMember, skill)"
               >
                 {{ isSkillEquipped(detailMember, skill.id) ? '已装' : '装备' }}
+              </button>
+              <button v-else-if="detailMember.heroProgression" class="btn-equip-toggle"
+                :class="{ equipped: detailMember.equippedPassives?.includes(skill.id) }"
+                @click="showActionResult(playerStore.toggleHeroPassive(detailMember.id, skill.id))">
+                {{ detailMember.equippedPassives?.includes(skill.id) ? '已装' : '装备' }}
               </button>
             </div>
           </div>
@@ -416,7 +451,7 @@
             </div>
           </div>
 
-          <div class="breakthrough-section">
+          <div v-if="!detailMember.heroProgression" class="breakthrough-section">
             <div v-if="detailMember.breakThrough < 5" class="skill-unlock-hint">
               ⚡ 每突破一次可获得 2 个新技能
             </div>
@@ -640,7 +675,9 @@
 defineOptions({ name: 'Cultivation' })
 import { usePlayerStore, computePetMultiplier } from '../stores/player'
 import { ref, computed, watch, reactive } from 'vue'
-import { useMessage } from 'naive-ui'
+import { useDialog, useMessage } from 'naive-ui'
+import { getHeroRealm, getHeroSigilSlots, heroSigils, natalBranches } from '../plugins/heroProgression'
+import { getHeroEquipmentBonuses, getHeroFinalStats } from '../plugins/heroEquipment'
 import { characterSchools, characterTalents, starConfig, getCharacterAvatar, getCharacterThumbnail, characterList, getEffectiveBaseStats, getEffortCap } from '../plugins/characters'
 import { getExclusiveMultiplier } from '../plugins/exclusiveEquipment'
 import { getSkillCategoryIcon, getSkillTypeName } from '../plugins/skills'
@@ -660,11 +697,22 @@ import { getPetThumbnail } from '../plugins/pets'
 
 const playerStore = usePlayerStore()
 const message = useMessage()
+const dialog = useDialog()
+
+const showActionResult = result => result.success ? message.success(result.message) : message.warning(result.message)
+const breakthroughSelectedHero = () => showActionResult(playerStore.breakThroughCharacter(selectedMember.value.id))
+const confirmTranscend = branch => {
+  const member = selectedMember.value
+  dialog.warning({ title: '金仙转生', content: `${member.name}将回到元婴 Lv1，保留装备与已解锁皮肤。`, positiveText: '确认转生', negativeText: '取消', onPositiveClick: () => showActionResult(playerStore.transcendHero(member.id, branch)) })
+}
+const confirmHeroRoster = () => {
+  dialog.warning({ title: '启用五主角', content: '旧宗门阵容会归档，穿戴的装备和灵宠返还背包。新主角从元婴 Lv1 开始。', positiveText: '确认启用', negativeText: '取消', onPositiveClick: () => showActionResult(playerStore.upgradeHeroRoster()) })
+}
 
 const allocateAmount = ref(100)
 
-const getRequiredExp = (level) => {
-  return calculateLevelExp(level || 1)
+const getRequiredExp = (member) => {
+  return member.heroProgression ? member.maxExperience : calculateLevelExp(member.level || 1)
 }
 
 const allocateQuick = (amount) => {
@@ -680,7 +728,10 @@ const allocateMax = () => {
 
 const allocateToNextLevel = () => {
   if (!selectedMember.value) return
-  let required = calculateLevelExp(selectedMember.value.level) - (selectedMember.value.experience || 0)
+  let required = getRequiredExp(selectedMember.value) - (selectedMember.value.experience || 0)
+  if (selectedMember.value.heroProgression && required <= 0) {
+    return message.warning('本境修为已满')
+  }
   if (required <= 0) {
     let level = selectedMember.value.level + 1
     while (required <= 0 && level <= 100) {
@@ -923,6 +974,10 @@ const getMemberBaseStats = (member) => {
 
 const getMemberEquipBonus = (member) => {
   if (!member) return {}
+  if (member.heroProgression) {
+    const { flat, percent } = getHeroEquipmentBonuses(member)
+    return { ...flat, ...Object.fromEntries(Object.entries(percent).map(([key, value]) => [`__pct_${key}`, value])) }
+  }
   const bonus = {}
   const artifacts = member.equippedArtifacts || {}
   Object.values(artifacts).forEach(eq => {
@@ -981,6 +1036,7 @@ const getMemberPetBonus = (member) => {
 }
 
 const getMemberFinalStats = (member) => {
+  if (member.heroProgression) return getHeroFinalStats(member, computePetMultiplier)
   const base = getMemberBaseStats(member)
   const equipBonus = getMemberEquipBonus(member)
   const petBonus = getMemberPetBonus(member)
@@ -1016,7 +1072,7 @@ const buildStatRows = (member, keys) => {
     const ePct = equipBonus['__pct_' + k] || 0
     const p = petBonus[k] || 0
     // 最终值已含灵宠百分比倍率；delta = final - base
-    const totalBonus = final[k] - b
+    const totalBonus = (final[k] ?? 0) - b
     return {
       key: k,
       name: STAT_NAMES[k] || k,
