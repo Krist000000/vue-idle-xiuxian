@@ -4,11 +4,11 @@
 
 <script setup>
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { drawHeroSprite } from '../plugins/heroMotion.js'
+import { drawHeroIdle, drawHeroSprite } from '../plugins/heroMotion.js'
 import { swordFrameAt, swordProgress } from '../plugins/swordMotion.js'
 
 const props = defineProps({
-  idleSrc: String,
+  idleProfile: Object,
   actionSrc: String,
   action: Object,
   paused: Boolean,
@@ -19,8 +19,7 @@ const emit = defineEmits(['ready'])
 const canvas = ref(null)
 const ready = ref(false)
 const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
-const idleFrameMs = 180
-const idleFrames = 24
+const idleFrameMs = 1000 / 30
 let context, resize, intersection, animation, lastImage, lastIndex
 let visible = false
 let idleAtlas, actionAtlas
@@ -44,10 +43,11 @@ function draw(time) {
   if (lastTime !== null && !props.action) idleElapsed += Math.min(100, time - lastTime)
   lastTime = time
   const atlas = props.action ? actionAtlas : idleAtlas
-  const index = props.action ? swordFrameAt(swordProgress(props.action, time))
-    : Math.floor((idleElapsed + props.phaseOffset * 1000) / idleFrameMs) % idleFrames
+  const idleTick = Math.floor((idleElapsed + props.phaseOffset * 1000) / idleFrameMs)
+  const index = props.action ? swordFrameAt(swordProgress(props.action, time)) : idleTick
   if (atlas !== lastImage || index !== lastIndex) {
-    drawHeroSprite(context, atlas, index, 6, props.action ? 3 : 4, props.bottom)
+    if (props.action) drawHeroSprite(context, atlas, index, 6, 3, props.bottom)
+    else drawHeroIdle(context, atlas, props.idleProfile.layers, idleTick * idleFrameMs / 1000, props.bottom)
     lastImage = atlas
     lastIndex = index
     setReady(true)
@@ -80,7 +80,7 @@ function measure() {
   reconcile()
 }
 
-watch(() => [props.idleSrc, props.actionSrc], ([idleSrc, actionSrc], _, cleanup) => {
+watch(() => [props.idleProfile?.src, props.actionSrc], ([idleSrc, actionSrc], _, cleanup) => {
   let valid = true
   idleAtlas = actionAtlas = undefined
   for (const [src, isAction] of [[idleSrc, false], [actionSrc, true]]) {

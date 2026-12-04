@@ -9,7 +9,7 @@
         </div>
         <button type="button" class="btn btn-small" autofocus @click="dialog.close()">关闭</button>
       </header>
-      <p>先用「点寒」叠剑痕，再以「回锋」拔剑横斩、收势归鞘。试剑借用技能，不消耗灵力，也不发放奖励。</p>
+      <p>先用「点寒」叠剑痕，再以「回锋」拔剑横斩、收势归鞘。试剑使用场内战斗灵力，不消耗修炼灵力，也不发放奖励。</p>
       <BattleStage :encounter="encounter" practice />
       <footer>
         <button type="button" class="btn btn-primary" :disabled="running || !available" @click="play">
@@ -26,6 +26,7 @@
 import { nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import BattleStage from './BattleStage.vue'
 import { createSwordPractice } from '../plugins/swordPractice.js'
+import { motionDuration } from '../plugins/motionSpeed.js'
 
 const emit = defineEmits(['close'])
 const dialog = ref(null)
@@ -60,9 +61,9 @@ async function play() {
   advance()
   timer = setTimeout(() => {
     advance()
-    // The featured action and the wolf's reply may take up to 1.22s on high.
-    timer = setTimeout(stop, 1350)
-  }, 1100)
+    // Leave enough time for the whole dash, recovery, and the wolf's reply.
+    timer = setTimeout(stop, motionDuration(1550))
+  }, motionDuration(1100))
 }
 
 onMounted(() => {

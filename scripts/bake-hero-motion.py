@@ -65,6 +65,27 @@ LOOSE_FABRIC = {
     },
 }
 
+# Free strands only: keep the hairline, face, and tied roots out of the masks.
+HAIR_TIPS = {
+    'shen-zhaoxue': {
+        'arena': ((.385, .277, .064, .073, .031, .11),),
+        'portrait': ((.655, .235, .084, .101, .036, .12),),
+    },
+    'zhu-hongling': {
+        'arena': ((.640, .282, .066, .089, .027, .12),),
+        'portrait': ((.659, .245, .077, .088, .031, .12),),
+    },
+    'wen-qingheng': {
+        'arena': ((.426, .403, .056, .105, .028, .11),),
+        'portrait': ((.378, .289, .061, .106, .027, .13),),
+    },
+    'pei-zhenyue': {'arena': (), 'portrait': ()},
+    'xie-guanxing': {
+        'arena': ((.420, .285, .054, .077, .025, .12),),
+        'portrait': ((.414, .281, .066, .084, .028, .12),),
+    },
+}
+
 
 # Centre-line masks cover the sword/scabbard and the adjoining hand. Widths
 # include the edge pixels so no part of the object follows a cloth patch.
@@ -85,9 +106,11 @@ def bake_idle(source):
     center = .34 if hero == 'pei-zhenyue' and crop == 'arena' else .51
     # Keep the slight breath around the chest only, clear of hands and gear.
     chest_y = .31 if crop == 'arena' else .24
-    chest = soft_region(u, v, center, chest_y, .070, .071)
-    fabric = [(soft_region(u, v, cx, cy, rx, ry), travel, delay)
+    chest = soft_region(u, v, center, chest_y, .095, .086)
+    fabric = [(soft_region(u, v, cx, cy, rx * 1.12, ry), travel * 1.55, delay)
               for cx, cy, rx, ry, travel, delay in LOOSE_FABRIC[hero][crop]]
+    hair = [(soft_region(u, v, cx, cy, rx, ry), travel, delay)
+            for cx, cy, rx, ry, travel, delay in HAIR_TIPS[hero][crop]]
     flexible = np.ones_like(u)
     if hero == 'shen-zhaoxue':
         for start, end, radius in SHEN_RIGID[crop]:
@@ -96,12 +119,19 @@ def bake_idle(source):
     for i in range(IDLE_ROWS * IDLE_COLS):
         t = i / (IDLE_ROWS * IDLE_COLS)
         breath = smooth(.03, .53, t) * (1 - smooth(.62, .91, t))
-        move = (.0018 * np.sin(t * 2 * np.pi) + .020 * breath * (u - center)) * chest
+        move_x = .035 * breath * (u - center) * chest
+        lift = .015 * breath * chest
         for region, travel, delay in fabric:
-            move += travel * np.sin((t - delay) * 2 * np.pi) * region
-        frames.append(sample(art, x - width * move * flexible, y))
+            phase = (t - delay) * 2 * np.pi
+            move_x += travel * np.sin(phase) * region
+            lift += travel * .22 * np.sin(phase - .65) * region
+        for region, travel, delay in hair:
+            phase = (t - delay) * 2 * np.pi
+            move_x += travel * np.sin(phase) * region
+            lift += travel * .18 * np.sin(phase - .45) * region
+        frames.append(sample(art, x - width * move_x * flexible, y + height * lift * flexible))
     # Lossless frames keep even compression from making fixed details shimmer.
-    atlas(frames, source.with_name(source.stem + '-idle-v6.webp'), IDLE_COLS, lossless=True)
+    atlas(frames, source.with_name(source.stem + '-idle-v7.webp'), IDLE_COLS, lossless=True)
 
 
 def soft_region(u, v, cx, cy, rx, ry):

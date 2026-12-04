@@ -46,6 +46,25 @@ const EARLY_SKILLS = {
   ]
 }
 
+// Additional actives keep a separate ID so existing loadouts and gear links
+// (notably 回锋 at :1) do not shift when a realm gains a second skill.
+const EXTRA_ACTIVES = {
+  'shen-zhaoxue': [1, '截锋', 3, { damagePercent: 1.12 }, '少于两层剑痕时施放，造成 112% 攻击伤害，命中叠一层剑痕。'],
+  'zhu-hongling': [0, '引烛', 3, { damagePercent: .84 }, '敌人有自身施加、尚未延长的可引燃灼烧时施放。造成 84% 攻击伤害，命中后令其中最早结束的一层多跳一次。'],
+  'wen-qingheng': [0, '护脉', 3, { shieldHealth: .09 }, '为气血处于 70% 至不足 90%、且没有护盾的队友施加相当于施法者最大气血 9% 的护盾，优先保护气血比例最低者，可保护自身。'],
+  'pei-zhenyue': [0, '叩关', 3, { damagePercent: 1.15, shieldHealth: .08 }, '造成 115% 攻击伤害，命中时为自己补充相当于最大气血 8% 的护盾。'],
+  'xie-guanxing': [0, '照星', 3, { damagePercent: 1 }, '造成 100% 攻击伤害并标记目标，下一次其他队友对其造成的直击按 85% 防御结算。标记最迟保留到下一轮结束，不叠加。']
+}
+
+// 元婴首招、原出窍招、化神招、新增招；后期随境界缓慢加耗。
+const EARLY_SPIRIT_COSTS = {
+  'shen-zhaoxue': [16, 26, 24, 18],
+  'zhu-hongling': [16, 26, 24, 18],
+  'wen-qingheng': [20, 18, 24, 16],
+  'pei-zhenyue': [22, 26, 20, 18],
+  'xie-guanxing': [20, 18, 24, 16]
+}
+
 export const natalBranches = {
   'shen-zhaoxue': ['并霜', '归锋'],
   'zhu-hongling': ['长明', '双芯'],
@@ -87,33 +106,50 @@ export function getHeroCombatLoadout(member) {
 }
 
 export function syncHeroSkills(member, previousRealm = -1) {
-  const heroIndex = HEROES.findIndex(hero => hero.id === member.templateId)
+  const { templateId } = member
+  const heroIndex = HEROES.findIndex(hero => hero.id === templateId)
   const descriptions = earlyDescriptions[heroIndex]
-  const late = advancedSkills[member.templateId]
-  const all = [...EARLY_SKILLS[member.templateId], ...late.map(([name, cooldown, mode, a, b]) => {
+  const late = advancedSkills[templateId]
+  const all = [...EARLY_SKILLS[templateId], ...late.map(([name, cooldown, mode, a, b]) => {
     const attack = mode.startsWith('sword') || mode.startsWith('fire') || ['guardSpend', 'guardCap'].includes(mode)
     return [name, cooldown, { mode, a, b, ...(attack ? { damagePercent: a } : {}) }, advancedEffectText[mode](a, b)]
   })]
   const progress = member.heroProgression
-  member.skills = all.slice(0, progress.unlockedRealm + 1).map(([name, cooldown, effect, text], tier) => ({
-    id: `${member.templateId}:${tier}`,
+  const isShen = templateId === 'shen-zhaoxue'
+  const [extraTier, extraName, extraCooldown, extraEffect, extraText] = EXTRA_ACTIVES[templateId]
+  const spiritCosts = EARLY_SPIRIT_COSTS[templateId]
+  const extraId = `${templateId}:extra`
+  const returnId = `${templateId}:1`
+  const previouslyKnown = new Set(member.skills?.map(skill => skill.id))
+  const activeSkill = (id, name, cooldown, effect, description, heroTier, spiritCost) => ({
+    id,
     type: 'active',
     name,
-    description: text || descriptions[tier],
+    description,
     cooldown,
+    spiritCost,
     effect: { ...effect },
     category: effect.damagePercent ? 'attack' : effect.healHealth ? 'heal' : effect.shieldHealth ? 'shield' : 'buff',
-    heroTier: tier
-  }))
+    heroTier
+  })
+  const actives = all.map(([name, cooldown, effect, text], index) => {
+    const tier = isShen && index === 1 ? 0 : index
+    const spiritCost = index < 3 ? spiritCosts[index] : 22 + 2 * Math.floor((index - 3) / 2)
+    return activeSkill(`${templateId}:${index}`, name, cooldown, effect, text || descriptions[index], tier, spiritCost)
+  })
+  actives.splice(isShen ? 2 : 1, 0, activeSkill(extraId, extraName, extraCooldown, extraEffect, extraText, extraTier, spiritCosts[3]))
+  member.skills = actives.filter(skill => skill.heroTier <= progress.unlockedRealm)
   const unlocked = new Set(member.skills.map(skill => skill.id))
   member.equippedSkills = (member.equippedSkills || []).slice(0, 3).map(id => unlocked.has(id) ? id : null)
-  if (progress.unlockedRealm > previousRealm) {
-    for (const skill of member.skills) {
-      if (skill.heroTier <= previousRealm || member.equippedSkills.includes(skill.id)) continue
-      const free = member.equippedSkills.indexOf(null)
-      if (free >= 0) member.equippedSkills[free] = skill.id
-      else if (member.equippedSkills.length < 3) member.equippedSkills.push(skill.id)
-    }
+  for (const skill of member.skills) {
+    // On load, fill an empty slot for newly added skills once. Resyncs must
+    // respect skills intentionally unequipped after the player learned them.
+    const addedToSave = previousRealm === progress.unlockedRealm && !previouslyKnown.has(skill.id) &&
+      (skill.id === extraId || (isShen && skill.id === returnId))
+    if ((!addedToSave && skill.heroTier <= previousRealm) || member.equippedSkills.includes(skill.id)) continue
+    const free = member.equippedSkills.indexOf(null)
+    if (free >= 0) member.equippedSkills[free] = skill.id
+    else if (member.equippedSkills.length < 3) member.equippedSkills.push(skill.id)
   }
   const allPassives = [...earlyPassives[member.templateId], ...late.flatMap(row => row.slice(-2))]
   const passives = allPassives.slice(0, 2 * (progress.unlockedRealm + 1)).map((name, index) => {

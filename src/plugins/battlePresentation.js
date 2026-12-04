@@ -1,3 +1,10 @@
+import { motionDuration } from './motionSpeed.js'
+import { snapshotBattleResources } from './battleResources.js'
+
+export function recordBattleEvent(events, actors, event) {
+  events.push({ ...event, resources: snapshotBattleResources(actors) })
+}
+
 // Only the current round is retained by the encounter. These snapshots never enter a save.
 export function battleImpact(result) {
   return {
@@ -60,7 +67,8 @@ export function getBattleTiming(quality, tier, count, reduced = false, finished 
   const normalStep = { low: 155, medium: 295, high: 400 }[quality] || 295
   const desired = quality === 'low' ? normalStep : normalStep + (boss ? 70 : tier === 'elite' ? 30 : 0)
   const featuredStep = featured && !reduced && quality !== 'low'
-    ? Math.min(quality === 'high' ? 820 : 750, Math.floor(budget * .78)) : 0
+    ? Math.min(quality === 'high' ? 1020 : 930, Math.floor(budget * .78)) : 0
   const step = Math.max(1, Math.min(reduced ? 180 : desired, Math.floor((budget - featuredStep) / Math.max(1, count - Number(Boolean(featuredStep))))))
-  return { step, featuredStep, windup: reduced || quality === 'low' ? 0 : Math.min(145, Math.floor(step * .33)) }
+  const windup = reduced || quality === 'low' ? 0 : Math.min(145, Math.floor(step * .33))
+  return { step: motionDuration(step), featuredStep: motionDuration(featuredStep), windup: motionDuration(windup) }
 }

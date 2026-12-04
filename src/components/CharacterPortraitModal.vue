@@ -30,7 +30,7 @@
               @error="onAvatarError"
             />
             <HeroMotionLayer v-if="motionProfile && avatarLoaded && !avatarError"
-              :key="displaySrc" class="char-portrait-motion" :idle-src="motionProfile" @ready="motionReady = $event" />
+              :key="displaySrc" class="char-portrait-motion" :idle-profile="motionProfile" @ready="motionReady = $event" />
             <!-- 动态视频：加载完成后淡入覆盖并自动播放。
                  视频源直接挂在 <video :src> 上（比 <source> 子元素可靠：
                  <video v-if> + 动态 <source :src> 存在资源选择竞态，

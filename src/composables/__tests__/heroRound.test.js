@@ -32,6 +32,45 @@ function entity(member) {
 afterEach(() => vi.restoreAllMocks())
 
 describe('五主角接入真实回合', () => {
+  it('灵力不足改用普攻，普攻和下一轮回灵各计一次', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(.99)
+    const sword = entity(createHeroRoster()[0])
+    const enemy = new CombatEntity('沙袋', 1, { maxHealth: 9999, speed: 1, damage: 1 })
+    sword.battleSpirit = 0
+    idle.teamMemberStates.value = []
+    idle.currentEncounter.value = { players: [sword], enemy, round: 0, inProgress: true, combatStats: {}, combatLog: [] }
+    await idle.executeRound({})
+    const first = idle.currentEncounter.value.presentation
+    expect(first.startResources[sword.memberId].spirit).toBe(12)
+    expect(first.events[0].skillName).toBeUndefined()
+    expect(first.events[0].resources[sword.memberId].spirit).toBe(20)
+    await idle.executeRound({})
+    const second = idle.currentEncounter.value.presentation
+    expect(second.startResources[sword.memberId].spirit).toBe(32)
+    expect(second.events[0]).toMatchObject({ skillName: '点寒', resources: { [sword.memberId]: { spirit: 16 } } })
+    expect(first.events[0].resources[sword.memberId].spirit).toBe(20)
+    expect(second.resources.enemy.spirit).toBeUndefined()
+  })
+
+  it('护盾条在受击扣除真实护盾，未用完的部分在回合末到期', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(.99)
+    const guard = entity(createHeroRoster()[3])
+    const enemy = new CombatEntity('沙袋', 1, { maxHealth: 9999, speed: 1, damage: 10 })
+    guard.heroCombat.actives = []
+    guard.heroCombat.passives = []
+    guard.addBuff({ type: 'shield', value: 30, duration: 1 })
+    idle.teamMemberStates.value = []
+    idle.currentEncounter.value = { players: [guard], enemy, round: 0, inProgress: true, combatStats: {}, combatLog: [] }
+    await idle.executeRound({})
+    const packet = idle.currentEncounter.value.presentation
+    const hit = packet.events.find(event => event.attackerId === 'enemy')
+    expect(packet.startResources[guard.memberId].shield).toBe(30)
+    expect(hit.shieldAbsorbed).toBeGreaterThan(0)
+    expect(hit.hpLost).toBe(0)
+    expect(hit.resources[guard.memberId].shield).toBe(30 - hit.shieldAbsorbed)
+    expect(packet.resources[guard.memberId].shield).toBe(0)
+  })
+
   it('首发技能按冷却释放，阵师只协击一次，灼烧下一轮才跳', async () => {
     vi.spyOn(Math, 'random').mockReturnValue(.99)
     const roster = createHeroRoster()
@@ -53,6 +92,73 @@ describe('五主角接入真实回合', () => {
     expect(log.filter(line => line.includes('点寒'))).toHaveLength(2)
   })
 
+  it('元婴新增招式在正式回合里产生续燃、护盾与接力破防', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(.99)
+    const [, fire, medic, guard, tactician] = createHeroRoster()
+    const start = (members, enemyStats = {}) => {
+      const players = members.map(entity)
+      const enemy = new CombatEntity('沙袋', 1, { maxHealth: 99999, speed: 1, damage: 1, ...enemyStats })
+      idle.teamMemberStates.value = []
+      idle.currentEncounter.value = { players, enemy, round: 0, inProgress: true, combatStats: {}, combatLog: [] }
+      return players
+    }
+    const next = async () => {
+      await idle.executeRound({})
+      return idle.currentEncounter.value.presentation.events
+    }
+
+    // Isolate the extra tick from 火种, which creates its own burn on expiry.
+    fire.equippedPassives = fire.equippedPassives.filter(id => !id.endsWith(':p1'))
+    start([fire])
+    await next()
+    expect(await next()).toContainEqual(expect.objectContaining({ kind: 'hit', skillName: '引烛', hpLost: expect.any(Number) }))
+    // Leave the original burn to run its course without refreshing 朱签.
+    idle.currentEncounter.value.players[0].heroCombat.actives = []
+    for (let tick = 2; tick <= 5; tick++) {
+      expect((await next()).filter(event => event.kind === 'dot' && event.skillName === '灼烧')).toHaveLength(1)
+    }
+    expect((await next()).some(event => event.skillName === '灼烧')).toBe(false)
+
+    guard.equippedPassives = guard.equippedPassives.filter(id => !id.endsWith(':p0'))
+    const [healer, ally] = start([medic, guard])
+    ally.currentHealth = Math.floor(ally.stats.maxHealth * .8)
+    const protect = await next()
+    expect(protect).toContainEqual(expect.objectContaining({ kind: 'shield', skillName: '护脉', defenderId: ally.memberId,
+      amount: Math.floor(healer.stats.maxHealth * .09) }))
+    expect(await next()).toContainEqual(expect.objectContaining({ kind: 'shield', skillName: '叩关', defenderId: ally.memberId,
+      amount: Math.floor(ally.stats.maxHealth * .08) }))
+
+    const strikeAfterStar = async withMark => {
+      const [caster, striker] = start([tactician, fire], { defense: 100 })
+      caster.stats.speed = striker.stats.speed + 1
+      striker.stats.damage = 100
+      striker.heroCombat.actives = []
+      caster.heroCombat.actives = withMark ? caster.heroCombat.actives.filter(skill => skill.name === '照星') : []
+      const hit = events => events.find(event => event.kind === 'hit' && event.attackerId === striker.memberId).hpLost
+      const first = hit(await next())
+      return [first, hit(await next())]
+    }
+    const [marked, consumed] = await strikeAfterStar(true)
+    const [unmarked] = await strikeAfterStar(false)
+    expect(marked).toBeGreaterThan(unmarked)
+    expect(consumed).toBe(unmarked)
+  })
+
+  it('出窍截锋命中补剑痕，配合点寒让回锋可用', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(.99)
+    const [member] = createHeroRoster()
+    promote(member)
+    member.equippedPassives = []
+    const sword = entity(member)
+    const enemy = new CombatEntity('沙袋', 1, { maxHealth: 99999, speed: 1, damage: 1 })
+    idle.teamMemberStates.value = []
+    idle.currentEncounter.value = { players: [sword], enemy, round: 0, inProgress: true, combatStats: {}, combatLog: [] }
+    for (const skillName of ['点寒', '截锋', '点寒', '回锋']) {
+      await idle.executeRound({})
+      expect(idle.currentEncounter.value.presentation.events[0]).toMatchObject({ kind: 'hit', skillName })
+    }
+  })
+
   it('演出按出手顺序和角色身份记录同名目标、真实伤害与护盾，不受战报上限影响', async () => {
     vi.spyOn(Math, 'random').mockReturnValue(.99)
     const roster = createHeroRoster()
@@ -71,6 +177,10 @@ describe('五主角接入真实回合', () => {
     expect(hits[0]).toMatchObject({ defenderId: guard.memberId, hpLost: expect.any(Number) })
     expect(startHp[guard.memberId] - hits[0].defenderHP).toBe(hits[0].hpLost)
     expect(events.filter(event => event.kind === 'shield' && event.skillName === '立山').map(event => event.defenderId)).toEqual([guard.memberId, sword.memberId])
+    for (const event of events.filter(event => event.kind === 'shield' && event.skillName === '立山')) {
+      expect(event.resources[guard.memberId].spirit).toBe(78)
+      expect(event.resources[event.defenderId].shield).toBeGreaterThanOrEqual(event.amount)
+    }
     expect(hp.enemy).toBe(enemy.currentHealth)
     for (const stats of Object.values(idle.currentEncounter.value.combatStats)) stats.roundDetails = Array(30).fill({})
     await idle.executeRound({})
@@ -155,11 +265,11 @@ describe('五主角接入真实回合', () => {
     for (const quality of ['low', 'medium', 'high']) {
       for (const reduced of [false, true]) {
         const { step, windup } = getBattleTiming(quality, 'boss', 20, reduced)
-        expect(step * 20).toBeLessThan(2800)
+        expect(step * 20).toBeLessThan(5600)
         if (reduced || quality === 'low') expect(windup).toBe(0)
-        expect(getBattleTiming(quality, 'boss', 20, reduced, true).step * 20).toBeLessThanOrEqual(1450)
+        expect(getBattleTiming(quality, 'boss', 20, reduced, true).step * 20).toBeLessThanOrEqual(2900)
         const featured = getBattleTiming(quality, 'normal', 20, reduced, true, true)
-        expect(featured.step * (20 - Number(Boolean(featured.featuredStep))) + featured.featuredStep).toBeLessThanOrEqual(700)
+        expect(featured.step * (20 - Number(Boolean(featured.featuredStep))) + featured.featuredStep).toBeLessThanOrEqual(1400)
       }
     }
   })
@@ -184,20 +294,46 @@ describe('五主角接入真实回合', () => {
     expect(getEquipmentDropLevel('ice_palace', 8)).toBeGreaterThan(getEquipmentDropLevel('ice_palace', 5))
   })
 
-  it('五人十境分别解锁十主动和二十被动，转生立即保留三个符印槽', () => {
+  it('五人元婴各有两主动、两被动；金仙各有十一主动和二十被动；转生保留三个符印槽', () => {
     for (const member of createHeroRoster()) {
+      expect(member.skills.filter(skill => skill.type === 'active')).toHaveLength(2)
+      expect(member.equippedSkills).toHaveLength(2)
       for (let realm = 1; realm < 10; realm++) promote(member)
-      expect(member.skills.filter(skill => skill.type === 'active')).toHaveLength(10)
+      expect(member.skills.filter(skill => skill.type === 'active')).toHaveLength(11)
       expect(member.skills.filter(skill => skill.type === 'passive')).toHaveLength(20)
       expect(member.skills.every(skill => Boolean(skill.description))).toBe(true)
       member.heroProgression.sigils = ['aid', 'force']
       gainHeroExperience(member.heroProgression, 10_000_000)
       expect(ascendGoldenImmortal(member.heroProgression, 'left')).toBe(true)
       syncHeroSkills(member)
-      expect(member.skills).toHaveLength(3)
+      expect(member.skills.filter(skill => skill.type === 'active')).toHaveLength(2)
+      expect(member.skills).toHaveLength(4)
       expect(getHeroSigilSlots(member.heroProgression)).toBe(3)
       expect(member.heroProgression.sigils).toEqual(['aid', 'force'])
     }
+  })
+
+  it('旧档解锁新增技能，只占空槽并保留已有技能 ID 和已知技能的卸下状态', () => {
+    const roster = createHeroRoster()
+    for (const member of roster) {
+      const starter = member.equippedSkills.slice()
+      const extra = starter[1]
+      member.skills = member.skills.filter(skill => skill.id !== extra)
+      member.equippedSkills = [starter[0]]
+      syncHeroSkills(member, 0)
+      expect(member.equippedSkills).toEqual(starter)
+      member.equippedSkills = [starter[0]]
+      syncHeroSkills(member, 0)
+      expect(member.equippedSkills).toEqual([starter[0]])
+    }
+
+    const sword = roster[0]
+    sword.heroProgression = normalizeHeroProgression({ level: 13 })
+    sword.equippedSkills = ['shen-zhaoxue:2', 'shen-zhaoxue:1', 'shen-zhaoxue:0']
+    syncHeroSkills(sword, 2)
+    expect(getHeroCombatLoadout(sword).actives.map(skill => skill.name)).toEqual(['穿霜', '回锋', '点寒'])
+    expect(sword.skills.find(skill => skill.name === '回锋')).toMatchObject({ id: 'shen-zhaoxue:1', heroTier: 0 })
+    expect(sword.skills.find(skill => skill.name === '截锋')).toMatchObject({ heroTier: 1 })
   })
 
   it('定向掉落产生传奇与套装；越级失效，达标恢复', () => {

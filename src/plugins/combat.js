@@ -190,6 +190,7 @@ class CombatEntity {
     // 多个护盾按剩余吸收量从大到小依次消耗（让最厚的护盾先扛，避免碎片护盾被一次清空浪费）
     let shieldAbsorbed = 0
     const shieldSources = new Set()
+    const shieldSourceIds = new Set()
     const shields = (this.buffs || []).filter(b => b.type === 'shield' && b.duration > 0 && b.value > 0)
       .sort((a, b) => b.value - a.value)
     for (const shield of shields) {
@@ -199,6 +200,7 @@ class CombatEntity {
       reducedDamage -= absorb
       shieldAbsorbed += absorb
       if (shield.source) shieldSources.add(shield.source)
+      if (shield.sourceId != null) shieldSourceIds.add(shield.sourceId)
     }
     // 移除已耗尽的护盾（value<=0），避免下一击继续被当作可用护盾
     // 修复 BUG B：原条件 shields.length > 0 会导致所有护盾耗尽时不清理，残留空壳护盾让 hasShield 误报
@@ -222,6 +224,7 @@ class CombatEntity {
       rawDamage,
       shieldAbsorbed,
       shieldSources: [...shieldSources],
+      shieldSourceIds: [...shieldSourceIds],
       currentHealth: this.currentHealth,
       isDead: this.currentHealth <= 0,
       isCounter: isCounter

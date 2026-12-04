@@ -1,3 +1,5 @@
+import { BATTLE_SPIRIT_ATTACK, BATTLE_SPIRIT_ROUND, HERO_SHIELD_CAP, getCombatShield, initBattleSpirit, restoreBattleSpirit } from './battleResources.js'
+
 // One instance per encounter: cooldowns, marks and formations never enter the save.
 export function createHeroCombat(players, opponents, report = {}) {
   const enemies = [opponents].flat()
@@ -6,22 +8,24 @@ export function createHeroCombat(players, opponents, report = {}) {
   const heroStates = new Map(players.filter(player => player.heroCombat).map(player => [player, {
     cooldowns: new Map(), marks: 0, resolve: 0, cursor: 0, lastSword: -Infinity
   }]))
+  for (const player of heroStates.keys()) initBattleSpirit(player)
   const burns = []
   const remedies = []
   const weakened = new Map()
   const brokenDefense = new Map()
+  const starMarks = new Map()
   let formation, guard
   let round = 0
   const pct = player => player.currentHealth / player.stats.maxHealth
   const allies = player => players.filter(ally => ally !== player && ally.currentHealth > 0).sort((a, b) => pct(a) - pct(b))
-  const shieldTotal = target => target.buffs.reduce((sum, buff) => sum + (buff.type === 'shield' && buff.duration > 0 ? buff.value : 0), 0)
-  const shield = (source, target, ratio) => {
+  const shieldTotal = getCombatShield
+  const shield = (source, target, ratio, skillName) => {
     if (!target) return
     if (source.heroCombat.sigils?.includes('aid')) ratio *= 1.08
-    const value = Math.floor(Math.min(source.stats.maxHealth * ratio, target.stats.maxHealth * .35 - shieldTotal(target)))
+    const value = Math.floor(Math.min(source.stats.maxHealth * ratio, target.stats.maxHealth * HERO_SHIELD_CAP - shieldTotal(target)))
     if (value > 0) {
-      target.addBuff({ type: 'shield', value, duration: 2, source: source.name })
-      report.shield?.(source, target, value)
+      target.addBuff({ type: 'shield', value, duration: 2, source: source.name, sourceId: source.memberId })
+      report.shield?.(source, target, value, skillName)
     }
   }
   const heal = (source, target, ratio) => {
@@ -37,10 +41,11 @@ export function createHeroCombat(players, opponents, report = {}) {
     if (skillId && state.cooldowns.has(skillId)) state.cooldowns.set(skillId, Math.max(round + 1, state.cooldowns.get(skillId) - 1))
   }
   const snapshot = (source, ratio, target) => Math.floor(target.stats.calculateDamageReduction(source.stats.damage * ratio))
-  const derived = (results, source, target, value, skillName, mitigated = true) => {
+  const derived = (results, source, target, value, skillName, afterDamage) => {
     if (target.currentHealth <= 0 || value < 1) return
     const hpBefore = target.currentHealth
-    const result = target.takeDamage(value, source, { cannotDodge: true, derived: true, mitigated })
+    const result = target.takeDamage(value, source, { cannotDodge: true, derived: true, mitigated: true })
+    afterDamage?.(result)
     const hit = { ...result, attacker: source.name, defender: target.name, skillName,
       kind: skillName.includes('灼烧') || skillName === '霜痕' ? 'dot' : 'followup',
       hpLost: hpBefore - target.currentHealth,
@@ -88,6 +93,7 @@ export function createHeroCombat(players, opponents, report = {}) {
     }
     if (guard?.until < round) guard = null
     for (const [target, weaken] of weakened) if (target.currentHealth <= 0 || weaken.until < round) weakened.delete(target)
+    for (const [target, mark] of starMarks) if (target.currentHealth <= 0 || mark.until < round) starMarks.delete(target)
     for (const [target, defenseBreak] of brokenDefense) {
       if (target.currentHealth <= 0) brokenDefense.delete(target)
       else if (defenseBreak.until < round) {
@@ -105,8 +111,8 @@ export function createHeroCombat(players, opponents, report = {}) {
         burn.next++
         continue
       }
-      const hit = derived(results, burn.source, enemy, burn.value, '灼烧')
-      if (hit?.shieldAbsorbed > 0 && passive(burn.source, '燎铠')) {
+      derived(results, burn.source, enemy, burn.value, '灼烧', hit => {
+        if (!hit.shieldAbsorbed || !passive(burn.source, '燎铠')) return
         let extra = Math.floor(hit.shieldAbsorbed * .2)
         for (const buff of enemy.buffs) {
           if (buff.type !== 'shield' || buff.duration <= 0 || extra <= 0) continue
@@ -114,7 +120,7 @@ export function createHeroCombat(players, opponents, report = {}) {
           buff.value -= absorbed
           extra -= absorbed
         }
-      }
+      })
       burn.next++
       if (--burn.ticks <= 0) {
         burns.splice(index, 1)
@@ -234,10 +240,17 @@ export function createHeroCombat(players, opponents, report = {}) {
       case '回锋':
         if (state.marks < 2) return
         return { ...attack, multiplier: attack.multiplier + .38 * state.marks }
+      case '截锋': return state.marks < 2 ? attack : undefined
       case '穿霜': return { ...attack, bypassShield: .35 }
       case '朱签':
       case '封炉': return attack
       case '百灯焚': return burns.some(burn => burn.target === enemy && burn.source === player && burn.ignitable) ? attack : undefined
+      case '引烛': {
+        const fuel = burns.filter(burn => burn.source === player && burn.target === enemy && burn.ignitable && !burn.extended)
+          .sort((first, second) => (first.next + first.ticks) - (second.next + second.ticks))[0]
+        if (fuel) return { ...attack, fuel }
+        return
+      }
       case '回春引': {
         if (!wounded || pct(wounded) >= .7) return
         const deep = pct(wounded) <= .35
@@ -259,6 +272,13 @@ export function createHeroCombat(players, opponents, report = {}) {
         if (gear(player).two) state.cleaned = cleanseTarget
         if (passive(player, '余香')) remedies.push({ source: player, target: cleanseTarget, ratio: .04, ticks: 1 })
         return { ...support, target: cleanseTarget }
+      }
+      case '护脉': {
+        const target = [player, ...allies(player)].filter(p => pct(p) >= .7 && pct(p) < .9 && shieldTotal(p) === 0)
+          .sort((first, second) => pct(first) - pct(second))[0]
+        if (!target) return
+        shield(player, target, effect.shieldHealth)
+        return { ...support, target }
       }
       case '续脉散': {
         const marked = gear(player).two && state.cleaned?.currentHealth > 0 && pct(state.cleaned) < .85 ? state.cleaned : null
@@ -285,6 +305,7 @@ export function createHeroCombat(players, opponents, report = {}) {
         return support
       case '回岩':
         return state.resolve >= 2 ? { ...attack, multiplier: (attack.multiplier + .24 * state.resolve) * (state.broken && passive(player, '稳膝') ? 1.12 : 1) } : undefined
+      case '叩关': return attack
       case '横关': {
         const target = passive(player, '看旗') ? allies(player).find(p => shieldTotal(p) === 0) || ally : ally
         if (!target || guard) return
@@ -297,6 +318,7 @@ export function createHeroCombat(players, opponents, report = {}) {
         state.formed = true
         state.extendFormation = false
         return support
+      case '照星': return starMarks.has(enemy) ? undefined : attack
       case '封步':
         if (weakened.has(enemy)) return
         weakened.set(enemy, { source: player, until: round + 1, value: enemy.tier === 'boss' ? .18 + (passive(player, '测刻') ? .05 : 0) : .28 })
@@ -339,7 +361,9 @@ export function createHeroCombat(players, opponents, report = {}) {
       return action
     }
     const state = heroStates.get(player)
-    const defenseMultiplier = brokenDefense.has(target) ? .88 : 1
+    const mark = starMarks.get(target)
+    const starAssist = Boolean(mark && mark.source !== player)
+    const defenseMultiplier = (brokenDefense.has(target) ? .88 : 1) * (starAssist ? .85 : 1)
     if (!state) return { defenseMultiplier }
     const skills = player.heroCombat.actives
     const wounded = [player, ...allies(player)].sort((a, b) => pct(a) - pct(b))[0]
@@ -347,10 +371,17 @@ export function createHeroCombat(players, opponents, report = {}) {
     for (let offset = 0; offset < skills.length; offset++) {
       const index = (state.cursor + offset) % skills.length
       const skill = skills[index]
-      if ((state.cooldowns.get(skill.id) || 0) > round) continue
+      const spiritCost = skill.spiritCost ?? 0
+      if ((state.cooldowns.get(skill.id) || 0) > round || player.battleSpirit < spiritCost) continue
       report.startCast?.()
+      // Support skills can emit multiple effects inside useSkill; each must
+      // snapshot the same post-cast balance. Ineligible skills spend nothing.
+      player.battleSpirit -= spiritCost
       const action = useSkill(player, state, skill, wounded, cleanseTarget, target)
-      if (!action) continue
+      if (!action) {
+        player.battleSpirit += spiritCost
+        continue
+      }
       state.cursor = (index + 1) % skills.length
       state.lastSkill = skill.id
       state.cooldowns.set(skill.id, round + skill.cooldown)
@@ -367,6 +398,7 @@ export function createHeroCombat(players, opponents, report = {}) {
       report.cast?.(player, skill, action.skipAttack, action.target || player)
       return { defenseMultiplier, ...action }
     }
+    restoreBattleSpirit(player, BATTLE_SPIRIT_ATTACK)
     return { defenseMultiplier }
   }
 
@@ -385,7 +417,8 @@ export function createHeroCombat(players, opponents, report = {}) {
         }
       }
       for (const [hero, state] of heroStates) {
-        if (result.shieldSources?.includes(hero.name) && (passive(hero, '留岩') || hero.role === 'shield')) {
+        const providedShield = hero.memberId == null ? result.shieldSources?.includes(hero.name) : result.shieldSourceIds?.includes(hero.memberId)
+        if (providedShield && (passive(hero, '留岩') || hero.role === 'shield')) {
           if (state.resolveRound !== round) { state.resolveRound = round; state.shieldGains = 0 }
           if (state.shieldGains < (passive(hero, '留岩') ? 2 : 1)) {
             state.resolve = Math.min(4, state.resolve + 1)
@@ -402,6 +435,8 @@ export function createHeroCombat(players, opponents, report = {}) {
       }
       return
     }
+    const mark = starMarks.get(target)
+    if (mark && mark.source !== player) starMarks.delete(target)
     const state = heroStates.get(player)
     if (!state || !action?.skill) return
     const { name, heroTier, id } = action.skill
@@ -457,6 +492,10 @@ export function createHeroCombat(players, opponents, report = {}) {
         state.lastSword = round
         if (!result.isDead && passive(player, '藏息')) shorten(state, `${player.heroCombat.id}:0`)
         break
+      case '截锋':
+        state.marks = Math.min(4, state.marks + 1)
+        state.lastSword = round
+        break
       case '穿霜':
         if (gear(player).four && state.weakPoint) {
           state.weakPoint = false
@@ -489,14 +528,28 @@ export function createHeroCombat(players, opponents, report = {}) {
         else if (fuel.length && passive(player, '灯芯')) addBurn(player, .16, 2, false, enemy)
         break
       }
+      case '引烛':
+        action.fuel.ticks++
+        action.fuel.extended = true
+        break
       case '回岩':
         if (gear(player).four && state.resolve >= 2 && state.covered?.currentHealth > 0) shield(player, state.covered, .08)
         state.resolve = 0
         state.broken = false
         if (passive(player, '盾沿')) shield(player, player, .06)
         break
+      case '叩关':
+        shield(player, player, action.skill.effect.shieldHealth, name)
+        break
+      case '照星':
+        if (target.currentHealth > 0) starMarks.set(target, { source: player, until: round + 1 })
+        break
     }
     if (!generated) triggerFormation(player, results, null, target)
   }
-  return { beginRound, plan, afterHit, reportTo(callbacks) { report = callbacks } }
+  return {
+    beginRound, plan, afterHit,
+    restoreRoundSpirit() { for (const player of heroStates.keys()) restoreBattleSpirit(player, BATTLE_SPIRIT_ROUND) },
+    reportTo(callbacks) { report = callbacks }
+  }
 }

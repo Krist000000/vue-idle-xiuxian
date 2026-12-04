@@ -400,7 +400,10 @@
               <div class="skill-icon">{{ getSkillCategoryIcon(skill.category) }}</div>
               <div class="skill-info">
                 <div class="skill-name">{{ skill.name }}</div>
-                <div class="skill-type">{{ getSkillTypeName(skill.type) }}</div>
+                <div class="skill-type">
+                  <template v-if="detailMember.heroProgression">{{ HERO_REALMS[skill.heroTier] }} · </template>{{ getSkillTypeName(skill.type) }}
+                  <template v-if="detailMember.heroProgression && skill.type === 'active'"> · 冷却 {{ skill.cooldown }} 轮 · 耗灵 {{ skill.spiritCost }}</template>
+                </div>
               </div>
               <div class="skill-desc">{{ skill.description }}</div>
               <button
@@ -679,7 +682,7 @@ defineOptions({ name: 'Cultivation' })
 import { usePlayerStore, computePetMultiplier } from '../stores/player'
 import { ref, computed, watch, reactive } from 'vue'
 import { useDialog, useMessage } from 'naive-ui'
-import { getHeroRealm, getHeroSigilSlots, heroSigils, natalBranches } from '../plugins/heroProgression'
+import { HERO_REALMS, getHeroRealm, getHeroSigilSlots, heroSigils, natalBranches } from '../plugins/heroProgression'
 import { getHeroEquipmentBonuses, getHeroFinalStats } from '../plugins/heroEquipment'
 import { characterSchools, characterTalents, starConfig, getCharacterAvatar, getCharacterThumbnail, characterList, getEffectiveBaseStats, getEffortCap } from '../plugins/characters'
 import { getExclusiveMultiplier } from '../plugins/exclusiveEquipment'

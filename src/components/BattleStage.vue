@@ -3,7 +3,7 @@
     v-if="encounter && encounter.players && encounter.players.length && encounter.enemy"
     class="battle-stage"
     :class="[battleView, 'quality-' + playerStore.fxQuality, 'tier-' + encounter.enemy.tier, { 'is-boss': isBossFight }]"
-    :style="{ '--enemy-accent': enemyAccent }"
+    :style="{ '--enemy-accent': enemyAccent, '--motion-duration-scale': motionDuration(1) }"
   >
 
     <!-- 顶部信息条：回合 / 秘境 / 状态 -->
@@ -67,7 +67,7 @@
 
     <!-- 战斗舞台：俯视演武场（默认） / 圆徽对决 -->
     <div class="battle-field" ref="fieldRef" :class="[beatFrame && `style-${beatFrame.styleId}`, { 'has-pack': enemyActors.length > 1 }]"
-      :style="{ '--beat-ms': `${beatFrame?.step || 330}ms` }">
+      :style="{ '--beat-ms': `${beatFrame?.step || motionDuration(330)}ms` }">
     <div v-if="entrance && isBossFight" :key="sceneKey" class="boss-entrance">
       <span>首领现身</span><strong>{{ encounter.enemy.name }}</strong>
     </div>
@@ -125,6 +125,7 @@
           <div class="fighter-info">
             <div class="fighter-name" :title="m.name">{{ m.name }}</div>
             <div class="hp-text">{{ formatNumber(Math.round(displayMemberHp[m.memberId] !== undefined ? displayMemberHp[m.memberId] : m.currentHealth)) }}/{{ formatNumber(displayMemberMaxHp[m.memberId] > 0 ? displayMemberMaxHp[m.memberId] : m.stats.maxHealth) }}</div>
+            <BattleResourceBars :actor-name="m.name" :max-hp="m.stats.maxHealth" :resources="displayResources[m.memberId]" />
           </div>
         </div>
       </div>
@@ -179,6 +180,7 @@
             <span class="tier-badge" :class="'tier-' + actor.entity.tier">{{ actor.entity.tier === 'elite' ? '精英' : packLabels[actor.entity.packRole] || tierText }}</span>
             <div class="fighter-name enemy-name" :title="actor.entity.name">{{ actor.entity.name }}</div>
             <div class="hp-text enemy-hp-text">{{ formatNumber(Math.round(actor.hp)) }}/{{ formatNumber(actor.max) }}</div>
+            <BattleResourceBars :actor-name="actor.entity.name" :max-hp="actor.max" :resources="displayResources[actor.id]" />
           </div>
         </div>
       </div>
@@ -190,6 +192,11 @@
       <span>首领意图</span><strong>{{ bossWarning.name }}</strong><small>{{ bossWarning.kind === 'strike' ? '下一回合 · 重击' : '下一回合 · 蓄势' }}</small>
     </div>
     <SkillCinematic :key="sceneKey" :event="spotlight" embedded />
+
+    <div v-if="encounter.players.some(player => player.heroCombat)" class="resource-legend">
+      <span class="shield-key">盾 · 先吸收伤害</span>
+      <span class="spirit-key">灵 · 每轮 +{{ BATTLE_SPIRIT_ROUND }}，普攻 +{{ BATTLE_SPIRIT_ATTACK }}</span>
+    </div>
 
     <!-- 实时日志（最多3条） -->
     <div class="battle-log-zone">
@@ -294,12 +301,16 @@ import { getMonsterAvatarSync, monsterManifestVersion } from '../plugins/monster
 import { formatNumber } from '../utils/formatNumber.js'
 import SkillCinematic from './SkillCinematic.vue'
 import BattleRing from './BattleRing.vue'
+import BattleResourceBars from './BattleResourceBars.vue'
 import TopDownStage from './TopDownStage.vue'
 import BattleImpactLayer from './BattleImpactLayer.vue'
 import { useBattleView } from '../composables/useBattleView.js'
 import { useBattleSound } from '../composables/useBattleSound.js'
 import { battleStyles, getBattleStyle, getBattleTiming, makeBattleBeats } from '../plugins/battlePresentation.js'
 import { SWORD_IMPACT, SWORD_RECALL } from '../plugins/swordMotion.js'
+import { motionDuration } from '../plugins/motionSpeed.js'
+import { isMeleeBeat } from '../plugins/meleeMotion.js'
+import { BATTLE_SPIRIT_ATTACK, BATTLE_SPIRIT_ROUND, snapshotBattleResources } from '../plugins/battleResources.js'
 
 const props = defineProps({
   encounter: { type: Object, default: null },
@@ -363,6 +374,7 @@ const displayEnemyHp = ref(null)
 const displayEnemyMaxHp = ref(0)
 const displayMemberHp = reactive({})  // { memberId: hp }
 const displayMemberMaxHp = reactive({})  // { memberId: maxHp }
+const displayResources = shallowRef({})
 
 // 胜负全屏演出：战斗结束时触发（胜利金光斜射/败北暗化 vignette + 大字砸下）
 // resultKey 用作 :key 强制重建 DOM 让 CSS 动画可靠重启（与 BossKillCinematic 同模式）
@@ -547,12 +559,17 @@ function syncHp(hp) {
   }
 }
 
+function syncPacket(hp, resources) {
+  syncHp(hp)
+  if (resources) displayResources.value = resources
+}
+
 function applyImpact(beat) {
   const marks = []
   const mark = (id, lead, value, tone) => marks.push({ id, lead, value, tone })
   const target = id => enemyActors.value.some(actor => actor.id === id) ? id : `member-${id}`
   for (const event of beat.events) {
-    syncHp({ [event.attackerId]: event.attackerHP, [event.defenderId]: event.defenderHP })
+    syncPacket({ [event.attackerId]: event.attackerHP, [event.defenderId]: event.defenderHP }, event.resources)
     if (event.kind === 'heal') {
       mark(event.defenderId, '回春', `+${formatNumber(event.amount)}`, 'heal')
       healingTargets.push(target(event.defenderId))
@@ -593,9 +610,11 @@ watch(() => props.encounter?.enemy, enemy => {
   clearTimeout(resultHideTimer)
   clearTimeout(entranceTimer)
   entrance.value = enemy?.tier === 'boss' && props.encounter?.inProgress && !props.encounter?.round && !document.hidden
-  if (entrance.value) entranceTimer = setTimeout(() => { entrance.value = false }, 980)
+  if (entrance.value) entranceTimer = setTimeout(() => { entrance.value = false }, motionDuration(980))
   resultCinematic.value.show = false
   displayedRound.value = props.encounter?.round || 0
+  const actors = [...(props.encounter?.players || []), ...(props.encounter?.enemies || (enemy ? [enemy] : []))]
+  displayResources.value = snapshotBattleResources(actors)
   displayEnemyMaxHp.value = enemy?.stats?.maxHealth || 0
   displayEnemyHp.value = enemy?.currentHealth ?? null
   for (const key in displayMemberHp) delete displayMemberHp[key]
@@ -611,16 +630,16 @@ watch(() => props.encounter?.enemy, enemy => {
 
 watch(() => props.encounter?.presentation, async (packet, prior) => {
   if (!packet) { previousPacket = null; return }
-  if (playing.value && prior) syncHp(prior.hp)
+  if (playing.value && prior) syncPacket(prior.hp, prior.resources)
   cancelPlayback()
   previousPacket = packet
   displayedRound.value = packet.round
   if ((prior === undefined && performance.now() - packet.createdAt > 200) || document.hidden || navigator.onLine === false) {
-    syncHp(packet.hp)
+    syncPacket(packet.hp, packet.resources)
     shownIntent.value = packet.nextBossIntent
     return
   }
-  syncHp(packet.startHp)
+  syncPacket(packet.startHp, packet.startResources)
   const token = playback
   const beats = makeBattleBeats(packet.events)
   const reduced = motionPreference.matches
@@ -638,11 +657,12 @@ watch(() => props.encounter?.presentation, async (packet, prior) => {
     const key = ++eventSeq.value
     const move = beat === swordReturn && featuredStep ? 'sword-return' : null
     const beatStep = move ? featuredStep : step
-    const prep = move ? Math.round(beatStep * SWORD_IMPACT) : windup
+    const melee = !reduced && quality !== 'low' && isMeleeBeat(beat, actor?.heroCombat?.id)
+    const prep = move || melee ? Math.round(beatStep * SWORD_IMPACT) : windup
     const hasWindup = prep > 0 && ['hit', 'cast', 'shield', 'heal'].includes(beat.kind)
     const startedAt = performance.now()
     const sword = move ? { startedAt, step: beatStep } : null
-    const frame = { key, beat, styleId, style, step: beatStep, reduced, move, sword }
+    const frame = { key, beat, styleId, style, step: beatStep, startedAt, reduced, move, sword, melee }
     if (!featured && isBossFight.value && actor && beat.skillName && ['hit', 'cast', 'shield', 'heal'].includes(beat.kind)) {
       spotlight.value = {
         isBoss: true, ts: Date.now(), casterId: actor.memberId, casterName: actor.name, portrait: actor.portrait,
@@ -667,7 +687,7 @@ watch(() => props.encounter?.presentation, async (packet, prior) => {
       if (token !== playback) return
     }
   }
-  syncHp(packet.hp)
+  syncPacket(packet.hp, packet.resources)
   shownIntent.value = packet.nextBossIntent
   if (beatFrame.value) beatFrame.value = { ...beatFrame.value, phase: 'rest', marks: [] }
   clearTransient()
@@ -678,7 +698,7 @@ function handleVisibility() {
   online.value = navigator.onLine
   if (!document.hidden && navigator.onLine !== false) return
   cancelPlayback()
-  syncHp(previousPacket?.hp)
+  syncPacket(previousPacket?.hp, previousPacket?.resources)
   shownIntent.value = previousPacket?.nextBossIntent
   entrance.value = false
 }
@@ -695,7 +715,7 @@ watch([() => props.encounter?.inProgress, playing], ([inProgress, busy]) => {
   if (!isBossFight.value || victory && playerStore.bossKillAnimation || document.hidden) return
   if (!victory && encounter.players.some(p => p.currentHealth > 0)) return
   resultCinematic.value = { show: true, type: victory ? 'victory' : 'defeat', key: sceneKey.value }
-  resultHideTimer = setTimeout(() => { resultCinematic.value.show = false }, 1400)
+  resultHideTimer = setTimeout(() => { resultCinematic.value.show = false }, motionDuration(1400))
 })
 
 function getMemberClasses(memberId) {
@@ -728,6 +748,7 @@ const topDownFx = computed(() => ({
   hurtLevel: hurtLevel.value,
   dodgeTarget: dodgeTarget.value,
   comboShadows: [...comboShadows],
+  resources: displayResources.value,
   status: {
     stunTarget: stunTarget.value,
     frozenTarget: frozenTarget.value,
@@ -860,12 +881,12 @@ onUnmounted(() => {
 /* 胜利：金色光晕底色 + 4 道金光斜射 */
 .result-cinematic-victory {
   background: radial-gradient(circle, rgba(255, 215, 0, 0.18) 0%, transparent 70%);
-  animation: rc-fade 1.8s ease-out forwards;
+  animation: rc-fade calc(1.8s * var(--motion-duration-scale)) ease-out forwards;
 }
 /* 败北：暗化 vignette（中心稍亮，四周暗角） */
 .result-cinematic-defeat {
   background: radial-gradient(circle, rgba(0, 0, 0, 0.2) 30%, rgba(0, 0, 0, 0.85) 100%);
-  animation: rc-fade 1.8s ease-out forwards;
+  animation: rc-fade calc(1.8s * var(--motion-duration-scale)) ease-out forwards;
 }
 @keyframes rc-fade {
   0% { opacity: 0; }
@@ -883,7 +904,7 @@ onUnmounted(() => {
   background: linear-gradient(to top, transparent, rgba(255, 215, 0, 0.9), transparent);
   transform-origin: bottom center;
   opacity: 0;
-  animation: rc-ray 1.5s ease-out forwards;
+  animation: rc-ray calc(1.5s * var(--motion-duration-scale)) ease-out forwards;
 }
 .r1 { transform: translate(-50%, -100%) rotate(45deg); animation-delay: 0s; }
 .r2 { transform: translate(-50%, -100%) rotate(135deg); animation-delay: 0.1s; }
@@ -903,7 +924,7 @@ onUnmounted(() => {
   letter-spacing: 12px;
   opacity: 0;
   transform: translateY(-80px) scale(2);
-  animation: rc-text-drop 1.6s cubic-bezier(0.18, 0.89, 0.32, 1.28) forwards;
+  animation: rc-text-drop calc(1.6s * var(--motion-duration-scale)) cubic-bezier(0.18, 0.89, 0.32, 1.28) forwards;
 }
 .result-cinematic-text.victory {
   color: #FFD700;
@@ -3309,7 +3330,7 @@ html.fx-medium .crit-slash-line, html.fx-medium .crit-flash-radial { will-change
   position: absolute; inset: 8% 4% auto auto; z-index: 17; pointer-events: none;
   display: grid; justify-items: end; padding: 5px 10px 5px 24px;
   color: #ffdbb8; background: linear-gradient(90deg, transparent, #321a20eb);
-  border-right: 2px solid #ef9779; animation: boss-arrival 980ms ease-out both;
+  border-right: 2px solid #ef9779; animation: boss-arrival calc(980ms * var(--motion-duration-scale)) ease-out both;
 }
 .boss-entrance span { font-size: 10px; letter-spacing: .24em; }
 .boss-entrance strong { font: bold clamp(15px, 3vw, 29px)/1.35 'STKaiti', 'KaiTi', serif; }
@@ -3322,7 +3343,7 @@ html.fx-medium .crit-slash-line, html.fx-medium .crit-flash-radial { will-change
 }
 .battle-stage .battle-field .fighter.evading .medallion,
 .battle-stage .battle-field :deep(.td-unit.evading .unit-art) {
-  animation: battle-evade min(var(--beat-ms), 250ms) ease-out;
+  animation: battle-evade min(var(--beat-ms), calc(250ms * var(--motion-duration-scale))) ease-out;
 }
 @keyframes battle-evade { 25% { translate: 0 -4px; opacity: .48; } 100% { translate: none; } }
 .quality-low :is(.boss-entrance, .result-cinematic *) { animation: none; opacity: 1; }
@@ -3349,6 +3370,9 @@ html.fx-medium .crit-slash-line, html.fx-medium .crit-flash-radial { will-change
 .boss-intent { display: flex; flex-wrap: wrap; gap: 5px 10px; align-items: baseline; padding: 6px 10px; font-size: 11px; color: #e5c5aa; background: #4a2e286e; border-left: 2px solid #d7a771; }
 .boss-intent.strike { color: #ffdbb7; background: #582d32ba; border-color: #f29178; }
 .boss-intent small { color: #ebbc9d; }
+.resource-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 12px; padding: 5px 4px 0; font-size: 10px; }
+.shield-key { color: #ffe1a2; }
+.spirit-key { color: #bceaff; }
 .battle-stage .enemy-side.pack-formation {
   --enemy-medal: clamp(37px, 16cqw, 108px);
   --enemy-medal-gap: clamp(4px, 1.8cqw, 9px);

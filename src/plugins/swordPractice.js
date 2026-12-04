@@ -1,18 +1,17 @@
 import { CombatEntity, CombatManager, CombatState } from './combat.js'
-import { battleImpact } from './battlePresentation.js'
+import { battleImpact, recordBattleEvent } from './battlePresentation.js'
+import { snapshotBattleResources } from './battleResources.js'
 import { getHeroArt } from './heroArt.js'
 import { createHeroCombat } from './heroCombat.js'
-import { createHeroRoster, getHeroCombatLoadout, syncHeroSkills } from './heroProgression.js'
+import { createHeroRoster, getHeroCombatLoadout } from './heroProgression.js'
 
 // Always use a level-one practice copy, regardless of the player's equipment or progress.
 export function createSwordPractice() {
   const member = createHeroRoster()[0]
   const shen = new CombatEntity(member.name, member.level, {
-    ...member.baseStats, dodgeResist: 1
+    ...member.baseStats, damage: member.baseStats.attack, dodgeResist: 1
   }, '元婴')
-  const loan = { ...member, heroProgression: { ...member.heroProgression, unlockedRealm: 1 } }
-  syncHeroSkills(loan, 0)
-  shen.heroCombat = getHeroCombatLoadout(loan)
+  shen.heroCombat = getHeroCombatLoadout(member)
   shen.memberId = member.id
   shen.role = member.role
   shen.portrait = getHeroArt(member, 'card')
@@ -36,8 +35,11 @@ export function createSwordPractice() {
   function step() {
     if (!encounter.inProgress) return encounter
     const startHp = snapshotHp()
+    const actors = [...players, ...enemies]
+    hero.restoreRoundSpirit()
+    const startResources = snapshotBattleResources(actors)
     const events = []
-    const impact = hit => events.push(battleImpact(hit))
+    const impact = hit => recordBattleEvent(events, actors, battleImpact(hit))
     hero.reportTo({ impact })
     hero.beginRound()
     const turn = combat.executeTurn(players, enemies, players, hero, impact)
@@ -47,6 +49,7 @@ export function createSwordPractice() {
       `${hit.attacker}施展「${hit.skillName}」，造成 ${Math.round(hit.hpLost)} 点伤害。`)
     encounter.presentation = {
       round: turn.round, startHp, hp: snapshotHp(), events,
+      startResources, resources: snapshotBattleResources(actors),
       finished: !encounter.inProgress, createdAt: performance.now()
     }
     return encounter

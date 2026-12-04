@@ -26,6 +26,7 @@
 <script setup>
 import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { isSwordMotionArt, sampleSwordSlash, swordProgress } from '../plugins/swordMotion.js'
+import { measureMeleeStop } from '../plugins/meleeMotion.js'
 
 const props = defineProps({ frame: Object, field: Object, view: String, quality: String })
 const points = shallowRef(null)
@@ -93,7 +94,17 @@ function measure() {
   })
   const targets = [...new Set(frame.beat.events.map(event => event.defenderId))]
     .map(id => ({ id, point: locate(id) })).filter(target => target.point)
-  points.value = { from: locate(frame.beat.attackerId), targets, marks }
+  const from = locate(frame.beat.attackerId)
+  const arena = frame.melee && field.querySelector('.td-arena')
+  const approach = arena && measureMeleeStop(arena, frame.beat)
+  if (from && approach) {
+    const origin = approach.attacker.getBoundingClientRect()
+    const art = approach.attacker.querySelector('.unit-art')
+    const size = Math.min(art.offsetWidth, art.offsetHeight)
+    from.release = { x: origin.x - bounds.left + approach.dx + .12 * size,
+      y: origin.y - bounds.top + approach.dy - .61 * size }
+  }
+  points.value = { from, targets, marks }
 }
 
 watch(() => [props.frame, props.view], measure, { flush: 'post', immediate: true })
@@ -115,7 +126,7 @@ onUnmounted(() => observer?.disconnect())
 .travel-trail { fill: none; stroke: var(--ink); stroke-linecap: round; stroke-width: 2; stroke-dasharray: 9 6; opacity: .6; }
 .sword-ribbon { fill: var(--ink); }
 .sword-edge { fill: none; stroke: #e0f8ff; stroke-width: 2.6; }
-.impact-glyph { position: absolute; width: clamp(36px, 12%, 112px); aspect-ratio: 1; translate: -50% -50%; animation: seal-burst 310ms ease-out both; color: var(--ink); }
+.impact-glyph { position: absolute; width: clamp(36px, 12%, 112px); aspect-ratio: 1; translate: -50% -50%; animation: seal-burst calc(310ms * var(--motion-duration-scale, 1)) ease-out both; color: var(--ink); }
 .glyph-ring, .glyph-stroke, .glyph-sparks { position: absolute; inset: 0; display: block; }
 .glyph-ring { border-radius: 50%; border: 1px solid currentColor; box-shadow: 0 0 15px color-mix(in srgb, currentColor 35%, transparent); }
 .glyph-stroke { inset: 45% -12%; background: linear-gradient(90deg, transparent, currentColor 30%, #f8f2df 64%, transparent); clip-path: polygon(0 100%, 72% 0, 100% 15%, 35% 94%); rotate: -29deg; }
@@ -140,6 +151,7 @@ onUnmounted(() => observer?.disconnect())
 .glyph-sparks { inset: -20%; background: conic-gradient(from 20deg, transparent 0 11%, currentColor 12%, transparent 13% 37%, currentColor 38%, transparent 39% 66%, currentColor 67%, transparent 68% 89%, currentColor 90%, transparent 91%); mask-image: radial-gradient(circle, transparent 49%, #000 51%, transparent 65%); opacity: .65; }
 .impact-number { position: absolute; translate: -50% calc(-50% - var(--offset)); display: flex; align-items: baseline; gap: 4px; color: #fff3db; white-space: nowrap; font: 800 clamp(15px, 3.4vw, 29px)/1.05 system-ui, sans-serif; font-variant-numeric: tabular-nums; text-shadow: 0 2px 3px #080c12, 0 0 8px #080c12, 1px 1px #080c12, -1px -1px #080c12; animation: number-rise 320ms ease-out both; }
 .impact-number small { font-size: .53em; letter-spacing: .06em; }
+.impact-number { animation-duration: calc(320ms * var(--motion-duration-scale, 1)); }
 .impact-number.crit { color: #ffcc78; font-size: clamp(21px, 4.2vw, 38px); }
 .impact-number.heal { color: #9ef0b9; }
 .impact-number.shield { color: #a9d9ff; }

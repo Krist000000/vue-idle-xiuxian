@@ -3,6 +3,7 @@
        仅呈现层：战斗结算仍由 BattleStage / useIdleSystem 驱动 -->
   <div
     class="td-arena"
+    ref="arena"
     :class="{ 'is-boss': encounter.enemy?.tier === 'boss', 'is-finished': encounter.inProgress === false, 'has-pack': enemyActors.length > 1 }"
     :style="{ '--enemy-accent': enemyAccent }"
   >
@@ -45,6 +46,7 @@
           <div class="ally-nameplate">
             <span class="unit-name" :title="m.name">{{ m.name }}</span>
             <span class="unit-hp">{{ formatNumber(Math.round(displayHp(m))) }}/{{ formatNumber(maxHp(m)) }}</span>
+            <BattleResourceBars :actor-name="m.name" :max-hp="maxHp(m)" :resources="fx.resources?.[m.memberId]" />
             <span v-if="statusesOf(m).length" class="ally-status">
               <span v-for="s in statusesOf(m)" :key="s.key" class="status-chip" :class="s.key">{{ s.icon }}</span>
             </span>
@@ -65,7 +67,7 @@
                <span v-else>{{ (m.name || '?')[0] }}</span>
              </div>
              <HeroMotionLayer v-if="canAnimate(m)" :key="`idle-${allySprites[m.memberId]}`"
-               :idle-src="dynamicPortrait ? motionProfiles[m.memberId] : undefined" :action-src="swordAtlas(allySprites[m.memberId])"
+                :idle-profile="dynamicPortrait ? motionProfiles[m.memberId] : undefined" :action-src="swordAtlas(allySprites[m.memberId])"
                :paused="motionPaused || displayHp(m) <= 0" :phase-offset="mi * 1.4" bottom
                :action="swordAction(m)"
                @ready="motionReady[m.memberId] = $event ? allySprites[m.memberId] : null" />
@@ -94,6 +96,7 @@
             <span class="enemy-tier" :class="'tier-' + actor.entity.tier">{{ actor.entity.tier === 'elite' ? '精英' : packLabels[actor.entity.packRole] || tierText }}</span>
             <span class="unit-name" :title="actor.entity.name">{{ actor.entity.name }}</span>
             <span class="unit-hp">{{ formatNumber(Math.round(actor.hp)) }}/{{ formatNumber(actor.max) }}</span>
+            <BattleResourceBars :actor-name="actor.entity.name" :max-hp="actor.max" :resources="fx.resources?.[actor.id]" />
           </div>
 
           <div class="unit-art enemy-art">
@@ -136,10 +139,12 @@
 </template>
 
 <script setup>
-import { computed, reactive } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import BattleGroundRing from './BattleGroundRing.vue'
+import BattleResourceBars from './BattleResourceBars.vue'
 import HeroMotionLayer from './HeroMotionLayer.vue'
 import { getHeroMotionProfile } from '../plugins/heroMotion.js'
+import { measureMeleeStop, meleeKeyframes } from '../plugins/meleeMotion.js'
 import { isSwordMotionArt, swordAtlas } from '../plugins/swordMotion.js'
 import { formatNumber } from '../utils/formatNumber.js'
 import cutouts from '../data/battle-cutouts.json'
@@ -159,7 +164,38 @@ const props = defineProps({
 
 const failed = reactive({})
 const motionReady = reactive({})
+const arena = ref(null)
 const packLabels = { front: '前卫', flank: '侧袭', rear: '后阵' }
+const meleeFrame = computed(() => {
+  const frame = props.frame
+  return frame?.melee && frame.phase !== 'rest' && !props.motionPaused && props.quality !== 'low' ? frame : null
+})
+
+watch([arena, () => meleeFrame.value?.key], ([stage, key], _, cleanup) => {
+  if (!stage || key == null) return
+  const frame = meleeFrame.value
+  const preference = window.matchMedia('(prefers-reduced-motion: reduce)')
+  let animation
+  function play() {
+    animation?.cancel()
+    if (preference.matches || performance.now() >= frame.startedAt + frame.step) return
+    const move = measureMeleeStop(stage, frame.beat)
+    if (!move) return
+    const sprite = move.attacker.querySelector('.unit-scale')
+    if (!sprite?.animate) return
+    animation = sprite.animate(meleeKeyframes(move.dx, move.dy, Boolean(frame.sword)), frame.step)
+    animation.startTime = frame.startedAt
+  }
+  play()
+  const resize = new ResizeObserver(play)
+  resize.observe(stage)
+  preference.addEventListener('change', play)
+  cleanup(() => {
+    resize.disconnect()
+    preference.removeEventListener('change', play)
+    animation?.cancel()
+  })
+}, { flush: 'post' })
 
 function swordAction(member) {
   const frame = props.frame
@@ -255,6 +291,7 @@ function statusesOf(m) {
 
 function unitState(m) {
   const st = []
+  if (meleeFrame.value?.beat.attackerId === m.memberId) st.push('is-melee')
   if (props.fx?.activeAttacker === m.memberId) st.push('attacking')
   if (props.fx?.dodgeTarget === m.memberId) st.push('evading')
   if (props.fx?.activeDefender === 'member-' + m.memberId) st.push('hurt', 'hurt-' + (props.fx?.hurtLevel || 'mild'))
@@ -276,7 +313,8 @@ function enemyState(actor) {
 /* ============ 舞台 ============ */
 .td-arena {
   position: relative;
-  height: clamp(300px, 58vw, 420px);
+  /* Leave room below the front row for the nameplate and both resource lines. */
+  height: clamp(350px, 58vw, 420px);
   margin: 0 auto;
   max-width: 1000px;
   container-type: inline-size;
@@ -501,6 +539,8 @@ function enemyState(actor) {
   --art-h: clamp(48px, 15cqw, 92px);
 }
 
+.td-unit.member.is-melee { z-index: 7; }
+
 /* 敌方巨影 */
 .td-unit.enemy {
   left: 75%;
@@ -583,6 +623,8 @@ function enemyState(actor) {
 
 .ally-nameplate .unit-name { color: #eef2df; }
 .ally-nameplate .unit-hp { color: #a4c1b8; }
+.ally-nameplate, .unit-nameplate { --resource-width: clamp(52px, 21cqw, 104px); }
+.ally-nameplate :deep(.battle-resource-bars), .unit-nameplate :deep(.battle-resource-bars) { max-width: none; }
 
 .ally-status {
   position: absolute;
@@ -749,19 +791,19 @@ function enemyState(actor) {
 }
 
 .td-unit.hurt .unit-hitflash {
-  animation: hitFlash 0.34s ease-out;
+  animation: hitFlash calc(.34s * var(--motion-duration-scale, 1)) ease-out;
 }
 
 .td-unit.hurt .unit-art {
-  animation: unitHurt 0.34s ease-out;
+  animation: unitHurt calc(.34s * var(--motion-duration-scale, 1)) ease-out;
 }
 
 .td-unit.attacking .unit-art {
-  animation: lungeRight 0.42s cubic-bezier(0.2, 0.9, 0.2, 1);
+  animation: lungeRight calc(.42s * var(--motion-duration-scale, 1)) cubic-bezier(0.2, 0.9, 0.2, 1);
 }
 
 .td-unit.enemy.attacking .unit-art {
-  animation: lungeLeft 0.44s cubic-bezier(0.2, 0.9, 0.2, 1);
+  animation: lungeLeft calc(.44s * var(--motion-duration-scale, 1)) cubic-bezier(0.2, 0.9, 0.2, 1);
 }
 
 .td-unit.is-dead .unit-art {
@@ -876,7 +918,7 @@ function enemyState(actor) {
   left: 52%;
   top: 38%;
   transform: rotate(38deg) scale(0.7);
-  animation: slashSweep 0.34s ease-out forwards;
+  animation: slashSweep calc(.34s * var(--motion-duration-scale, 1)) ease-out forwards;
 }
 
 .td-slash.from-enemy {
@@ -884,7 +926,7 @@ function enemyState(actor) {
   top: 42%;
   transform: rotate(200deg) scale(0.7);
   border-top-color: rgba(255, 190, 180, 0.85);
-  animation: slashSweep 0.34s ease-out forwards;
+  animation: slashSweep calc(.34s * var(--motion-duration-scale, 1)) ease-out forwards;
 }
 
 /* 灵宠助战灵光 */

@@ -17,7 +17,9 @@ import { getHeroCombatLoadout } from '../plugins/heroProgression'
 import { heroGear } from '../plugins/heroGear'
 import { getHeroBoss, heroBosses } from '../plugins/heroBosses'
 import { createHeroCombat } from '../plugins/heroCombat'
-import { battleImpact, battleSupport } from '../plugins/battlePresentation'
+import { battleImpact, battleSupport, recordBattleEvent } from '../plugins/battlePresentation'
+import { getCombatShield, initBattleSpirit, snapshotBattleResources } from '../plugins/battleResources.js'
+import { motionDuration } from '../plugins/motionSpeed.js'
 import { getInitialSkills, deduplicateSkills, getSkillSchoolByCharacter, getSkillsForBreakthrough } from '../plugins/skills'
 import { getMonsterAvatarSync } from '../plugins/monsters'
 import { getIconUrl } from '../plugins/icons'
@@ -579,11 +581,11 @@ const activePillBuffList = computed(() => {
 // 在线每场遭遇间隔：5 秒
 const ENCOUNTER_INTERVAL = 5000
 // 战斗节拍按遭遇类型固定；特效档位不能影响限时挑战能打几轮。
-const IDLE_ROUND_INTERVAL = 2000
-const IDLE_BOSS_ROUND_INTERVAL = 2800
+const IDLE_ROUND_INTERVAL = motionDuration(2000)
+const IDLE_BOSS_ROUND_INTERVAL = motionDuration(2800)
 // BOSS 挑战每回合间隔：3 玩家 × 1秒 + 怪物 1秒 = 4 秒/回合，降低手机运算负担
 // 原硬编码 750ms 在高 HP BOSS（无法秒杀）场景下回合极快，导致移动端 CPU 负担过重
-const BOSS_ROUND_INTERVAL = 4000
+const BOSS_ROUND_INTERVAL = motionDuration(4000)
 
 let _store = null
 function store() {
@@ -2144,7 +2146,7 @@ async function runBossChallenge(zoneId, bossId, count) {
     addLog('header', `⚔️ 第 ${i + 1}/${count} 场 BOSS 挑战：${boss.name}！`)
     idleCombatLog.value.push(`—— 第 ${i + 1} 场 BOSS 挑战 · ${boss.name} ——`)
 
-    // 推进战斗（逐回合，每回合间隔 750ms 让 BattleStage 实时反馈）
+    // 逐回合推进，让 BattleStage 播放完整动作。
     let roundResult = { finished: false }
     let roundsExecuted = 0
     let combatLogSynced = currentEncounter.value.combatLog.length
@@ -2168,7 +2170,6 @@ async function runBossChallenge(zoneId, bossId, count) {
         currentIdleEnemy.value.dead = liveHP <= 0
       }
       // 后台时跳过动画延迟，避免 setTimeout 被节流导致战斗耗时数分钟卡死挂机
-      // 每回合 4s（3玩家×1s+怪物1s）：降低高 HP BOSS 战时手机运算负担
       if (!document.hidden) await new Promise(resolve => setTimeout(resolve, BOSS_ROUND_INTERVAL))
     }
 
@@ -2503,7 +2504,6 @@ async function runCharacterBossChallenge(characterId, count) {
         currentIdleEnemy.value.dead = liveHP <= 0
       }
       // 后台时跳过动画延迟，避免 setTimeout 被节流导致战斗耗时数分钟卡死挂机
-      // 每回合 4s（3玩家×1s+怪物1s）：降低高 HP BOSS 战时手机运算负担
       if (!document.hidden) await new Promise(resolve => setTimeout(resolve, BOSS_ROUND_INTERVAL))
     }
 
@@ -3279,6 +3279,7 @@ function createMemberCombatEntity(member) {
   const stats = buildMemberCombatStats(member)
   const entity = new CombatEntity(member.name, member.level, stats, member.schoolName)
   entity.heroCombat = getHeroCombatLoadout(member)
+  initBattleSpirit(entity)
   entity.memberId = member.id
   entity.role = member.role || 'vanguard'
   entity.portrait = getHeroArt(member, 'card')
@@ -3527,15 +3528,21 @@ async function executeRound(effectiveZone, { animate = true } = {}) {
   if (boss) boss.bossIntent = encounter.nextBossIntent || bossIntent(encounter.round, boss)
   const roundLog = []
   const events = animate ? [] : null
-  const snapshotHp = () => Object.fromEntries([...players, ...enemies].map(actor => [actor.memberId ?? 'enemy', actor.currentHealth]))
+  const actors = [...players, ...enemies]
+  const hasHeroes = players.some(player => player.heroCombat)
+  const heroContext = hasHeroes ? (encounter.heroContext ||= createHeroCombat(players, enemies)) : null
+  heroContext?.restoreRoundSpirit()
+  const startResources = events && snapshotBattleResources(actors)
+  const snapshotHp = () => Object.fromEntries(actors.map(actor => [actor.memberId ?? 'enemy', actor.currentHealth]))
   const startHp = events && snapshotHp()
-  const recordImpact = events ? hit => events.push(battleImpact(hit)) : undefined
+  const recordEvent = events ? event => recordBattleEvent(events, actors, event) : undefined
+  const recordImpact = events ? hit => recordEvent(battleImpact(hit)) : undefined
   const recordSupport = (kind, source, target, amount, skillName) => {
-    if (events && amount > 0) events.push(battleSupport(kind, source, target, amount, skillName))
+    if (events && amount > 0) recordEvent(battleSupport(kind, source, target, amount, skillName))
   }
   const recordDot = target => {
     const amount = target.tickDebuffs()
-    if (amount > 0 && events) events.push({ ...battleSupport('dot', target, target), hpLost: amount, skillName: '持续伤害' })
+    if (amount > 0 && events) recordEvent({ ...battleSupport('dot', target, target), hpLost: amount, skillName: '持续伤害' })
     return amount
   }
   const applyBuffs = actor => actor.applyBuffs(events ? amount => recordSupport('heal', actor, actor, amount, '持续恢复') : undefined)
@@ -3565,7 +3572,6 @@ async function executeRound(effectiveZone, { animate = true } = {}) {
     }
   }
 
-  const hasHeroes = players.some(player => player.heroCombat)
   // 五主角的持续状态每轮只在回合末扣一次；遗留阵容保留原有结算口径。
   for (const p of players) {
     if (p.currentHealth > 0) {
@@ -3583,7 +3589,6 @@ async function executeRound(effectiveZone, { animate = true } = {}) {
   const attackingPlayers = []
   const s = store()
   let castStart = 0
-  const heroContext = hasHeroes ? (encounter.heroContext ||= createHeroCombat(players, enemies)) : null
   if (heroContext) heroContext.reportTo({
     heal: (source, target, amount) => {
       if (amount > 0) {
@@ -3592,7 +3597,7 @@ async function executeRound(effectiveZone, { animate = true } = {}) {
         recordSupport('heal', source, target, amount)
       }
     },
-    shield: events ? (source, target, amount) => recordSupport('shield', source, target, amount) : undefined,
+    shield: events ? (source, target, amount, skillName) => recordSupport('shield', source, target, amount, skillName) : undefined,
     impact: recordImpact,
     startCast: events ? () => { castStart = events.length } : undefined,
     cast: (player, skill, support, target) => {
@@ -3600,7 +3605,7 @@ async function executeRound(effectiveZone, { animate = true } = {}) {
       if (!support || !events) return
       const effects = events.slice(castStart).filter(event => event.attackerId === player.memberId)
       if (effects.length) effects.forEach(event => { event.skillName = skill.name })
-      else events.push(battleSupport('cast', player, target, 0, skill.name))
+      else recordEvent(battleSupport('cast', player, target, 0, skill.name))
     }
   })
   const heroResults = heroContext?.beginRound() || []
@@ -3616,7 +3621,7 @@ async function executeRound(effectiveZone, { animate = true } = {}) {
     ms.hp = Math.max(0, Math.round(p.currentHealth))
     const active = p.buffs.filter(b => b.duration > 0)
     // 修复 BUG A：护盾必须同时满足 value > 0，否则耗尽/0 值护盾会让 AI 误判"已有盾"而跳过补盾
-    ms.hasShield = active.some(b => b.type === 'shield' && (b.value === undefined || b.value > 0))
+    ms.hasShield = getCombatShield(p) > 0
     const buffMap = {}
     for (const b of active) {
       if (b.type && b.type.endsWith('_up')) buffMap[b.type] = true
@@ -3686,16 +3691,16 @@ async function executeRound(effectiveZone, { animate = true } = {}) {
         targetEntity.addBuff({ type: action.buffType, value: action.value, duration: action.duration, source: p.name })
         roundLog.push(`✨ ${p.name}施展${action.skillName || '增益'}，${targetEntity.name}获得${action.buffType}（持续${action.duration}回合）`)
       }
-      events?.push(battleSupport('cast', p, players.find(pl => pl.memberId === action.target?.memberId) || p, 0, action.skillName))
+      recordEvent?.(battleSupport('cast', p, players.find(pl => pl.memberId === action.target?.memberId) || p, 0, action.skillName))
     } else if (action.type === 'defend') {
       const targetEntity = players.find(pl => pl.memberId === action.target?.memberId) || p
       targetEntity.addBuff({ type: 'defense_up', value: action.value, duration: action.duration, source: p.name })
-      events?.push(battleSupport('cast', p, targetEntity, 0, action.skillName))
+      recordEvent?.(battleSupport('cast', p, targetEntity, 0, action.skillName))
       roundLog.push(`🛡️ ${p.name}施展${action.skillName || '防御'}，为${targetEntity.name}展开防御姿态，防御提升`)
     } else if (action.type === 'debuff') {
       // 减益技能：给敌人施加属性降低效果
       enemy.addBuff({ type: action.statDebuff, value: action.value, duration: action.duration, source: p.name })
-      events?.push(battleSupport('cast', p, enemy, 0, action.skillName))
+      recordEvent?.(battleSupport('cast', p, enemy, 0, action.skillName))
       const debuffNameMap = { attack_down: '攻击', defense_down: '防御', speed_down: '速度', critRate_down: '暴击率', dodgeRate_down: '闪避率' }
       const debuffName = debuffNameMap[action.statDebuff] || action.statDebuff.replace('_down', '')
       roundLog.push(`💀 ${p.name}施展${action.skillName || '减益'}，敌人${debuffName}降低（持续${action.duration}回合）`)
@@ -3712,7 +3717,7 @@ async function executeRound(effectiveZone, { animate = true } = {}) {
           enemy.addBuff({ type: 'stun', value: 0, duration: action.duration, source: p.name })
           roundLog.push(`🔮 ${p.name}施展${action.skillName || '控制'}，敌人被控制（持续${action.duration}回合）`)
         }
-        events?.push({ ...battleSupport('cast', p, enemy, 0, action.skillName), isStun: !action.isConfusion || action.isStun })
+        recordEvent?.({ ...battleSupport('cast', p, enemy, 0, action.skillName), isStun: !action.isConfusion || action.isStun })
       } else {
         roundLog.push(`🔮 ${p.name}施展${action.skillName || '控制'}，但被敌人抵抗了`)
       }
@@ -3915,6 +3920,8 @@ async function executeRound(effectiveZone, { animate = true } = {}) {
       events,
       startHp,
       hp: snapshotHp(),
+      startResources,
+      resources: snapshotBattleResources(actors),
       finished: battleStatus.over,
       nextBossIntent: encounter.nextBossIntent
     }
@@ -4211,7 +4218,7 @@ async function runIdleEncounter() {
       // 修复：generateZoneEnemy 在普通遭遇中也有概率生成 BOSS，旧逻辑只检测 bossSpawned.value，
       // 导致大量随机 BOSS 击杀时立绘不弹出。
       const isBossEnemy = bossSpawned.value || enemy?.tier === 'boss'
-      finalBeatDelay = isBossEnemy ? 1510 : 760
+      finalBeatDelay = motionDuration(isBossEnemy ? 1510 : 760)
       if (isBossEnemy && victory) {
         bossDefeated.value = true
         // 发出击杀事件：触发立绘突入动画（由 BossKillCinematic watch bossKillEvent）
