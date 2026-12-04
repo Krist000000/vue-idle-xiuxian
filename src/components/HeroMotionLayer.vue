@@ -49,8 +49,14 @@ function draw(time) {
     : sheet ? Math.floor((idleElapsed + props.phaseOffset * 1000) / 180) % (profile.frames || 24)
     : Math.floor((idleElapsed + props.phaseOffset * 1000) / idleFrameMs)
   if (atlas !== lastImage || index !== lastIndex) {
+    const seconds = (idleElapsed + props.phaseOffset * 1000) / 1000
+    const pose = sheet ? {
+      rotate: 0.024 * Math.sin(seconds * 2 * Math.PI / 5.4),
+      shear: 0.009 * Math.sin(seconds * 2 * Math.PI / 6.8 + 1.1),
+      scale: 1 + 0.008 * Math.sin(seconds * 2 * Math.PI / 4.2)
+    } : null
     if (props.action) drawHeroSprite(context, atlas, index, 6, 3, props.bottom)
-    else if (sheet) drawHeroSprite(context, atlas, index, profile.columns || 6, profile.rows || 4, props.bottom)
+    else if (sheet) drawHeroSprite(context, atlas, index, profile.columns || 6, profile.rows || 4, props.bottom, pose)
     else drawHeroIdle(context, atlas, profile.layers, idleElapsed / 1000, props.bottom)
     lastImage = atlas
     lastIndex = index

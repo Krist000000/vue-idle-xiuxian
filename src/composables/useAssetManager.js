@@ -163,7 +163,7 @@ async function collectResourceUrls() {
     urls.push(m)
   }
   // 2. 背景图 + favicon
-  urls.push('./assets/bg/main_bg.png')
+  urls.push('./assets/bg/main_bg.webp')
   urls.push('./favicon.ico')
   // 2.1 特效清单（fx-manifest.json 由 vite 构建后生成，含 pixi-fx chunk URL）
   //     清单本身也加入预载，下次读取零网络

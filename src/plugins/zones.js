@@ -60,7 +60,7 @@ export const zones = [
     minLevel: 1,
     spiritCost: 50,
     rewardMultiplier: 1.0,
-    image: ZONE_IMG_BASE + 'zone_forest_edge.png',
+    image: ZONE_IMG_BASE + 'zone_forest_edge.webp',
     monsters: ['野猪精', '山匪', '野狼'],
     bosses: [
       {
@@ -108,7 +108,7 @@ export const zones = [
     minLevel: 1,
     spiritCost: 50,
     rewardMultiplier: 1.5,
-    image: ZONE_IMG_BASE + 'zone_misty_valley.png',
+    image: ZONE_IMG_BASE + 'zone_misty_valley.webp',
     monsters: ['猛虎', '骷髅兵', '毒蛇'],
     bosses: [
       {
@@ -156,7 +156,7 @@ export const zones = [
     minLevel: 1,
     spiritCost: 50,
     rewardMultiplier: 2.0,
-    image: ZONE_IMG_BASE + 'zone_phoenix_cave.png',
+    image: ZONE_IMG_BASE + 'zone_phoenix_cave.webp',
     monsters: ['妖狼', '毒蛇', '焰魔'],
     bosses: [
       {
@@ -205,7 +205,7 @@ export const zones = [
     minLevel: 1,
     spiritCost: 50,
     rewardMultiplier: 3.0,
-    image: ZONE_IMG_BASE + 'zone_dragon_abyss.png',
+    image: ZONE_IMG_BASE + 'zone_dragon_abyss.webp',
     monsters: ['僵尸王', '血魔', '深渊蛟龙'],
     bosses: [
       {
@@ -254,7 +254,7 @@ export const zones = [
     minLevel: 1,
     spiritCost: 50,
     rewardMultiplier: 4.0,
-    image: ZONE_IMG_BASE + 'zone_ghost_wasteland.png',
+    image: ZONE_IMG_BASE + 'zone_ghost_wasteland.webp',
     monsters: ['噬魂鬼', '血魔'],
     bosses: [
       {
@@ -303,7 +303,7 @@ export const zones = [
     minLevel: 1,
     spiritCost: 50,
     rewardMultiplier: 5.0,
-    image: ZONE_IMG_BASE + 'zone_ice_palace.png',
+    image: ZONE_IMG_BASE + 'zone_ice_palace.webp',
     monsters: ['远古妖龙', '寒冰幽魂', '雪女'],
     bosses: [
       {
@@ -366,7 +366,7 @@ export const zones = [
     minLevel: 1,
     spiritCost: 50,
     rewardMultiplier: 7.0,
-    image: ZONE_IMG_BASE + 'zone_immortal_ruins.png',
+    image: ZONE_IMG_BASE + 'zone_immortal_ruins.webp',
     monsters: ['远古妖龙', '仙灵剑修', '堕仙残魂'],
     bosses: [
       {
@@ -429,7 +429,7 @@ export const zones = [
     minLevel: 1,
     spiritCost: 50,
     rewardMultiplier: 10.0,
-    image: ZONE_IMG_BASE + 'zone_chaos_realm.png',
+    image: ZONE_IMG_BASE + 'zone_chaos_realm.webp',
     monsters: ['远古妖龙', '混沌兽', '虚空魔灵'],
     bosses: [
       {

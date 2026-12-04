@@ -44,3 +44,7 @@ android-signing/
 # Capacitor 原生工程（在本机用 Android Studio 打开构建 APK）
 android/
 ios/
+
+.tools/
+.atlas-check.mjs
+.frame-diff.mjs

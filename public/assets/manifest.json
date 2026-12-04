@@ -1,7 +1,8 @@
 {
-  "_version": "v_assets_1796359754937",
+  "_version": "v_assets_1796365526653",
   "files": [
     "bg/main_bg.png",
+    "bg/main_bg.webp",
     "icons/reward_eq_artifact.png",
     "icons/reward_eq_belt.png",
     "icons/reward_eq_body.png",
@@ -31,13 +32,13 @@
     "icons/reward_rar_rare.png",
     "icons/reward_rar_spiritual.png",
     "icons/reward_rar_uncommon.png",
-    "zones/zone_chaos_realm.png",
-    "zones/zone_dragon_abyss.png",
-    "zones/zone_forest_edge.png",
-    "zones/zone_ghost_wasteland.png",
-    "zones/zone_ice_palace.png",
-    "zones/zone_immortal_ruins.png",
-    "zones/zone_misty_valley.png",
-    "zones/zone_phoenix_cave.png"
+    "zones/zone_chaos_realm.webp",
+    "zones/zone_dragon_abyss.webp",
+    "zones/zone_forest_edge.webp",
+    "zones/zone_ghost_wasteland.webp",
+    "zones/zone_ice_palace.webp",
+    "zones/zone_immortal_ruins.webp",
+    "zones/zone_misty_valley.webp",
+    "zones/zone_phoenix_cave.webp"
   ]
 }
