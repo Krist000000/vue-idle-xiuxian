@@ -32,8 +32,19 @@ function setReady(value) {
   emit('ready', value)
 }
 
+// IntersectionObserver 在部分容器（弹窗/teleport/过渡动画）里首帧不回报可见性，
+// 这里用几何位置兜底，避免画布一直停在 visibility:hidden 而看不到动态。
+function onScreen() {
+  const node = canvas.value
+  if (!node) return false
+  const rect = node.getBoundingClientRect()
+  return rect.width > 0 && rect.height > 0 &&
+    rect.bottom > 0 && rect.right > 0 &&
+    rect.top < window.innerHeight && rect.left < window.innerWidth
+}
+
 function canDraw() {
-  return context && visible && !document.hidden && !props.paused && !reduced.matches &&
+  return context && (visible || onScreen()) && !document.hidden && !props.paused && !reduced.matches &&
     (props.action ? actionAtlas : idleAtlas)
 }
 
@@ -90,22 +101,32 @@ function measure() {
   reconcile()
 }
 
-watch(() => [props.idleProfile?.src, props.actionSrc], ([idleSrc, actionSrc], _, cleanup) => {
+// 分两条 watch，分别盯字符串 src：避免 idleProfile 是新对象导致 watch 反复重跑、把已加载的图集清空
+function loadAtlas(src, onDone) {
+  if (!src) return () => {}
   let valid = true
-  idleAtlas = actionAtlas = undefined
-  for (const [src, isAction] of [[idleSrc, false], [actionSrc, true]]) {
-    if (!src) continue
-    const image = new Image()
-    image.onload = () => {
-      if (!valid) return
-      if (isAction) actionAtlas = image
-      else idleAtlas = image
-      reconcile()
-    }
-    image.src = src
-  }
-  reconcile()
-  cleanup(() => { valid = false })
+  const image = new Image()
+  image.onload = () => { if (valid) onDone(image) }
+  image.src = src
+  return () => { valid = false }
+}
+
+watch(() => props.idleProfile?.src, (src, _, cleanup) => {
+  idleAtlas = undefined
+  cleanup(loadAtlas(src, image => {
+    idleAtlas = image
+    lastImage = null
+    reconcile()
+  }))
+}, { immediate: true })
+
+watch(() => props.actionSrc, (src, _, cleanup) => {
+  actionAtlas = undefined
+  cleanup(loadAtlas(src, image => {
+    actionAtlas = image
+    lastImage = null
+    reconcile()
+  }))
 }, { immediate: true })
 
 watch(() => [props.paused, props.action], (_, [wasPaused, lastAction]) => {
