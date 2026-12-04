@@ -430,6 +430,8 @@ const BreakthroughEffect = defineAsyncComponent(() => import('./components/Break
 
     updateLoading('正在加载角色定义...', 40)
     await nextTick()
+    // 挂机系统为 280KB 单体模块，提前并行拉取/解析（不阻塞角色定义），到 80% 时只等结果
+    const idleModulePromise = import('./composables/useIdleSystem')
     await initCharacterDefs()
 
     // 立绘资源已改为完全后台加载（loadSharedPortraits 内部 fetch 不阻塞）
@@ -441,8 +443,8 @@ const BreakthroughEffect = defineAsyncComponent(() => import('./components/Break
 
     updateLoading('正在初始化挂机系统...', 80)
     await nextTick()
-    // useIdleSystem 为 280KB 单体模块，首屏不静态引入；进入游戏时才动态加载并初始化
-    const { initIdle } = await import('./composables/useIdleSystem')
+    // 复用 40% 处已发起的动态导入，避免整段等待串行叠加
+    const { initIdle } = await idleModulePromise
     initIdle()
 
     updateLoading('正在进入游戏...', 95)

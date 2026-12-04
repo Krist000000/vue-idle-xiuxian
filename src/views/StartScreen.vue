@@ -229,6 +229,12 @@
         </div>
       </div>
     </div>
+
+    <!-- 进入游戏过渡：确认后立即给出反馈，避免等待宗门页渲染时误以为点击无效 -->
+    <div v-if="enteringGame" class="enter-overlay">
+      <div class="enter-spinner"></div>
+      <div class="enter-text">{{ enteringText }}</div>
+    </div>
   </div>
 </template>
 
@@ -249,6 +255,8 @@ const dialog = useDialog()
 
 const showLoadMenu = ref(false)
 const showCloudMenu = ref(false)
+const enteringGame = ref(false)
+const enteringText = ref('正在开辟识海…')
 const saveSlots = ref([])
 const loginForm = ref({ username: '', password: '' })
 const loginMode = ref('login')
@@ -272,6 +280,8 @@ const startNewGame = async () => {
       positiveText: '确定开始',
       negativeText: '取消',
       onPositiveClick: async () => {
+        enteringGame.value = true
+        enteringText.value = '正在开辟识海…'
         try {
           await playerStore.clearData()
           playerStore.$reset()
@@ -279,6 +289,7 @@ const startNewGame = async () => {
           await playerStore.saveData()
         } catch (e) {
           console.error('初始化新游戏失败:', e)
+          enteringGame.value = false
           message.error('初始化失败: ' + (e.message || e))
           return false // 阻止对话框关闭，让用户看到错误
         }
@@ -286,7 +297,12 @@ const startNewGame = async () => {
         if (auth.isLoggedIn && !auth.devMode) {
           playerStore.syncToCloud().catch(e => console.warn('云同步失败:', e))
         }
-        router.push('/cultivation')
+        enteringText.value = '正在进入宗门…'
+        try {
+          await router.push('/cultivation')
+        } finally {
+          enteringGame.value = false
+        }
       }
     })
   } catch (error) {
@@ -295,10 +311,13 @@ const startNewGame = async () => {
 }
 
 const loadGame = async (slot) => {
+  enteringGame.value = true
+  enteringText.value = '正在读取存档…'
   try {
     await playerStore.loadFromSlot(slot)
   } catch (error) {
     console.error('加载存档失败:', error)
+    enteringGame.value = false
     message.error('加载存档失败: ' + (error.message || error))
     return
   }
@@ -306,7 +325,12 @@ const loadGame = async (slot) => {
   if (auth.isLoggedIn && !auth.devMode) {
     playerStore.syncToCloud().catch(e => console.warn('云同步失败:', e))
   }
-  router.push('/cultivation')
+  enteringText.value = '正在进入宗门…'
+  try {
+    await router.push('/cultivation')
+  } finally {
+    enteringGame.value = false
+  }
 }
 
 const deleteSlot = async (slot) => {
@@ -548,12 +572,22 @@ const enterDevMode = async () => {
     return
   }
   message.success('已进入本地试玩，正在进入游戏...')
-  router.push('/cultivation')
+  enteringGame.value = true
+  enteringText.value = '正在进入宗门…'
+  try {
+    await router.push('/cultivation')
+  } finally {
+    enteringGame.value = false
+  }
 }
 
 onMounted(() => {
   loadTheme()
   loadSlots()
+  // 预热进入游戏后的首个页面 chunk：用户停在开始页这段时间里完成分包解析与编译，
+  // 避免点「新的开始」后卡在路由懒加载上（本地 dev 首次编译该页面尤其明显）
+  import('../views/Cultivation.vue').catch(() => {})
+  import('../views/Exploration.vue').catch(() => {})
   // 进入游戏时默认尝试全屏（需用户手势触发，监听首次点击）
   const tryFullscreen = () => {
     if (!document.fullscreenElement) {
@@ -1443,6 +1477,39 @@ onMounted(() => {
   color: #DAA520;
   border-color: #DAA520;
   background: rgba(20, 15, 5, 0.4);
+}
+
+/* 进入游戏过渡层：确认后立刻出现，覆盖在开始页之上直到宗门页渲染完成 */
+.enter-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  background: rgba(8, 10, 14, 0.92);
+  backdrop-filter: blur(4px);
+}
+
+.enter-spinner {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  border: 2px solid rgba(218, 165, 32, 0.22);
+  border-top-color: #DAA520;
+  animation: enter-spin 0.9s linear infinite;
+}
+
+@keyframes enter-spin {
+  to { transform: rotate(360deg); }
+}
+
+.enter-text {
+  font-size: 17px;
+  letter-spacing: 4px;
+  color: #DAA520;
 }
 
 </style>
