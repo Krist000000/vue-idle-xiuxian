@@ -1293,7 +1293,7 @@ export const usePlayerStore = defineStore('player', {
     // 已是唯一可信源，云端仅作备份，没必要如此高频。
     _scheduleCloudSync() {
       const auth = useAuthStore()
-      if (!auth.isLoggedIn) return
+      if (!auth.token) return
       if (cloudSyncTimer) return
       const elapsed = Date.now() - lastAutoCloudSyncAt
       const delay = Math.max(3000, AUTO_CLOUD_SYNC_MIN_INTERVAL - elapsed)
@@ -1577,7 +1577,7 @@ export const usePlayerStore = defineStore('player', {
     // 拉取当前玩家的待领取礼包（全局，供顶部铃铛与设置页共用）
     async loadGifts() {
       const auth = useAuthStore()
-      if (!auth.isLoggedIn) { this.gifts = []; return }
+      if (!auth.token) { this.gifts = []; return }
       try {
         const r = await fetch('/api/inbox', { headers: { ...auth.authHeaders() } })
         const data = await r.json().catch(() => ({}))
@@ -1589,7 +1589,7 @@ export const usePlayerStore = defineStore('player', {
     // 领取礼包：标记并入存档
     async claimGift(giftId) {
       const auth = useAuthStore()
-      if (!auth.isLoggedIn) throw new Error('请先登录')
+      if (!auth.token) throw new Error('请先登录')
       const r = await fetch('/api/inbox/claim', {
         method: 'POST',
         headers: { 'content-type': 'application/json', ...auth.authHeaders() },

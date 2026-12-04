@@ -91,9 +91,10 @@ try {
           for (const boss of opponents) {
             for (let trial = 0; trial < runs; trial++) {
               seed(13579 + trial * 7919)
-              const enemy = boss ? createBossEnemy(boss, effective) : generateZoneEnemy(effective, tier === 'normal' ? 1 : 5, diff.key, false).mainEnemy
+               const enemies = boss ? [createBossEnemy(boss, effective)] : generateZoneEnemy(effective, tier === 'normal' ? 1 : 5, diff.key, false).enemies
+               const enemy = enemies[0]
               const players = store.sectMembers.map(createMemberCombatEntity)
-              idle.currentEncounter.value = { players, enemy, round: 0, inProgress: true, combatLog: [], combatStats: {} }
+               idle.currentEncounter.value = { players, enemy, enemies, round: 0, inProgress: true, combatLog: [], combatStats: {} }
               for (let round = 1; round <= 50; round++) {
                 const outcome = await idle.executeRound(effective, { animate: false })
                 if (!outcome.finished) continue

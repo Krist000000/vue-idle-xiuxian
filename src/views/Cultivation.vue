@@ -168,6 +168,8 @@
         >
           {{ isInTeam(selectedMember.id) ? '退出' : '加入队伍' }}
         </button>
+        <button v-if="selectedMember.templateId === 'shen-zhaoxue'" class="btn btn-primary"
+          type="button" @click="showSwordPractice = true">试剑 · 回锋</button>
       </div>
     </div>
 
@@ -563,6 +565,7 @@
 
     <!-- 立绘查看器：复用抽卡时的角色立绘大图弹窗效果 -->
     <CharacterPortraitModal v-if="showPortrait" :character="portraitCharacter" @close="closePortrait" />
+    <SwordPractice v-if="showSwordPractice" @close="showSwordPractice = false" />
     <PetPortraitModal v-if="showPetPortrait" :pet="portraitPet" @close="closePetPortrait" @update-skin="onPetSkinChange" />
 
     <!-- 装备详情弹窗（宗门页长按装备触发，sect 模式：强化按钮替代出售/分解） -->
@@ -688,6 +691,7 @@ import { calculateLevelExp } from '../plugins/cultivationSystem'
 import { calculateEquipmentScore, formatEquipmentScore } from '../plugins/buildSystem'
 import { getAllResonanceEffects, getResonanceDesc, getResonanceBuildMultiplier } from '../plugins/schoolResonance'
 import CharacterPortraitModal from '../components/CharacterPortraitModal.vue'
+import SwordPractice from '../components/SwordPractice.vue'
 import PetPortraitModal from '../components/PetPortraitModal.vue'
 import PetDetailModal from '../components/PetDetailModal.vue'
 import EquipmentDetailModal from '../components/EquipmentDetailModal.vue'
@@ -1216,6 +1220,7 @@ const closePetDetail = () => {
 
 // 立绘查看器：复用抽卡角色立绘大图弹窗
 const showPortrait = ref(false)
+const showSwordPractice = ref(false)
 const portraitCharacter = ref(null)
 
 const openPortrait = () => {
@@ -2175,6 +2180,9 @@ html.fx-medium .progress-glow { animation: none; }
 }
 .member-team-action {
   margin-top: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 /* 装备区域 */

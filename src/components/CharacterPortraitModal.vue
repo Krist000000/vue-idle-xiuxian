@@ -21,7 +21,7 @@
               ref="imgEl"
               :src="displaySrc"
               class="char-portrait-static"
-              :class="{ 'is-loaded': avatarLoaded, 'is-hidden': videoVisible && videoReady }"
+              :class="{ 'is-loaded': avatarLoaded, 'is-hidden': videoVisible && videoReady, 'has-idle-motion': motionReady && motionProfile }"
               alt="角色立绘"
               draggable="false"
               decoding="async"
@@ -29,6 +29,8 @@
               @load="onAvatarLoad"
               @error="onAvatarError"
             />
+            <HeroMotionLayer v-if="motionProfile && avatarLoaded && !avatarError"
+              :key="displaySrc" class="char-portrait-motion" :idle-src="motionProfile" @ready="motionReady = $event" />
             <!-- 动态视频：加载完成后淡入覆盖并自动播放。
                  视频源直接挂在 <video :src> 上（比 <source> 子元素可靠：
                  <video v-if> + 动态 <source :src> 存在资源选择竞态，
@@ -96,6 +98,8 @@ import { getHeroArt, getHeroDisplaySkin, getHeroSkinLimit, isHero } from '../plu
 import { HERO_REALMS } from '../plugins/heroProgression'
 import { usePlayerStore } from '../stores/player'
 import { useIdleSystem } from '../composables/useIdleSystem'
+import { getHeroMotionProfile } from '../plugins/heroMotion'
+import HeroMotionLayer from './HeroMotionLayer.vue'
 
 const props = defineProps({
   character: { type: Object, default: null },
@@ -108,6 +112,7 @@ defineEmits(['close'])
 const playerStore = usePlayerStore()
 const videoEl = ref(null)
 const imgEl = ref(null)
+const motionReady = ref(false)
 const videoReady = ref(false)
 const avatarLoaded = ref(false)
 const avatarError = ref(false)
@@ -153,6 +158,8 @@ const displaySrc = computed(() => {
 })
 // 动态视频仅原立绘（currentSkin===0）时播放
 const videoVisible = computed(() => currentSkin.value === 0 && shouldShowVideo.value)
+const motionProfile = computed(() => playerStore.dynamicPortrait && playerStore.fxQuality !== 'low' &&
+  !videoVisible.value ? getHeroMotionProfile(displaySrc.value) : null)
 
 // 静态图加载完成回调
 const onAvatarLoad = () => {
@@ -475,6 +482,11 @@ onBeforeUnmount(() => {
 }
 .char-portrait-static.is-hidden {
   opacity: 0;
+}
+.char-portrait-static.has-idle-motion { opacity: 0; transition: none; }
+.char-portrait-motion { z-index: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .char-portrait-static.has-idle-motion { opacity: 1; }
 }
 .char-portrait-video {
   position: absolute;

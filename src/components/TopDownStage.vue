@@ -1,9 +1,9 @@
 <template>
-  <!-- 俯视角演武场：我方三角阵型（底边对敌） vs 敌方巨影
+  <!-- 斜侧视演武场：我方三角阵型对列阵杂兵或单独首领
        仅呈现层：战斗结算仍由 BattleStage / useIdleSystem 驱动 -->
   <div
     class="td-arena"
-    :class="{ 'is-boss': encounter.enemy?.tier === 'boss', 'is-finished': encounter.inProgress === false }"
+    :class="{ 'is-boss': encounter.enemy?.tier === 'boss', 'is-finished': encounter.inProgress === false, 'has-pack': enemyActors.length > 1 }"
     :style="{ '--enemy-accent': enemyAccent }"
   >
     <!-- 远景：水墨山影 + 雾气 -->
@@ -22,7 +22,8 @@
       </span>
     </div>
     <svg v-if="encounter.players.length === 3" class="formation-lines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-      <path d="M 16 64 L 39 45 V 82 Z" />
+      <path d="M 17 64 L 35 48 L 37 81 Z" />
+      <path v-if="enemyActors.length > 1" class="enemy-formation-line" d="M 64 65 L 82 48 L 85 81 Z" />
     </svg>
 
     <!-- 浮尘 -->
@@ -49,20 +50,25 @@
             </span>
           </div>
 
-          <div class="unit-art">
+           <div class="unit-art" :class="{ 'has-hero-motion': motionReady[m.memberId] === allySprites[m.memberId] }">
             <img
               v-if="allySprites[m.memberId] && !failed[allySprites[m.memberId]]"
               :key="allySprites[m.memberId]"
               :src="allySprites[m.memberId]"
-              class="unit-cutout"
+               class="unit-cutout ally-cutout"
               alt=""
-              decoding="async"
-              @error="failed[$event.currentTarget.getAttribute('src')] = true"
-            />
+               decoding="async"
+               @error="failed[$event.currentTarget.getAttribute('src')] = true"
+             />
             <div v-else class="unit-portrait ally-portrait">
               <img v-if="m.avatar && !failed[m.avatar]" :src="m.avatar" alt="" decoding="async" @error="failed[m.avatar] = true" />
-              <span v-else>{{ (m.name || '?')[0] }}</span>
-            </div>
+               <span v-else>{{ (m.name || '?')[0] }}</span>
+             </div>
+             <HeroMotionLayer v-if="canAnimate(m)" :key="`idle-${allySprites[m.memberId]}`"
+               :idle-src="dynamicPortrait ? motionProfiles[m.memberId] : undefined" :action-src="swordAtlas(allySprites[m.memberId])"
+               :paused="motionPaused || displayHp(m) <= 0" :phase-offset="mi * 1.4" bottom
+               :action="swordAction(m)"
+               @ready="motionReady[m.memberId] = $event ? allySprites[m.memberId] : null" />
             <div class="unit-hitflash"></div>
             <div v-if="fx.comboShadows.includes(m.memberId)" class="unit-combo-ghost" aria-hidden="true"></div>
           </div>
@@ -80,42 +86,43 @@
     </div>
 
     <!-- 敌方巨影 -->
-    <div class="td-unit enemy" data-battle-actor="enemy" :class="[enemyState, { 'is-boss': encounter.enemy?.tier === 'boss' }]">
+    <div v-for="actor in enemyActors" :key="actor.id" class="td-unit enemy" :data-battle-actor="actor.id"
+      :class="[enemyState(actor), actor.entity.packRole, { 'is-boss': actor.entity.tier === 'boss' }]">
       <div class="unit-scale">
         <div class="unit-inner">
           <div class="unit-nameplate enemy-plate">
-            <span class="enemy-tier" :class="'tier-' + (encounter.enemy?.tier || 'normal')">{{ tierText }}</span>
-            <span class="unit-name" :title="encounter.enemy?.name">{{ encounter.enemy?.name }}</span>
-            <span class="unit-hp">{{ formatNumber(Math.round(displayEnemyHp)) }}/{{ formatNumber(displayEnemyMaxHp) }}</span>
+            <span class="enemy-tier" :class="'tier-' + actor.entity.tier">{{ actor.entity.tier === 'elite' ? '精英' : packLabels[actor.entity.packRole] || tierText }}</span>
+            <span class="unit-name" :title="actor.entity.name">{{ actor.entity.name }}</span>
+            <span class="unit-hp">{{ formatNumber(Math.round(actor.hp)) }}/{{ formatNumber(actor.max) }}</span>
           </div>
 
           <div class="unit-art enemy-art">
             <img
-              v-if="enemyCutout && !failed[enemyCutout]"
-              :key="enemyCutout"
-              :src="enemyCutout"
+              v-if="enemyCutouts[actor.id] && !failed[enemyCutouts[actor.id]]"
+              :key="enemyCutouts[actor.id]"
+              :src="enemyCutouts[actor.id]"
               class="unit-cutout"
-              :alt="encounter.enemy?.name"
+              :alt="actor.entity.name"
               decoding="async"
-              @error="failed[enemyCutout] = true"
+              @error="failed[enemyCutouts[actor.id]] = true"
             />
             <div v-else class="unit-portrait">
-              <img v-if="isImage(enemyAvatar)" :src="enemyAvatar" :alt="encounter.enemy?.name" decoding="async" />
-              <span v-else class="enemy-emoji">{{ enemyEmoji }}</span>
+              <img v-if="isImage(actor.avatar)" :src="actor.avatar" :alt="actor.entity.name" decoding="async" />
+              <span v-else class="enemy-emoji">{{ actor.entity.name[0] }}</span>
             </div>
             <div class="unit-hitflash"></div>
-            <div v-if="fx.comboShadowEnemy" class="unit-combo-ghost" aria-hidden="true"></div>
-            <div v-if="enemyStatuses.length" class="unit-status enemy-status">
-              <span v-for="s in enemyStatuses" :key="s.key" class="status-chip" :class="s.key">{{ s.icon }}</span>
+            <div v-if="fx.comboShadows.includes(actor.id)" class="unit-combo-ghost" aria-hidden="true"></div>
+            <div v-if="statusList(actor.id).length" class="unit-status enemy-status">
+              <span v-for="s in statusList(actor.id)" :key="s.key" class="status-chip" :class="s.key">{{ s.icon }}</span>
             </div>
           </div>
 
           <div class="unit-shadow" aria-hidden="true"></div>
           <div class="unit-ring">
             <BattleGroundRing
-              :pct="enemyPct"
+              :pct="actor.pct"
               :stroke="4"
-              :tier="encounter.enemy?.tier || 'normal'"
+              :tier="actor.entity.tier || 'normal'"
             />
           </div>
 
@@ -131,20 +138,34 @@
 <script setup>
 import { computed, reactive } from 'vue'
 import BattleGroundRing from './BattleGroundRing.vue'
+import HeroMotionLayer from './HeroMotionLayer.vue'
+import { getHeroMotionProfile } from '../plugins/heroMotion.js'
+import { isSwordMotionArt, swordAtlas } from '../plugins/swordMotion.js'
 import { formatNumber } from '../utils/formatNumber.js'
 import cutouts from '../data/battle-cutouts.json'
 
 const props = defineProps({
   encounter: { type: Object, default: null },
   fx: { type: Object, required: true },
-  enemyAvatar: { type: String, default: '' },
-  enemyPortrait: { type: String, default: '' },
+  enemyActors: { type: Array, required: true },
+  frame: { type: Object, default: null },
+  quality: { type: String, default: 'medium' },
+  dynamicPortrait: Boolean,
+  motionPaused: Boolean,
   enemyAccent: { type: String, default: '#e0756b' },
   tierText: { type: String, default: '普通' },
   hasPetAssist: { type: Boolean, default: false }
 })
 
 const failed = reactive({})
+const motionReady = reactive({})
+const packLabels = { front: '前卫', flank: '侧袭', rear: '后阵' }
+
+function swordAction(member) {
+  const frame = props.frame
+  if (frame?.move !== 'sword-return' || frame.phase === 'rest' || frame.reduced || frame.beat.attackerId !== member.memberId) return null
+  return isSwordMotionArt(member.arenaSprite) ? frame.sword : null
+}
 
 function isImage(str) {
   if (!str) return false
@@ -182,30 +203,6 @@ function hpPct(m) {
   return Math.max(0, Math.min(100, (displayHp(m) / (max || 1)) * 100))
 }
 
-const displayEnemyHp = computed(() => {
-  const e = props.encounter?.enemy
-  if (!e) return 0
-  const hp = props.fx?.hp?.enemy ?? e.currentHealth
-  return Math.max(0, Math.round(hp || 0))
-})
-
-const displayEnemyMaxHp = computed(() => {
-  const e = props.encounter?.enemy
-  const max = props.fx?.hp?.enemyMax > 0 ? props.fx.hp.enemyMax : (e?.stats?.maxHealth || 0)
-  return Math.max(1, Math.round(max || 1))
-})
-
-const enemyPct = computed(() => {
-  return Math.max(0, Math.min(100, (displayEnemyHp.value / displayEnemyMaxHp.value) * 100))
-})
-
-const enemyEmoji = computed(() => {
-  const tier = props.encounter?.enemy?.tier
-  if (tier === 'boss') return '👹'
-  if (tier === 'elite') return '👺'
-  return '🐺'
-})
-
 function cutoutUrl(key) {
   return Object.hasOwn(cutouts, key) ? `${import.meta.env.BASE_URL}battle/cutouts/${cutouts[key]}` : ''
 }
@@ -219,13 +216,24 @@ function characterCutout(src) {
 const allySprites = computed(() => Object.fromEntries(
   props.encounter.players.map(member => [member.memberId, member.arenaSprite || characterCutout(member.avatar)])
 ))
+const motionProfiles = computed(() => Object.fromEntries(Object.entries(allySprites.value)
+  .map(([id, src]) => [id, getHeroMotionProfile(src)])))
 
-const enemyCutout = computed(() => {
-  if (props.encounter.enemy?.arena) return props.encounter.enemy.arena
-  if (props.encounter.enemy?.isCharacterBoss) return characterCutout(props.enemyPortrait || props.enemyAvatar)
-  const match = /(?:^|\/)monsters\/([^/]+)\.(?:jpg|jpeg|png|webp)(?:\?|$)/i.exec(props.enemyPortrait || '')
+function canAnimate(member) {
+  const id = member.memberId
+  const src = allySprites.value[id]
+  // Keep Shen's action sprites ready even when idle motion is turned off.
+  return props.quality !== 'low' && (props.dynamicPortrait || isSwordMotionArt(src)) && motionProfiles.value[id] &&
+    !failed[src]
+}
+
+function enemyCutout(actor) {
+  if (actor.entity.arena) return actor.entity.arena
+  if (actor.entity.isCharacterBoss) return characterCutout(actor.portrait || actor.avatar)
+  const match = /(?:^|\/)monsters\/([^/]+)\.(?:jpg|jpeg|png|webp)(?:\?|$)/i.exec(actor.portrait || '')
   return match ? cutoutUrl(`monsters/${match[1].replace(/_thumb$/, '')}`) : ''
-})
+}
+const enemyCutouts = computed(() => Object.fromEntries(props.enemyActors.map(actor => [actor.id, enemyCutout(actor)])))
 
 function statusList(id) {
   const st = props.fx?.status || {}
@@ -245,8 +253,6 @@ function statusesOf(m) {
   return statusList('member-' + m.memberId)
 }
 
-const enemyStatuses = computed(() => statusList('enemy'))
-
 function unitState(m) {
   const st = []
   if (props.fx?.activeAttacker === m.memberId) st.push('attacking')
@@ -256,14 +262,14 @@ function unitState(m) {
   return st
 }
 
-const enemyState = computed(() => {
+function enemyState(actor) {
   const st = []
-  if (props.fx?.activeAttacker === 'enemy') st.push('attacking')
-  if (props.fx?.dodgeTarget === 'enemy') st.push('evading')
-  if (props.fx?.activeDefender === 'enemy') st.push('hurt', 'hurt-' + (props.fx?.hurtLevel || 'mild'))
-  if (displayEnemyHp.value <= 0) st.push('is-dead')
+  if (props.fx?.activeAttacker === actor.id) st.push('attacking')
+  if (props.fx?.dodgeTarget === actor.id) st.push('evading')
+  if (props.fx?.activeDefender === actor.id) st.push('hurt', 'hurt-' + (props.fx?.hurtLevel || 'mild'))
+  if (actor.hp <= 0) st.push('is-dead')
   return st
-})
+}
 </script>
 
 <style scoped>
@@ -464,22 +470,23 @@ const enemyState = computed(() => {
 
 /* 站位：尖角左后，底边（B/C）对敌 */
 .td-unit.member.pos-apex {
-  left: 16%;
+  left: 17%;
   top: 64%;
   z-index: 4;
 }
 
 .td-unit.member.pos-base-top {
-  left: 39%;
-  top: 45%;
+  left: 35%;
+  top: 48%;
   z-index: 2;
+  --art-h: clamp(59px, 19cqw, 115px);
 }
 
 .td-unit.member.pos-base-bottom {
-  left: 39%;
-  top: 82%;
+  left: 37%;
+  top: 81%;
   z-index: 5;
-  --art-h: clamp(64px, 20cqw, 112px);
+  --art-h: clamp(71px, 23cqw, 144px);
 }
 
 .td-unit.member.pos-solo {
@@ -510,6 +517,18 @@ const enemyState = computed(() => {
   --pedestal-w: clamp(55px, 27cqw, 168px);
 }
 
+.has-pack .td-unit.enemy {
+  --art-w: clamp(43px, 22cqw, 155px);
+  --art-h: clamp(56px, 19cqw, 125px);
+  --pedestal-w: clamp(35px, 15cqw, 93px);
+}
+.has-pack .td-unit.enemy.front { left: 64%; top: 65%; }
+.has-pack .td-unit.enemy.rear { left: 82%; top: 48%; z-index: 2; }
+.has-pack .td-unit.enemy.flank { left: 85%; top: 81%; z-index: 5; --art-h: clamp(62px, 22cqw, 141px); }
+.has-pack .enemy-plate { max-width: clamp(58px, 22cqw, 136px); }
+.has-pack .enemy-plate .unit-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.enemy-formation-line { stroke: #d98e7160; }
+
 /* 单位原点就是脚下落点。环与阴影居中，立绘在该点朝上伸展。 */
 .unit-art {
   position: absolute;
@@ -536,6 +555,11 @@ const enemyState = computed(() => {
 .member .unit-cutout {
   min-width: 0;
   min-height: 0;
+}
+
+.has-hero-motion > .ally-cutout { visibility: hidden; }
+@media (prefers-reduced-motion: reduce) {
+  .has-hero-motion > .ally-cutout { visibility: visible; }
 }
 
 .member .unit-shadow {

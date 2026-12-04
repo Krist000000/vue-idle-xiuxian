@@ -6,7 +6,7 @@ import { getEffectiveHeroEquipment, getEquipmentDropLevel, getItemRequiredLevel 
 import { heroGear } from '../../plugins/heroGear'
 import { getZoneById } from '../../plugins/zones'
 import { getBattleTiming, makeBattleBeats } from '../../plugins/battlePresentation'
-import { generateEquipment, useIdleSystem } from '../useIdleSystem'
+import { generateEquipment, generateZoneEnemy, useIdleSystem } from '../useIdleSystem'
 
 vi.mock('../../stores/player', () => ({ usePlayerStore: () => ({ sectMembers: [] }) }))
 
@@ -95,6 +95,58 @@ describe('五主角接入真实回合', () => {
     expect(visible.packet.events.at(-1)).toMatchObject({ hpLost: 1, defenderHP: 0, skillName: '点寒' })
   })
 
+  it('三只同名杂兵各自行动，前卫倒下后换目标，只在全灭时判胜', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(.99)
+    const sword = entity(createHeroRoster()[0])
+    sword.stats.speed = 1
+    const enemies = ['front', 'flank', 'rear'].map(role => {
+      const enemy = new CombatEntity('同名妖兽', 1, { maxHealth: 1, speed: 20, damage: 1 })
+      enemy.memberId = `enemy:${role}`
+      enemy.packRole = role
+      return enemy
+    })
+    idle.teamMemberStates.value = []
+    idle.currentEncounter.value = { players: [sword], enemy: enemies[0], enemies, round: 0, inProgress: true, combatStats: {}, combatLog: [] }
+    expect(await idle.executeRound({})).toMatchObject({ finished: false })
+    expect(idle.currentEncounter.value.presentation.events.filter(event => event.kind === 'hit').map(event => event.attackerId))
+      .toEqual(['enemy:front', 'enemy:flank', 'enemy:rear', sword.memberId])
+    expect(idle.currentEncounter.value.presentation.hp).toMatchObject({ 'enemy:front': 0, 'enemy:flank': 1, 'enemy:rear': 1 })
+    expect(await idle.executeRound({})).toMatchObject({ finished: false })
+    expect(idle.currentEncounter.value.presentation.events.some(event => event.attackerId === 'enemy:front')).toBe(false)
+    expect(idle.currentEncounter.value.presentation.hp).toMatchObject({ 'enemy:front': 0, 'enemy:flank': 0, 'enemy:rear': 1 })
+    expect(await idle.executeRound({})).toMatchObject({ finished: true, victory: true })
+    expect(idle.currentEncounter.value.presentation.hp).toMatchObject({ 'enemy:front': 0, 'enemy:flank': 0, 'enemy:rear': 0 })
+  })
+
+  it('高难随机首领仍独立登场，精英只占杂兵阵的一席', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    const zone = { ...getZoneById('forest_edge'), enemyScale: 1 }
+    const boss = generateZoneEnemy(zone, 5, 'tiandao')
+    expect(boss.hasBoss).toBe(true)
+    expect(boss.enemies).toEqual([boss.mainEnemy])
+    const elite = generateZoneEnemy(zone, 5, 'tiandao', false)
+    expect(elite.enemies.map(enemy => enemy.tier)).toEqual(['elite', 'normal', 'normal'])
+  })
+
+  it('首领蓄势和重击预告由同一真实回合产出', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(.99)
+    const sword = entity(createHeroRoster()[0])
+    sword.stats.damage = 1
+    const enemy = new CombatEntity('首领', 1, { maxHealth: 99999, damage: 10, speed: 1 })
+    enemy.tier = 'boss'
+    idle.teamMemberStates.value = []
+    idle.currentEncounter.value = { players: [sword], enemy, round: 2, inProgress: true, combatStats: {}, combatLog: [] }
+    await idle.executeRound({})
+    expect(idle.currentEncounter.value.presentation.nextBossIntent.kind).toBe('charge')
+    await idle.executeRound({})
+    const charge = idle.currentEncounter.value.presentation
+    expect(charge.nextBossIntent.kind).toBe('strike')
+    await idle.executeRound({})
+    const strike = idle.currentEncounter.value.presentation.events.find(event => event.attackerId === 'enemy')
+    expect(strike).toMatchObject({ skillName: '破阵重击', emphasis: 'heavy' })
+    expect(strike.damage).toBeGreaterThan(charge.events.find(event => event.attackerId === 'enemy').damage)
+  })
+
   it('特效档位和减少动态不堆积回合，多目标护盾不吞掉目标', () => {
     const ward = { kind: 'shield', attackerId: 'guard', defenderId: 'guard', skillName: '立山' }
     const allyWard = { ...ward, defenderId: 'sword' }
@@ -106,6 +158,8 @@ describe('五主角接入真实回合', () => {
         expect(step * 20).toBeLessThan(2800)
         if (reduced || quality === 'low') expect(windup).toBe(0)
         expect(getBattleTiming(quality, 'boss', 20, reduced, true).step * 20).toBeLessThanOrEqual(1450)
+        const featured = getBattleTiming(quality, 'normal', 20, reduced, true, true)
+        expect(featured.step * (20 - Number(Boolean(featured.featuredStep))) + featured.featuredStep).toBeLessThanOrEqual(700)
       }
     }
   })

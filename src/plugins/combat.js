@@ -272,19 +272,21 @@ class CombatManager {
   // （allPlayers 与 players 分离，让只加盾/治疗不普攻的盾系/医者也能被怪物攻击）
   executeTurn(players, enemy, allPlayers, hooks, onImpact) {
     const activePlayers = players || this.players || (this.player ? [this.player] : [])
-    const activeEnemy = enemy || this.enemy
+    const opponents = [enemy || this.enemy].flat().filter(Boolean)
+    const enemySet = new Set(opponents)
+    const liveEnemy = () => opponents.find(actor => actor.currentHealth > 0)
     // 怪物选目标的候选池：优先用调用方传入的 allPlayers（含未参与攻击的盾系/医者），
     // 没传则退化为 activePlayers（保持向后兼容）
     const targetPool = (allPlayers && allPlayers.length > 0) ? allPlayers : activePlayers
     if (this.state !== CombatState.IN_PROGRESS) return null
-    if (!activeEnemy) return null
+    if (!opponents.length) return null
     this.round++
     const results = []
 
     // 收集所有存活参战者
     const allActors = [
       ...activePlayers.filter(p => p && p.currentHealth > 0 && !p.isStunned()),
-      ...(activeEnemy.currentHealth > 0 && !activeEnemy.isStunned() ? [activeEnemy] : [])
+      ...opponents.filter(actor => actor.currentHealth > 0 && !actor.isStunned())
     ]
 
     // 按速度排序（速度高的先行动）
@@ -297,11 +299,12 @@ class CombatManager {
     for (const attacker of allActors) {
       if (this.state !== CombatState.IN_PROGRESS) break
       if (attacker.currentHealth <= 0 || attacker.isStunned()) continue
-      if (activeEnemy.currentHealth <= 0) break
+      const front = liveEnemy()
+      if (!front) break
 
       // 确定目标
       let defender
-      const isEnemy = attacker === activeEnemy
+      const isEnemy = enemySet.has(attacker)
       if (isEnemy) {
         // 怪物选目标从 targetPool（含盾系/医者）中选，而非只从 attackingPlayers 中选
         const alivePlayers = targetPool.filter(p => p && p.currentHealth > 0)
@@ -313,15 +316,17 @@ class CombatManager {
         const tanks = alivePlayers.filter(p => p.role === 'shield')
         if (tanks.length > 0 && Math.random() < 0.5) {
           defender = tanks[Math.floor(Math.random() * tanks.length)]
+        } else if (attacker.packRole === 'flank') {
+          defender = alivePlayers.reduce((weakest, actor) => actor.currentHealth / actor.stats.maxHealth < weakest.currentHealth / weakest.stats.maxHealth ? actor : weakest)
         } else {
           defender = alivePlayers[Math.floor(Math.random() * alivePlayers.length)]
         }
       } else {
-        if (activeEnemy.currentHealth <= 0) break
-        defender = activeEnemy
+        defender = front
       }
       const action = hooks?.plan(attacker, defender)
       if (action?.skipAttack) continue
+      const special = attacker.bossIntent
 
       // 攻击
       // 应用 buff 增益：attack_up/defense_up 等 buff 在攻击/防御时生效
@@ -334,7 +339,7 @@ class CombatManager {
       if (typeof defender.getEffectiveStat === 'function') {
         defender.stats.defense = defender.getEffectiveStat('defense')
       }
-      attacker.stats.damage *= action?.multiplier ?? 1
+      attacker.stats.damage *= (action?.multiplier ?? 1) * (special?.kind === 'strike' ? 1.38 : special?.kind === 'charge' ? .62 : 1)
       defender.stats.defense *= action?.defenseMultiplier ?? 1
       const attack = attacker.stats.calculateDamage(defender)
       const hpBefore = defender.currentHealth
@@ -373,7 +378,8 @@ class CombatManager {
         defender: defender.name,
         attackerId: attacker.memberId ?? null,
         defenderId: defender.memberId ?? null,
-        skillName: action?.skill?.name || attacker._skillName,
+        skillName: action?.skill?.name || special?.name || attacker._skillName,
+        emphasis: special?.kind === 'strike' ? 'heavy' : undefined,
         damage: result.damage,
         hpLost: hpBefore - defender.currentHealth,
         rawDamage: result.rawDamage !== undefined ? result.rawDamage : result.damage,
@@ -393,35 +399,17 @@ class CombatManager {
       results.push(hit)
       onImpact?.(hit)
       hooks?.afterHit(attacker, defender, action, result, results)
-      if (isEnemy && activeEnemy.currentHealth <= 0) {
-        this.state = CombatState.VICTORY
-        this.log.push(`${activeEnemy.name}被反击击败！`)
-        break
-      }
-
-      // 检查被攻击者是否死亡
-      if (defender.currentHealth <= 0) {
-        if (defender === activeEnemy) {
-          this.state = CombatState.VICTORY
-          this.log.push(`${attacker.name}击败了${defender.name}！`)
-        } else {
-          // 团灭判定：检查 targetPool（含盾系/医者）所有玩家是否全灭
-          const allPlayersDead = targetPool.every(p => !p || p.currentHealth <= 0)
-          if (allPlayersDead) {
-            this.state = CombatState.DEFEAT
-            this.log.push(`全队阵亡，${attacker.name}获得胜利！`)
-          }
-        }
-      }
     }
 
+    const outcome = isBattleOver(targetPool, opponents)
+    if (outcome.over) this.state = outcome.victory ? CombatState.VICTORY : CombatState.DEFEAT
     const firstPlayer = activePlayers[0]
     return {
       results,
       state: this.state,
       round: this.round,
       playerCurrentHealth: firstPlayer ? Math.round(firstPlayer.currentHealth) : 0,
-      enemyCurrentHealth: Math.round(activeEnemy.currentHealth)
+      enemyCurrentHealth: Math.round(opponents.reduce((total, actor) => total + actor.currentHealth, 0))
     }
   }
   // 获取战斗日志
@@ -434,7 +422,7 @@ class CombatManager {
 function isBattleOver(players, enemy) {
   const allPlayersDead = (players || []).every(p => !p || p.currentHealth <= 0)
   if (allPlayersDead) return { over: true, victory: false }
-  if (!enemy || enemy.currentHealth <= 0) return { over: true, victory: true }
+  if ([enemy].flat().every(actor => !actor || actor.currentHealth <= 0)) return { over: true, victory: true }
   return { over: false, victory: false }
 }
 

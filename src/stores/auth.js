@@ -4,11 +4,14 @@ import { defineStore } from 'pinia'
 const TOKEN_KEY = 'xx_token'
 const USER_KEY = 'xx_user'
 const DEV_KEY = 'xx_dev'
+export const isPlaytest = import.meta.env.MODE === 'playtest'
 
 export const useAuthStore = defineStore('auth', {
   state: () => ({
-    token: localStorage.getItem(TOKEN_KEY) || '',
-    user: JSON.parse(localStorage.getItem(USER_KEY) || 'null'),
+    token: isPlaytest ? '' : localStorage.getItem(TOKEN_KEY) || '',
+    user: isPlaytest
+      ? (localStorage.getItem(DEV_KEY) === 'true' ? { username: '试玩玩家', dev: true } : null)
+      : JSON.parse(localStorage.getItem(USER_KEY) || 'null'),
     // 开发者通道：免登录进入游戏，仅使用本地存档，跳过云同步
     // 专为智能体调试设计，无需密码，仅通过隐藏入口触发
     devMode: localStorage.getItem(DEV_KEY) === 'true'
@@ -34,6 +37,7 @@ export const useAuthStore = defineStore('auth', {
   },
   actions: {
     async login(username, password) {
+      if (isPlaytest) throw new Error('试玩版仅支持本地存档')
       const r = await fetch('/api/login', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -48,6 +52,7 @@ export const useAuthStore = defineStore('auth', {
       return data
     },
     async register(username, password) {
+      if (isPlaytest) throw new Error('试玩版仅支持本地存档')
       const r = await fetch('/api/register', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -77,7 +82,7 @@ export const useAuthStore = defineStore('auth', {
     // 开发者通道：直接启用，无需密码（专为智能体调试设计）
     enableDevMode() {
       this.devMode = true
-      this.user = { username: '开发者', dev: true }
+      this.user = { username: isPlaytest ? '试玩玩家' : '开发者', dev: true }
       localStorage.setItem(DEV_KEY, 'true')
     },
     disableDevMode() {

@@ -15,8 +15,8 @@
       <!-- 未登录：本地试玩为默认入口，账号登录 / 注册可选 -->
       <div v-if="!auth.isLoggedIn" class="auth-panel">
         <div class="auth-header">
-          <div class="auth-title">登 录 修 仙</div>
-          <div class="auth-sub">免登录即可试玩，进度仅保存在本机浏览器；登录后可云存档、多端续命</div>
+          <div class="auth-title">{{ isPlaytest ? '独立试玩版' : '登 录 修 仙' }}</div>
+          <div class="auth-sub">{{ isPlaytest ? '免登录直接游玩，存档可通过文件导入和导出' : '免登录即可试玩，进度仅保存在本机浏览器；登录后可云存档、多端续命' }}</div>
         </div>
 
         <!-- 本地试玩（游客）：默认入口，纯本地存档，不进行云同步 -->
@@ -24,8 +24,9 @@
           <span class="btn-icon">🎮</span>
           <span class="btn-text">本地试玩（免登录）</span>
         </button>
-        <div class="guest-tip">进度保存在本机浏览器，清除缓存或换设备后不可找回</div>
+        <div class="guest-tip">进度保存在本机浏览器，换设备前请导出存档</div>
 
+        <template v-if="!isPlaytest">
         <div class="auth-divider">账号登录 / 注册（云存档）</div>
 
         <div class="auth-form">
@@ -80,6 +81,7 @@
           <span class="btn-icon">🛠</span>
           <span class="btn-text">开发者通道</span>
         </button>
+        </template>
       </div>
 
       <!-- 已登录：主菜单 -->
@@ -89,6 +91,10 @@
             <span class="welcome-label">欢迎回来</span>
             <span class="welcome-name">{{ auth.user?.username }}</span>
           </div>
+          <button v-if="isPlaytest && !playerStore.isNewPlayer" class="btn-primary" @click="router.push('/cultivation')">
+            <span class="btn-icon">▶</span>
+            <span class="btn-text">继续试玩</span>
+          </button>
           <button class="btn-primary" @click="startNewGame">
             <span class="btn-icon">⚔</span>
             <span class="btn-text">新的开始</span>
@@ -97,12 +103,12 @@
             <span class="btn-icon">📜</span>
             <span class="btn-text">读取存档</span>
           </button>
-          <button class="btn-secondary" @click="showCloudMenu = true">
+          <button v-if="!isPlaytest" class="btn-secondary" @click="showCloudMenu = true">
             <span class="btn-icon">☁</span>
             <span class="btn-text">云存档管理</span>
           </button>
           <button class="btn-logout" @click="handleLogout">
-            <span class="btn-text">退出登录</span>
+            <span class="btn-text">{{ isPlaytest ? '返回试玩首页' : '退出登录' }}</span>
           </button>
         </div>
 
@@ -231,7 +237,7 @@ import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useMessage, useDialog } from 'naive-ui'
 import { usePlayerStore } from '../stores/player'
-import { useAuthStore } from '../stores/auth'
+import { isPlaytest, useAuthStore } from '../stores/auth'
 import { loadTheme } from '../plugins/theme'
 import { GAME_VERSION, GAME_VERSION_NAME, COMMIT_HASH } from '../plugins/version'
 
@@ -367,6 +373,10 @@ const handleRegister = async () => {
 }
 
 const handleLogout = () => {
+  if (isPlaytest) {
+    auth.logout()
+    return
+  }
   dialog.warning({
     title: '退出登录',
     content: '退出后将无法继续同步云存档，确定退出？',
@@ -503,6 +513,7 @@ let clickCount = 0
 let clickTimer = null
 
 const handleTitleClick = () => {
+  if (isPlaytest) return
   clickCount++
   if (clickTimer) clearTimeout(clickTimer)
   // 5 次：切换 GM 模式（已有彩蛋）

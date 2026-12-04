@@ -390,14 +390,17 @@
           <div v-if="idleDashboard.enemy" class="dash-enemy no-hp" :class="{ 'boss-emphasis': idleDashboard.enemy.tier === 'boss' }">
             <div class="dash-enemy-title">
               <span class="dash-enemy-emoji">👹</span>
-              <span>{{ idleDashboard.enemy.tier === 'boss' ? '👑 限时 BOSS 决战 · 击杀即过本轮' : '秘境怪物信息' }}</span>
+              <span>{{ idleDashboard.enemy.tier === 'boss' ? '👑 限时 BOSS 决战' : idleDashboard.enemy.packSize ? '杂兵列阵' : '秘境怪物信息' }}</span>
               <span class="enemy-tier-badge" :class="'tier-' + idleDashboard.enemy.tier">{{ { boss: 'BOSS', elite: '精英', normal: '普通' }[idleDashboard.enemy.tier] || '普通' }}</span>
             </div>
             <div class="dash-enemy-name">
               {{ idleDashboard.enemy.name }}
               <span v-if="idleDashboard.enemy.realm" class="enemy-realm">{{ idleDashboard.enemy.realm }}</span>
             </div>
-            <div class="enemy-stats-grid compact">
+            <div v-if="idleDashboard.enemy.packSize" class="enemy-effects">
+              <span class="enemy-effect">存活 {{ idleDashboard.enemy.livingCount }}/{{ idleDashboard.enemy.packSize }}</span>
+            </div>
+            <div v-else class="enemy-stats-grid compact">
               <div class="enemy-stat"><span class="es-label">攻击</span><span class="es-value">{{ idleDashboard.enemy.damage }}</span></div>
               <div class="enemy-stat"><span class="es-label">防御</span><span class="es-value">{{ idleDashboard.enemy.defense }}</span></div>
               <div class="enemy-stat"><span class="es-label">速度</span><span class="es-value">{{ idleDashboard.enemy.speed }}</span></div>

@@ -69,9 +69,9 @@ describe('挂机 BOSS 调度：按轮后段刷新限时 BOSS（核心玩法）',
     expect(bossSpawned.value).toBe(false)
     while (!bossSpawned.value && performance.now() < 250000) {
       // 保留弱队与真实战斗的首轮路径，再让小怪在下一回合结束，防止测试提前团灭。
-      const { enemy, players } = currentEncounter.value
+      const { enemy, enemies, players } = currentEncounter.value
       if (enemy && enemy.tier !== 'boss') {
-        enemy.currentHealth = 0
+        for (const mob of enemies || [enemy]) mob.currentHealth = 0
         for (const player of players) player.currentHealth = player.stats.maxHealth
       }
       await vi.advanceTimersByTimeAsync(500)
@@ -82,6 +82,7 @@ describe('挂机 BOSS 调度：按轮后段刷新限时 BOSS（核心玩法）',
     expect(currentEncounter.value.enemy).toBeTruthy()
     expect(currentEncounter.value.enemy.tier).toBe('boss')
     expect(currentEncounter.value.enemy.name).toBe('测试BOSS')
+    expect(currentEncounter.value.enemies).toHaveLength(1)
 
     // 完整战斗日志中以 BOSS 分隔符标记该场决战
     expect(idleCombatLog.value.some(l => l.includes('BOSS')), JSON.stringify(idle.idleDiag.value)).toBe(true)

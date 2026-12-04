@@ -1,7 +1,7 @@
 import { ref, computed } from 'vue'
 import { usePlayerStore, computePetMultiplier } from '../stores/player'
 import { zones, getZoneById, getZoneDifficulty } from '../plugins/zones'
-import { CombatManager, CombatEntity, CombatType, isBattleOver } from '../plugins/combat'
+import { CombatManager, CombatEntity, isBattleOver } from '../plugins/combat'
 import { getAllResonanceEffects, applyResonanceToCombatStats } from '../plugins/schoolResonance'
 import { getRandomHerb, getRandomOre, getRandomLiquid, getRandomCore, getRandomSpecial, getRandomZoneMaterial, characterInnerPillList } from '../plugins/materials'
 import { getExclusiveMultiplier } from '../plugins/exclusiveEquipment'
@@ -1663,40 +1663,22 @@ function tryCreateCharacterBossEnemy(effectiveZone, difficultyKey, candidateInde
 }
 
 function generateBossEnemies(effectiveZone, difficultyKey) {
-  const bosses = []
-  if (!effectiveZone.bosses || effectiveZone.bosses.length === 0) return bosses
-
-  const bossChance = getBossEncounterChance(difficultyKey)
-  if (Math.random() >= bossChance) return bosses
-
-  let bossCount = 1
-  if (['xiongxian', 'juejing', 'mieshi'].includes(difficultyKey)) {
-    bossCount = Math.random() < 0.5 ? 1 : 2
-  } else if (['lunhui', 'tianjie'].includes(difficultyKey)) {
-    bossCount = 2   // 高级难度档固定出 2 个 BOSS
-  } else if (difficultyKey === 'tiandao') {
-    bossCount = 3   // 天道档固定出 3 个 BOSS，最大化高级装备产出
-  }
-
-  for (let i = 0; i < bossCount; i++) {
-    const bossData = effectiveZone.bosses[Math.floor(Math.random() * effectiveZone.bosses.length)]
-    // 变种优先：轮劫/天道难度有概率刷出仙/混沌变种 BOSS
-    bosses.push(tryCreateVariantBossEnemy(bossData, effectiveZone, difficultyKey) || createBossEnemy(bossData, effectiveZone))
-  }
-
-  return bosses
+  if (!effectiveZone.bosses?.length || Math.random() >= getBossEncounterChance(difficultyKey)) return []
+  const bossData = pick(effectiveZone.bosses)
+  const boss = tryCreateCharacterBossEnemy(effectiveZone, difficultyKey)
+    || tryCreateVariantBossEnemy(bossData, effectiveZone, difficultyKey) || createBossEnemy(bossData, effectiveZone)
+  return [boss]
 }
 
 function generateZoneEnemy(effectiveZone, encounterCount, difficultyKey = 'xiongxian', allowBoss = true) {
   const bossEnemies = allowBoss ? generateBossEnemies(effectiveZone, difficultyKey) : []
   const hasBoss = bossEnemies.length > 0
   const isElite = !hasBoss && encounterCount > 0 && encounterCount % 5 === 0
-  const type = hasBoss ? CombatType.BOSS : isElite ? CombatType.ELITE : CombatType.NORMAL
   const secretLv = effectiveZone.difficulty
   const scale = effectiveZone.enemyScale
   
   if (hasBoss) {
-    return { mainEnemy: bossEnemies[0], allBosses: bossEnemies, hasBoss: true, isElite: false }
+    return { mainEnemy: bossEnemies[0], enemies: bossEnemies, hasBoss: true, isElite: false }
   }
   
   // 小怪整体强化（v3，用户反馈各地图各难度怪物血量太低、过简单）：
@@ -1740,20 +1722,28 @@ function generateZoneEnemy(effectiveZone, encounterCount, difficultyKey = 'xiong
     maxHealth: smallHpBase
   }
 
-  let monsterName
-  if (isElite) {
-    monsterName = effectiveZone.monsters[Math.floor(Math.random() * effectiveZone.monsters.length)]
-    baseStats.health = Math.floor(baseStats.health * 1.7)
-    baseStats.maxHealth = baseStats.health
-    baseStats.damage = Math.floor(baseStats.damage * 1.45)
-    baseStats.critRate = Math.min(0.2, baseStats.critRate + 0.05)
-  } else {
-    monsterName = effectiveZone.monsters[Math.floor(Math.random() * effectiveZone.monsters.length)]
-  }
-
-  const enemy = new CombatEntity(monsterName, effectiveZone.minLevel, baseStats, isElite ? '精英' : effectiveZone.difficultyLabel)
-  enemy.tier = isElite ? 'elite' : 'normal'
-  return { mainEnemy: enemy, allBosses: [], hasBoss: false, isElite }
+  // Split the old single enemy's health/attack budget across three real actors.
+  const roles = [
+    { key: 'front', hp: .42, atk: .38, defense: 1, speed: 0 },
+    { key: 'flank', hp: .28, atk: .32, defense: .75, speed: 2 },
+    { key: 'rear', hp: .30, atk: .30, defense: .85, speed: -2 }
+  ]
+  const enemies = roles.map((role, index) => {
+    const elite = isElite && index === 0
+    const health = Math.max(1, Math.round(baseStats.health * role.hp * (elite ? 2.67 : 1)))
+    const enemy = new CombatEntity(pick(effectiveZone.monsters), effectiveZone.minLevel, {
+      ...baseStats, health, maxHealth: health,
+      damage: Math.max(1, Math.round(baseStats.damage * role.atk * (elite ? 2.18 : 1))),
+      defense: Math.floor(baseStats.defense * role.defense), speed: Math.max(1, baseStats.speed + role.speed),
+      critRate: elite ? Math.min(.25, baseStats.critRate + .05) : baseStats.critRate,
+      stunRate: baseStats.stunRate * .4, counterRate: baseStats.counterRate * .4
+    }, elite ? '精英' : effectiveZone.difficultyLabel)
+    enemy.memberId = `enemy:${role.key}`
+    enemy.packRole = role.key
+    enemy.tier = elite ? 'elite' : 'normal'
+    return enemy
+  })
+  return { mainEnemy: enemies[0], enemies, hasBoss: false, isElite }
 }
 
 function grantBossMaterialDrops(enemy, zoneId) {
@@ -2135,13 +2125,15 @@ async function runBossChallenge(zoneId, bossId, count) {
     // 设置 currentEncounter（驱动 BattleStage 实时渲染）
     currentEncounter.value = {
       enemy: bossEnemy,
+      enemies: [bossEnemy],
+      zoneName: zone.name,
       players: playerEntities,
       round: 0,
       inProgress: true,
       combatLog: [],
       combatStats: {},
       manager: null,
-      enemyData: { mainEnemy: bossEnemy, allBosses: [bossEnemy], hasBoss: true, isElite: false },
+      enemyData: { mainEnemy: bossEnemy, enemies: [bossEnemy], hasBoss: true, isElite: false },
       // 正向血量播放：初始血量快照
       initialEnemyHp: bossEnemy.stats.maxHealth,
       initialPlayerHp: Object.fromEntries(playerEntities.map(p => [p.memberId, p.currentHealth]))
@@ -2467,13 +2459,15 @@ async function runCharacterBossChallenge(characterId, count) {
 
     currentEncounter.value = {
       enemy: bossEnemy,
+      enemies: [bossEnemy],
+      zoneName: zone.name,
       players: playerEntities,
       round: 0,
       inProgress: true,
       combatLog: [],
       combatStats: {},
       manager: null,
-      enemyData: { mainEnemy: bossEnemy, allBosses: [bossEnemy], hasBoss: true, isElite: false },
+      enemyData: { mainEnemy: bossEnemy, enemies: [bossEnemy], hasBoss: true, isElite: false },
       // 正向血量播放：初始血量快照
       initialEnemyHp: bossEnemy.stats.maxHealth,
       initialPlayerHp: Object.fromEntries(playerEntities.map(p => [p.memberId, p.currentHealth]))
@@ -2976,7 +2970,7 @@ function logEncounter(zone, diff, count, enemy, victory, rewards, loss, combatRe
   addLog('scene', pick(scenePool))
 
   const appearPool = ENEMY_APPEAR[enemy.tier] || ENEMY_APPEAR.normal
-  addLog('enemy-' + enemy.tier, pick(appearPool)(enemy.name))
+  addLog('enemy-' + enemy.tier, enemy.packSize ? `敌阵${enemy.packSize}名：${enemy.name}` : pick(appearPool)(enemy.name))
 
   if (team.length > 0) {
     for (const member of team) {
@@ -3527,11 +3521,13 @@ async function executeRound(effectiveZone, { animate = true } = {}) {
   if (!encounter.inProgress) return { finished: false }
 
   const players = encounter.players
-  const enemy = encounter.enemy
+  const enemies = encounter.enemies || [encounter.enemy]
   encounter.round++
+  const boss = enemies.length === 1 && enemies[0]?.tier === 'boss' ? enemies[0] : null
+  if (boss) boss.bossIntent = encounter.nextBossIntent || bossIntent(encounter.round, boss)
   const roundLog = []
   const events = animate ? [] : null
-  const snapshotHp = () => Object.fromEntries([...players, enemy].map(actor => [actor.memberId ?? 'enemy', actor.currentHealth]))
+  const snapshotHp = () => Object.fromEntries([...players, ...enemies].map(actor => [actor.memberId ?? 'enemy', actor.currentHealth]))
   const startHp = events && snapshotHp()
   const recordImpact = events ? hit => events.push(battleImpact(hit)) : undefined
   const recordSupport = (kind, source, target, amount, skillName) => {
@@ -3561,7 +3557,7 @@ async function executeRound(effectiveZone, { animate = true } = {}) {
         stunCount: 0,
         vampireCount: 0,
         playerMaxHP: p.stats.maxHealth,
-        enemyMaxHP: enemy.stats.maxHealth,
+        enemyMaxHP: enemies.reduce((sum, actor) => sum + actor.stats.maxHealth, 0),
         playerFinalHP: 0,
         enemyFinalHP: 0,
         roundDetails: []
@@ -3577,16 +3573,17 @@ async function executeRound(effectiveZone, { animate = true } = {}) {
       if (!hasHeroes) recordDot(p)
     }
   }
-  if (enemy.currentHealth > 0) {
-    applyBuffs(enemy)
-    if (!hasHeroes) recordDot(enemy)
+  for (const opponent of enemies) {
+    if (opponent.currentHealth <= 0) continue
+    applyBuffs(opponent)
+    if (!hasHeroes) recordDot(opponent)
   }
 
   // 2. 玩家行动：每个存活角色按职业AI选择行为
   const attackingPlayers = []
   const s = store()
   let castStart = 0
-  const heroContext = hasHeroes ? (encounter.heroContext ||= createHeroCombat(players, enemy)) : null
+  const heroContext = hasHeroes ? (encounter.heroContext ||= createHeroCombat(players, enemies)) : null
   if (heroContext) heroContext.reportTo({
     heal: (source, target, amount) => {
       if (amount > 0) {
@@ -3607,6 +3604,7 @@ async function executeRound(effectiveZone, { animate = true } = {}) {
     }
   })
   const heroResults = heroContext?.beginRound() || []
+  const enemy = enemies.find(actor => actor.currentHealth > 0)
   // 刷新每个成员的实时 buff 标记（hasShield/hasBuff）与实时血量，供 chooseMemberAction 智能选目标
   // player.buffs 是实时战斗实体上的 buff 列表，shield/buff 施加后立即可见
   // 修复 BUG D：原仅同步 hasShield/hasBuff，未同步 ms.hp → AI 用上一回合的旧 HP 判定 selfHPpct，
@@ -3626,7 +3624,7 @@ async function executeRound(effectiveZone, { animate = true } = {}) {
     ms.hasBuff = buffMap
   }
   for (const p of players) {
-    if (p.currentHealth <= 0) continue
+    if (!enemy || p.currentHealth <= 0) continue
     if (p.heroCombat) { attackingPlayers.push(p); continue }
     const memberState = teamMemberStates.value.find(ms => ms.memberId === p.memberId)
     if (!memberState) continue
@@ -3753,7 +3751,7 @@ async function executeRound(effectiveZone, { animate = true } = {}) {
   const manager = encounter.manager ||= new CombatManager(null, null)
   if (manager.round === 0) manager.start()
   const allAlivePlayers = players.filter(p => p && p.currentHealth > 0)
-  const turnResult = manager.executeTurn(attackingPlayers, enemy, allAlivePlayers, heroContext, recordImpact)
+  const turnResult = manager.executeTurn(attackingPlayers, enemies, allAlivePlayers, heroContext, recordImpact)
 
   // 3. 怪物行动 + 玩家攻击：executeTurn 按速度排序处理所有攻击者
 
@@ -3893,9 +3891,10 @@ async function executeRound(effectiveZone, { animate = true } = {}) {
       tookDamageThisRound.add(p.memberId)
     }
   }
-  const enemyDot = recordDot(enemy)
-  if (enemyDot > 0) {
-    roundLog.push(`🔥 ${enemy.name}受到${enemyDot}点持续伤害`)
+  for (const opponent of enemies) {
+    if (opponent.currentHealth <= 0) continue
+    const enemyDot = recordDot(opponent)
+    if (enemyDot > 0) roundLog.push(`🔥 ${opponent.name}受到${enemyDot}点持续伤害`)
   }
 
   // 更新每个成员的"上一回合是否受到伤害"标记，供下一回合盾系AI判定
@@ -3907,7 +3906,8 @@ async function executeRound(effectiveZone, { animate = true } = {}) {
   encounter.combatLog.push(...roundLog)
 
   // 检查战斗是否结束
-  const battleStatus = isBattleOver(players, enemy)
+  const battleStatus = isBattleOver(players, enemies)
+  if (boss) encounter.nextBossIntent = battleStatus.over ? null : bossIntent(encounter.round + 1, boss, boss.bossIntent)
   if (events) {
     encounter.presentation = {
       round: encounter.round,
@@ -3915,7 +3915,8 @@ async function executeRound(effectiveZone, { animate = true } = {}) {
       events,
       startHp,
       hp: snapshotHp(),
-      finished: battleStatus.over
+      finished: battleStatus.over,
+      nextBossIntent: encounter.nextBossIntent
     }
   }
   if (battleStatus.over) {
@@ -3928,13 +3929,21 @@ async function executeRound(effectiveZone, { animate = true } = {}) {
       const cs = encounter.combatStats[p.memberId]
       if (cs) {
         cs.playerFinalHP = Math.round(p.currentHealth)
-        cs.enemyFinalHP = Math.round(enemy.currentHealth)
+        cs.enemyFinalHP = Math.round(enemies.reduce((sum, actor) => sum + actor.currentHealth, 0))
       }
     }
     return { finished: true, victory: battleStatus.victory, lastPlayerAttacker: killBlowAttacker || lastPlayerAttacker }
   }
 
   return { finished: false }
+}
+
+function bossIntent(round, boss, previous) {
+  if (previous?.kind === 'charge') return { kind: 'strike', name: '破阵重击' }
+  if (round > 1 && round % (boss.currentHealth <= boss.stats.maxHealth / 2 ? 3 : 4) === 0) {
+    return { kind: 'charge', name: '聚煞蓄势' }
+  }
+  return { kind: 'normal', name: '试探进攻' }
 }
 
 // 构建挂机仪表盘怪物快照（怪物信息面板数据源：currentIdleEnemy）
@@ -3960,6 +3969,20 @@ function buildIdleEnemySnapshot(enemy, currentHealth) {
     effects: curHP <= 0 ? [] : (enemy.buffs || [])
       .filter(buff => buff.duration > 0 && ['stun', 'damage_over_time', 'heal_down'].includes(buff.type))
       .map(buff => ({ type: 'debuff', name: { stun: '眩晕', damage_over_time: '持续伤害', heal_down: '减疗' }[buff.type], duration: buff.duration }))
+  }
+}
+
+function buildEncounterEnemySnapshot(encounter) {
+  const enemies = encounter.enemies || [encounter.enemy]
+  if (enemies.length === 1) return buildIdleEnemySnapshot(enemies[0], enemies[0].currentHealth)
+  const health = enemies.reduce((sum, enemy) => sum + enemy.currentHealth, 0)
+  const maxHealth = enemies.reduce((sum, enemy) => sum + enemy.stats.maxHealth, 0)
+  return {
+    ...buildIdleEnemySnapshot(encounter.enemy, health),
+    name: enemies.map(enemy => enemy.name).join('、'), maxHealth,
+    livingCount: enemies.filter(enemy => enemy.currentHealth > 0).length,
+    packSize: enemies.length,
+    hpPercent: `${Math.round(100 * health / maxHealth)}%`, effects: []
   }
 }
 
@@ -4036,89 +4059,31 @@ async function runIdleEncounter() {
       idleDiag.value.lastStage = '创建新遭遇'
       let enemyData
       let enemy
-      if (inBossPhase && bossAttemptedRound.value !== roundIndex && effectiveZone.bosses && effectiveZone.bosses.length) {
-        // ===== 本轮 BOSS 决战窗口（最后 1 分钟）：必刷新秘境 BOSS（限时 1 分钟，失败则进入下一轮） =====
-        isBossEncounter = true
-        bossSpawned.value = true
-        bossSpawnRound.value = roundIndex
-        bossAttemptedRound.value = roundIndex
-        bossSpawnTime.value = elapsedMs
-        // 灭世难度：必刷1~2个人物BOSS；其他难度：尝试人物BOSS，未命中走原怪物BOSS
-        // 使用挂机锁定的 diff.key（而非 selectedDifficultyKey.value），避免挂机中切难度导致判定漂移
-        const allBosses = []
-        if (diff.key === 'mieshi') {
-          // 灭世难度必刷1~2个人物BOSS（种类固定，从挂机开始时分配的候选中取）
-          // 不再每轮 refreshCharacterBosses，确保种类与外部提示一致
-          const bossCount = Math.random() < 0.5 ? 1 : 2
-          for (let i = 0; i < bossCount; i++) {
-            // 从固定候选中按索引取人物BOSS（i=0 取第一个，i=1 取第二个）
-            const charEnemy = tryCreateCharacterBossEnemy(effectiveZone, diff.key, i)
-            if (charEnemy) {
-              allBosses.push(charEnemy)
-            } else {
-              // 兜底：人物候选缺失时退化为怪物BOSS
-              const bossData = effectiveZone.bosses[Math.floor(Math.random() * effectiveZone.bosses.length)]
-              allBosses.push(tryCreateVariantBossEnemy(bossData, effectiveZone, diff.key) || createBossEnemy(bossData, effectiveZone))
-            }
-          }
-        } else {
-          // 非灭世难度走原逻辑：尝试人物BOSS，未命中走怪物BOSS（含变种）
-          enemy = tryCreateCharacterBossEnemy(effectiveZone, diff.key)
-          if (!enemy) {
-            const bossData = effectiveZone.bosses[Math.floor(Math.random() * effectiveZone.bosses.length)]
-            enemy = tryCreateVariantBossEnemy(bossData, effectiveZone, diff.key) || createBossEnemy(bossData, effectiveZone)
-          }
-          allBosses.push(enemy)
-        }
-        enemy = allBosses[0]
-        enemyData = { mainEnemy: enemy, allBosses, hasBoss: true, isElite: false }
-        const bossNames = allBosses.map(b => b.name).join('、')
-        idleDiag.value.lastEnemyName = 'BOSS ' + bossNames + '(HP=' + enemy.stats.maxHealth + ',ATK=' + enemy.stats.damage + ')'
-        // 人物 BOSS 入场演出：立绘从上而下在屏幕中间展示后，从下方滑出
-        // 修复"登场的是 A 展示的是 B"：原循环对 allBosses 中每个 BOSS 都调一次
-        // triggerCharacterBossIntro，第二次同步覆盖第一次，UI 只渲染最后一个 B。
-        // 现在仅对主敌（allBosses[0]）触发，确保战斗主目标与立绘展示一致。
-        if (enemy.isCharacterBoss) triggerCharacterBossIntro(enemy)
-        addLog('header', `👑【${zone.name}·${diff.label}】第 ${roundIndex + 1} 轮 BOSS 决战：${bossNames}！限时 1 分钟内击杀，失败则进入下一轮！`)
-        // 在完整战斗日志中插入本轮 BOSS 分隔符，便于「查看完整日志」按场次区分
-        idleCombatLog.value.push(`—— 第 ${roundIndex + 1} 轮 BOSS · ${bossNames} ——`)
-      } else if (farmPhaseRandomBoss) {
-        // ===== 前 4 分钟小怪阶段：~7% 概率偶遇 BOSS（同样计入本轮 BOSS 已刷标记，避免重复刷） =====
-        // 注意：仅灭世难度会刷人物BOSS，其他难度偶遇的仍是怪物BOSS
-        isBossEncounter = true
-        bossSpawned.value = true
-        bossSpawnRound.value = roundIndex
-        bossAttemptedRound.value = roundIndex
-        bossSpawnTime.value = elapsedMs
+      const scheduledBoss = inBossPhase && bossAttemptedRound.value !== roundIndex && effectiveZone.bosses?.length
+      if (scheduledBoss || farmPhaseRandomBoss) {
+        const bossData = pick(effectiveZone.bosses)
         enemy = tryCreateCharacterBossEnemy(effectiveZone, diff.key)
-        if (!enemy) {
-          const bossData = effectiveZone.bosses[Math.floor(Math.random() * effectiveZone.bosses.length)]
-          enemy = tryCreateVariantBossEnemy(bossData, effectiveZone, diff.key) || createBossEnemy(bossData, effectiveZone)
-        }
-        enemyData = { mainEnemy: enemy, allBosses: [enemy], hasBoss: true, isElite: false }
-        idleDiag.value.lastEnemyName = 'BOSS ' + enemy.name + '(HP=' + enemy.stats.maxHealth + ',ATK=' + enemy.stats.damage + ')'
-        // 人物 BOSS 入场演出：立绘从上而下在屏幕中间展示后，从下方滑出
-        if (enemy.isCharacterBoss) triggerCharacterBossIntro(enemy)
-        addLog('header', `👑【${zone.name}·${diff.label}】偶遇 BOSS：${enemy.name}！限时 1 分钟内击杀！`)
-        idleCombatLog.value.push(`—— 第 ${roundIndex + 1} 轮 BOSS · ${enemy.name} ——`)
+          || tryCreateVariantBossEnemy(bossData, effectiveZone, diff.key) || createBossEnemy(bossData, effectiveZone)
+        enemyData = { mainEnemy: enemy, enemies: [enemy], hasBoss: true, isElite: false }
+        bossAttemptedRound.value = roundIndex
       } else {
-        if (inBossPhase && bossAttemptedRound.value !== roundIndex) {
-          // 到达 BOSS 窗口但本秘境无 BOSS 配置：退化为普通遭遇继续刷（极少见，避免卡死）
-          idleDiag.value.lastStage = 'BOSS窗口但无boss配置，退化为普通遭遇'
-        }
         enemyData = generateZoneEnemy(effectiveZone, count, diff.key)
         enemy = enemyData.mainEnemy
-        // 普通遭遇也可能随机刷出 BOSS（generateZoneEnemy 按难度概率生成）
-        // 必须同步标记 isBossEncounter，否则奖励与立绘演出都按普通怪处理
-        if (enemyData.hasBoss || enemy.tier === 'boss') {
-          isBossEncounter = true
-        }
-        idleDiag.value.lastEnemyName = enemy.name + '(HP=' + enemy.stats.maxHealth + ',ATK=' + enemy.stats.damage + ')'
       }
-      // 人物 BOSS 已在 createCharacterBossEnemy 中赋好人物立绘，此处不覆盖
-      if (!enemy.isCharacterBoss) {
-        enemy.avatar = getMonsterAvatarSync(enemy.name, 'thumbnail')
-        enemy.portrait = getMonsterAvatarSync(enemy.name, 'full')
+      if (enemyData.hasBoss) {
+        isBossEncounter = true
+        bossSpawned.value = true
+        bossSpawnRound.value = roundIndex
+        bossSpawnTime.value = elapsedMs
+        if (enemy.isCharacterBoss) triggerCharacterBossIntro(enemy)
+        addLog('header', `👑【${zone.name}·${diff.label}】${scheduledBoss ? '首领决战' : '遭遇首领'}：${enemy.name}！限时 ${BOSS_TIME_LIMIT_MS / 1000} 秒。`)
+        idleCombatLog.value.push(`—— 第 ${roundIndex + 1} 轮 BOSS · ${enemy.name} ——`)
+      }
+      idleDiag.value.lastEnemyName = enemyData.enemies.map(actor => actor.name).join('、')
+      for (const actor of enemyData.enemies) {
+        if (actor.isCharacterBoss) continue
+        actor.avatar = getMonsterAvatarSync(actor.name, 'thumbnail')
+        actor.portrait = getMonsterAvatarSync(actor.name, 'full')
       }
 
       // 创建玩家 CombatEntity（继承 teamMemberStates 当前血量）
@@ -4145,6 +4110,8 @@ async function runIdleEncounter() {
 
       currentEncounter.value = {
         enemy,
+        enemies: enemyData.enemies,
+        zoneName: zone.name,
         players: playerEntities,
         round: 0,
         inProgress: true,
@@ -4160,7 +4127,7 @@ async function runIdleEncounter() {
 
       // 战斗开始即设置挂机仪表盘怪物快照，修复"挂机中怪物信息仪表盘消失"
       // （此前 currentIdleEnemy 仅在战斗结束才赋值，导致战斗中面板为空/显示上一场残留）
-      currentIdleEnemy.value = buildIdleEnemySnapshot(enemy, enemy.currentHealth)
+      currentIdleEnemy.value = buildEncounterEnemySnapshot(currentEncounter.value)
 
       // 普通遭遇：插入场次分隔符与开场叙事日志（BOSS 场已在上面单独处理）
       if (!isBossEncounter) {
@@ -4168,8 +4135,7 @@ async function runIdleEncounter() {
         addLog('header', `【${zone.name}·${diff.label}】第 ${count} 次探索`)
         const scenePool = (ZONE_SCENES[zone.id] && ZONE_SCENES[zone.id].length) ? ZONE_SCENES[zone.id] : SCENES
         addLog('scene', pick(scenePool))
-        const appearPool = ENEMY_APPEAR[enemy.tier] || ENEMY_APPEAR.normal
-        addLog('enemy-' + enemy.tier, pick(appearPool)(enemy.name))
+        addLog('enemy-' + enemy.tier, `敌阵三名：${enemyData.enemies.map(actor => actor.name).join('、')}`)
       }
     }
 
@@ -4201,15 +4167,7 @@ async function runIdleEncounter() {
         combatLogSynced = cl.length
       }
       // 逐回合刷新仪表盘怪物血量，让挂机中怪物信息面板实时反映 currentEncounter.enemy
-      if (currentIdleEnemy.value) {
-        const liveHP = currentEncounter.value.enemy.currentHealth
-        const liveMax = currentEncounter.value.enemy.stats.maxHealth || 0
-        currentIdleEnemy.value.currentHealth = Math.round(liveHP)
-        currentIdleEnemy.value.hpPercent = liveMax > 0
-          ? Math.max(0, Math.min(100, (liveHP / liveMax) * 100)).toFixed(0) + '%'
-          : '0%'
-        currentIdleEnemy.value.dead = liveHP <= 0
-      }
+      currentIdleEnemy.value = buildEncounterEnemySnapshot(currentEncounter.value)
       // 已打完的遭遇立即结算，避免演出等待期间关闭页面导致丢失战果。
       if (roundResult.finished) break
       const interval = currentEncounter.value.enemy.tier === 'boss' ? IDLE_BOSS_ROUND_INTERVAL : IDLE_ROUND_INTERVAL
@@ -4360,7 +4318,7 @@ async function runIdleEncounter() {
         runStats.value.defeats++
       }
 
-      currentIdleEnemy.value = buildIdleEnemySnapshot(enemy, enemy.currentHealth)
+      currentIdleEnemy.value = buildEncounterEnemySnapshot(encounter)
 
       // 构建 combatResults（兼容 logEncounter）
       const combatResults = []
@@ -4384,7 +4342,8 @@ async function runIdleEncounter() {
         runStats.value.totalShieldAbsorbed += Math.max(0, Math.round(cs.shieldAbsorbed || 0))
       }
 
-      logEncounter(zone, diff, count, enemy, victory, rewards, loss, combatResults, roleEffects)
+      const enemyLabel = encounter.enemies?.length > 1 ? { ...enemy, name: encounter.enemies.map(actor => actor.name).join('、'), packSize: encounter.enemies.length } : enemy
+      logEncounter(zone, diff, count, enemyLabel, victory, rewards, loss, combatResults, roleEffects)
 
       // 实时战斗模式：currentEncounter 已在 runIdleEncounter 中按回合推进，
       // BattleStage 直接渲染 currentEncounter。战斗结束后仅置 inProgress=false，
@@ -4397,7 +4356,7 @@ async function runIdleEncounter() {
       currentEncounterSummary.value = {
         count,
         victory,
-        enemyName: enemy.name,
+        enemyName: enemyLabel.name,
         enemyTier: enemy.tier,
         rewards: rewards.map(r => ({ type: r.type, name: r.name, amount: r.amount, rarity: r.rarity, info: r.info })),
         loss,

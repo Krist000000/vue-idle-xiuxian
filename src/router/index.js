@@ -1,6 +1,6 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
 import { usePlayerStore } from '../stores/player'
-import { useAuthStore } from '../stores/auth'
+import { isPlaytest, useAuthStore } from '../stores/auth'
 
 // 视图全部改为路由懒加载：首屏只加载入口视图对应 chunk，
 // 其余页面（宗门/背包/探索/八卦炉/抽卡等）按需分包，显著降低首屏 JS 体积
@@ -46,7 +46,7 @@ const routes = [
     component: () => import('../views/Settings.vue'),
     meta: { requiresGame: true }
   },
-  {
+  ...(!isPlaytest ? [{
     path: '/gm',
     name: 'gm',
     component: () => import('../views/GM.vue'),
@@ -73,7 +73,7 @@ const routes = [
         next()
       }
     }
-  },
+  }] : []),
   {
     path: '/alchemy',
     name: 'alchemy',

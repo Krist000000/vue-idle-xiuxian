@@ -15,11 +15,11 @@
       <div class="stage-heading">
         <span class="stage-zone">{{ encounter.zoneName || '秘境' }}</span>
         <span class="stage-dot">·</span>
-        <span class="stage-enemy-name">{{ encounter.enemy?.name }}</span>
+        <span class="stage-enemy-name">{{ enemyActors.length > 1 ? '杂兵列阵' : encounter.enemy?.name }}</span>
       </div>
       <div class="stage-badges">
         <span v-if="effectBadge" class="effect-badge" :class="effectBadge.cls">{{ effectBadge.text }}</span>
-        <span v-if="!encounter.inProgress && !playing && encounter.enemy.currentHealth <= 0" class="result-badge victory">胜利</span>
+        <span v-if="!encounter.inProgress && !playing && enemiesDefeated" class="result-badge victory">胜利</span>
         <span v-else-if="!encounter.inProgress && !playing" class="result-badge defeat">{{ encounter.players.every(p => p.currentHealth <= 0) ? '败北' : '战斗结束' }}</span>
       </div>
       <!-- 视角切换：俯视演武场 / 圆徽对决 -->
@@ -66,7 +66,7 @@
     </div>
 
     <!-- 战斗舞台：俯视演武场（默认） / 圆徽对决 -->
-    <div class="battle-field" ref="fieldRef" :class="beatFrame && `style-${beatFrame.styleId}`"
+    <div class="battle-field" ref="fieldRef" :class="[beatFrame && `style-${beatFrame.styleId}`, { 'has-pack': enemyActors.length > 1 }]"
       :style="{ '--beat-ms': `${beatFrame?.step || 330}ms` }">
     <div v-if="entrance && isBossFight" :key="sceneKey" class="boss-entrance">
       <span>首领现身</span><strong>{{ encounter.enemy.name }}</strong>
@@ -75,11 +75,14 @@
       v-if="battleView === 'arena'"
       :encounter="encounter"
       :fx="topDownFx"
-      :enemy-avatar="enemyAvatar"
-      :enemy-portrait="enemyPortrait"
+      :enemy-actors="enemyActors"
       :enemy-accent="enemyAccent"
       :tier-text="tierText"
       :has-pet-assist="hasPetAssist"
+      :frame="beatFrame"
+      :quality="playerStore.fxQuality"
+      :dynamic-portrait="playerStore.dynamicPortrait"
+      :motion-paused="!online"
     />
 
     <!-- 对决视角：我方三角阵型（底边对敌） vs 敌方大立绘 -->
@@ -134,53 +137,57 @@
       </div>
 
       <!-- 右侧：敌方大立绘 -->
-      <div class="enemy-side">
-        <div class="fighter enemy" data-battle-actor="enemy" :class="getEnemyClasses()">
+      <div class="enemy-side" :class="{ 'pack-formation': enemyActors.length > 1 }">
+        <div v-for="actor in enemyActors" :key="actor.id" class="fighter enemy" :data-battle-actor="actor.id"
+          :class="[getEnemyClasses(actor), actor.entity.packRole]">
           <div class="medallion enemy-medallion">
             <BattleRing
               class="medallion-ring"
-              :pct="enemyHpPct"
+              :pct="actor.pct"
               :size="190"
               :stroke="6"
               gap="left"
-              :tier="encounter.enemy?.tier || 'normal'"
+              :tier="actor.entity.tier || 'normal'"
             />
             <div class="avatar-wrap enemy-avatar-wrap">
               <div
                 class="fighter-avatar enemy-avatar"
-                :class="{ 'clickable-portrait': isImageUrl(enemyAvatar) }"
-                @click="openMonsterPortrait"
+                :class="{ 'clickable-portrait': isImageUrl(actor.avatar) }"
+                @click="openMonsterPortrait(actor)"
               >
                 <img
-                  v-if="isImageUrl(enemyAvatar)"
-                  :src="enemyAvatar"
+                  v-if="isImageUrl(actor.avatar)"
+                  :src="actor.avatar"
                   class="enemy-avatar-img"
-                  :alt="encounter.enemy?.name"
+                  :alt="actor.entity.name"
                   decoding="async"
                 />
-                <span v-else class="enemy-emoji">{{ enemyEmoji }}</span>
+                 <span v-else class="enemy-emoji">{{ actor.entity.tier === 'boss' ? '👹' : actor.entity.name[0] }}</span>
               </div>
-              <div v-if="stunTarget === 'enemy'" class="stun-stars">💫</div>
-              <div v-if="frozenTarget === 'enemy'" class="frozen-overlay"></div>
-              <div v-if="burningTargets.includes('enemy')" class="burn-overlay"></div>
-              <div v-if="bleedingTargets.includes('enemy')" class="bleed-overlay"></div>
-              <div v-if="poisonTargets.includes('enemy')" class="poison-overlay"></div>
-              <div v-if="shockedTarget === 'enemy'" class="shock-overlay"></div>
-               <div v-if="shieldTargets.includes('enemy')" class="shield-overlay"></div>
-              <div v-if="healingTargets.includes('enemy')" class="heal-overlay"></div>
-              <div v-if="comboShadowEnemy" class="combo-shadow"></div>
+              <div v-if="stunTarget === actor.id" class="stun-stars">💫</div>
+              <div v-if="frozenTarget === actor.id" class="frozen-overlay"></div>
+              <div v-if="burningTargets.includes(actor.id)" class="burn-overlay"></div>
+              <div v-if="bleedingTargets.includes(actor.id)" class="bleed-overlay"></div>
+              <div v-if="poisonTargets.includes(actor.id)" class="poison-overlay"></div>
+              <div v-if="shockedTarget === actor.id" class="shock-overlay"></div>
+              <div v-if="shieldTargets.includes(actor.id)" class="shield-overlay"></div>
+              <div v-if="healingTargets.includes(actor.id)" class="heal-overlay"></div>
+              <div v-if="comboShadows.includes(actor.id)" class="combo-shadow"></div>
             </div>
           </div>
           <div class="fighter-info enemy-info">
-            <span class="tier-badge" :class="'tier-' + (encounter.enemy?.tier || 'normal')">{{ tierText }}</span>
-            <div class="fighter-name enemy-name">{{ encounter.enemy?.name }}</div>
-            <div class="hp-text enemy-hp-text">{{ formatNumber(Math.round(displayEnemyHp ?? encounter.enemy.currentHealth)) }}/{{ formatNumber(displayEnemyMaxHp || encounter.enemy.stats.maxHealth || 0) }}</div>
+            <span class="tier-badge" :class="'tier-' + actor.entity.tier">{{ actor.entity.tier === 'elite' ? '精英' : packLabels[actor.entity.packRole] || tierText }}</span>
+            <div class="fighter-name enemy-name" :title="actor.entity.name">{{ actor.entity.name }}</div>
+            <div class="hp-text enemy-hp-text">{{ formatNumber(Math.round(actor.hp)) }}/{{ formatNumber(actor.max) }}</div>
           </div>
         </div>
       </div>
     </div>
 
       <BattleImpactLayer :frame="beatFrame" :field="fieldRef" :view="battleView" :quality="playerStore.fxQuality" />
+    </div>
+    <div v-if="isBossFight && encounter.inProgress && bossWarning" class="boss-intent" :class="bossWarning.kind">
+      <span>首领意图</span><strong>{{ bossWarning.name }}</strong><small>{{ bossWarning.kind === 'strike' ? '下一回合 · 重击' : '下一回合 · 蓄势' }}</small>
     </div>
     <SkillCinematic :key="sceneKey" :event="spotlight" embedded />
 
@@ -194,10 +201,10 @@
       </div>
       <div class="battle-log-header">
         <span class="battle-log-title"><i class="log-live-dot"></i>实时战报</span>
-        <button class="view-full-log-btn" @click="showFullLog = true">战报全文</button>
+        <button v-if="!practice" class="view-full-log-btn" @click="showFullLog = true">战报全文</button>
       </div>
       <div class="battle-log-list">
-        <TransitionGroup name="log-fade" tag="div" class="battle-log-list-inner">
+        <TransitionGroup :css="!practice" name="log-fade" tag="div" class="battle-log-list-inner">
           <div
             v-for="(log, idx) in battleLogDisplay"
             :key="log.id"
@@ -280,7 +287,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, watch, onUnmounted, computed, nextTick } from 'vue'
+import { ref, reactive, shallowRef, watch, onUnmounted, computed, nextTick } from 'vue'
 import { useIdleSystem } from '../composables/useIdleSystem.js'
 import { usePlayerStore } from '../stores/player.js'
 import { getMonsterAvatarSync, monsterManifestVersion } from '../plugins/monsters'
@@ -292,9 +299,11 @@ import BattleImpactLayer from './BattleImpactLayer.vue'
 import { useBattleView } from '../composables/useBattleView.js'
 import { useBattleSound } from '../composables/useBattleSound.js'
 import { battleStyles, getBattleStyle, getBattleTiming, makeBattleBeats } from '../plugins/battlePresentation.js'
+import { SWORD_IMPACT, SWORD_RECALL } from '../plugins/swordMotion.js'
 
 const props = defineProps({
-  encounter: { type: Object, default: null }
+  encounter: { type: Object, default: null },
+  practice: { type: Boolean, default: false }
 })
 
 const playerStore = usePlayerStore()
@@ -311,7 +320,13 @@ const isBossFight = computed(() => props.encounter?.enemy?.tier === 'boss')
 const { displayLogs, clearIdleLogs } = useIdleSystem()
 
 const fieldRef = ref(null)
-const { battleView, setBattleView } = useBattleView()
+const { battleView: preferredView, setBattleView: setPreferredView } = useBattleView()
+const practiceView = ref('arena')
+const battleView = computed(() => props.practice ? practiceView.value : preferredView.value)
+function setBattleView(view) {
+  if (props.practice) practiceView.value = view
+  else setPreferredView(view)
+}
 const { enabled: soundEnabled, toggle: toggleSound, unlock: unlockSound, play: playSound } = useBattleSound()
 
 // 动画状态
@@ -331,13 +346,13 @@ const healingTargets = reactive([])
 const dodgeTarget = ref(null)
 const effectBadge = ref(null)
 const comboShadows = reactive([])
-const comboShadowEnemy = ref(false)
 const beatFrame = ref(null)
 const spotlight = ref(null)
 const playing = ref(false)
 const displayedRound = ref(0)
 const sceneKey = ref(0)
 const entrance = ref(false)
+const online = ref(navigator.onLine)
 let entranceTimer
 const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)')
 
@@ -363,14 +378,11 @@ const showMonsterPortrait = ref(false)
 const monsterPortraitUrl = ref('')
 const monsterPortraitName = ref('')
 
-function openMonsterPortrait() {
-  const enemy = props.encounter?.enemy
-  if (!enemy) return
-  // 优先用响应式 computed（manifest 就绪后返回真实立绘 URL），回退到 enemy 对象上已赋值的字段
-  const portrait = enemyPortrait.value || enemy.portrait || enemyAvatar.value || enemy.avatar
+function openMonsterPortrait(actor) {
+  const portrait = actor.portrait || actor.avatar
   if (isImageUrl(portrait)) {
     monsterPortraitUrl.value = portrait
-    monsterPortraitName.value = enemy.name || '怪物'
+    monsterPortraitName.value = actor.entity.name || '怪物'
     showMonsterPortrait.value = true
   }
 }
@@ -387,13 +399,21 @@ function isImageUrl(str) {
   return /\.(jpg|jpeg|png|webp|gif|svg|ico|avif)$/i.test(str)
 }
 
-const enemyHpPct = computed(() => {
-  const e = props.encounter?.enemy
-  if (!e || !e.stats) return 0
-  const hp = displayEnemyHp.value ?? e.currentHealth
-  const max = displayEnemyMaxHp.value > 0 ? displayEnemyMaxHp.value : (e.stats.maxHealth || 1)
-  return Math.max(0, Math.min(100, (hp / (max || 1)) * 100))
+const packLabels = { front: '前卫', flank: '侧袭', rear: '后阵' }
+const enemyActors = computed(() => {
+  void monsterManifestVersion.value
+  return (props.encounter?.enemies || [props.encounter?.enemy]).filter(Boolean).map(entity => {
+    const id = entity.memberId ?? 'enemy'
+    const hp = (id === 'enemy' ? displayEnemyHp.value : displayMemberHp[id]) ?? entity.currentHealth
+    const max = entity.stats.maxHealth || 1
+    const avatar = entity.isCharacterBoss ? entity.avatar || entity.portrait : getMonsterAvatarSync(entity.name, 'thumbnail')
+    const portrait = entity.isCharacterBoss ? entity.portrait || entity.avatar : getMonsterAvatarSync(entity.name, 'full')
+    return { id, entity, hp, max, pct: Math.min(100, Math.max(0, hp / max * 100)), avatar, portrait }
+  })
 })
+const enemiesDefeated = computed(() => enemyActors.value.every(actor => actor.entity.currentHealth <= 0))
+const shownIntent = shallowRef(null)
+const bossWarning = computed(() => shownIntent.value?.kind !== 'normal' ? shownIntent.value : null)
 
 // 实时显示：最多3条，来自 encounter.combatLog 字符串数组
 function logType(text) {
@@ -475,39 +495,6 @@ onUnmounted(() => {
   if (el) el.removeEventListener('scroll', handleLogScroll)
 })
 
-const enemyEmoji = computed(() => {
-  const tier = props.encounter?.enemy?.tier
-  if (tier === 'boss') return '👹'
-  if (tier === 'elite') return '👺'
-  return '🐺'
-})
-
-// 怪物头像/立绘：响应式获取
-// 修复「manifest 异步加载完前 getMonsterAvatarSync 返回 emoji，enemy.avatar 已赋值不会更新」的 bug
-// 通过显式访问 monsterManifestVersion.value 建立响应式依赖，manifest 加载完后自动刷新
-const enemyAvatar = computed(() => {
-  // eslint-disable-next-line no-unused-expressions
-  monsterManifestVersion.value  // 建立响应式依赖
-  const enemy = props.encounter?.enemy
-  if (!enemy) return ''
-  // 人物 BOSS：直接用已赋值的人物头像（不查怪物 manifest）
-  if (enemy.isCharacterBoss && (enemy.avatar || enemy.portrait)) {
-    return enemy.avatar || enemy.portrait || ''
-  }
-  // 普通怪物：用怪物名实时获取（manifest 就绪后返回真实 URL，未就绪返回 emoji）
-  const url = getMonsterAvatarSync(enemy.name, 'thumbnail')
-  return url
-})
-const enemyPortrait = computed(() => {
-  // eslint-disable-next-line no-unused-expressions
-  monsterManifestVersion.value
-  const enemy = props.encounter?.enemy
-  if (!enemy) return ''
-  if (enemy.isCharacterBoss && (enemy.portrait || enemy.avatar)) {
-    return enemy.portrait || enemy.avatar || ''
-  }
-  return getMonsterAvatarSync(enemy.name, 'full')
-})
 const tierText = computed(() => {
   const t = props.encounter?.enemy?.tier
   if (t === 'boss') return 'BOSS'
@@ -546,7 +533,6 @@ function clearTransient() {
   stunTarget.value = ''
   dodgeTarget.value = null
   burningTargets.length = healingTargets.length = comboShadows.length = shieldTargets.length = 0
-  comboShadowEnemy.value = false
   effectBadge.value = null
 }
 
@@ -556,12 +542,15 @@ function syncHp(hp) {
   for (const p of props.encounter?.players || []) {
     if (Number.isFinite(hp[p.memberId])) displayMemberHp[p.memberId] = Math.max(0, hp[p.memberId])
   }
+  for (const enemy of props.encounter?.enemies || []) {
+    if (enemy.memberId && Number.isFinite(hp[enemy.memberId])) displayMemberHp[enemy.memberId] = Math.max(0, hp[enemy.memberId])
+  }
 }
 
 function applyImpact(beat) {
   const marks = []
   const mark = (id, lead, value, tone) => marks.push({ id, lead, value, tone })
-  const target = id => id === 'enemy' ? id : `member-${id}`
+  const target = id => enemyActors.value.some(actor => actor.id === id) ? id : `member-${id}`
   for (const event of beat.events) {
     syncHp({ [event.attackerId]: event.attackerHP, [event.defenderId]: event.defenderHP })
     if (event.kind === 'heal') {
@@ -589,10 +578,7 @@ function applyImpact(beat) {
     activeDefender.value = target(beat.defenderId)
     hurtLevel.value = beat.isCrit || beat.damage / Math.max(1, beat.defenderMaxHP) >= .25 ? 'strong' : 'mild'
   }
-  if (beat.isCombo && !beat.isDodged) {
-    if (beat.attackerId === 'enemy') comboShadowEnemy.value = true
-    else comboShadows.push(beat.attackerId)
-  }
+  if (beat.isCombo && !beat.isDodged) comboShadows.push(beat.attackerId)
   const status = beat.isDodged ? ['闪避', 'dodge'] : beat.isCrit ? ['暴击', 'crit'] : beat.isStun ? ['眩晕', 'stun'] : beat.shieldAbsorbed > 0 ? ['护盾吸收', 'shield'] : beat.isCombo ? ['连击', 'combo'] : beat.skillName?.includes('反击') ? ['反击', 'counter'] : null
   if (status) effectBadge.value = { text: status[0], cls: `badge-${status[1]}` }
   return marks
@@ -602,6 +588,7 @@ let previousPacket
 watch(() => props.encounter?.enemy, enemy => {
   cancelPlayback()
   previousPacket = null
+  shownIntent.value = null
   sceneKey.value++
   clearTimeout(resultHideTimer)
   clearTimeout(entranceTimer)
@@ -617,6 +604,9 @@ watch(() => props.encounter?.enemy, enemy => {
     displayMemberHp[actor.memberId] = actor.currentHealth
     displayMemberMaxHp[actor.memberId] = actor.stats.maxHealth
   }
+  for (const actor of props.encounter?.enemies || []) {
+    if (actor.memberId) displayMemberHp[actor.memberId] = actor.currentHealth
+  }
 }, { immediate: true, flush: 'sync' })
 
 watch(() => props.encounter?.presentation, async (packet, prior) => {
@@ -625,14 +615,19 @@ watch(() => props.encounter?.presentation, async (packet, prior) => {
   cancelPlayback()
   previousPacket = packet
   displayedRound.value = packet.round
-  if (prior === undefined && performance.now() - packet.createdAt > 200) { syncHp(packet.hp); return }
-  if (document.hidden || navigator.onLine === false) { syncHp(packet.hp); return }
+  if ((prior === undefined && performance.now() - packet.createdAt > 200) || document.hidden || navigator.onLine === false) {
+    syncHp(packet.hp)
+    shownIntent.value = packet.nextBossIntent
+    return
+  }
   syncHp(packet.startHp)
   const token = playback
   const beats = makeBattleBeats(packet.events)
   const reduced = motionPreference.matches
   const quality = playerStore.fxQuality
-  const { step, windup } = getBattleTiming(quality, props.encounter.enemy.tier, beats.length, reduced, packet.finished)
+  const swordReturn = beats.find(beat => beat.kind === 'hit' && beat.skillName === '回锋' &&
+    props.encounter.players.some(player => player.memberId === beat.attackerId && player.heroCombat?.id === 'shen-zhaoxue'))
+  const { step, windup, featuredStep } = getBattleTiming(quality, props.encounter.enemy.tier, beats.length, reduced, packet.finished, Boolean(swordReturn))
   playing.value = true
   let featured = false
   for (const beat of beats) {
@@ -641,47 +636,62 @@ watch(() => props.encounter?.presentation, async (packet, prior) => {
     const styleId = getBattleStyle(beat.attackerId, actor?.heroCombat?.id, beat.kind)
     const style = battleStyles[styleId]
     const key = ++eventSeq.value
-    const hasWindup = windup > 0 && ['hit', 'cast', 'shield', 'heal'].includes(beat.kind)
-    const frame = { key, beat, styleId, style, step, reduced }
+    const move = beat === swordReturn && featuredStep ? 'sword-return' : null
+    const beatStep = move ? featuredStep : step
+    const prep = move ? Math.round(beatStep * SWORD_IMPACT) : windup
+    const hasWindup = prep > 0 && ['hit', 'cast', 'shield', 'heal'].includes(beat.kind)
+    const startedAt = performance.now()
+    const sword = move ? { startedAt, step: beatStep } : null
+    const frame = { key, beat, styleId, style, step: beatStep, reduced, move, sword }
     if (!featured && isBossFight.value && actor && beat.skillName && ['hit', 'cast', 'shield', 'heal'].includes(beat.kind)) {
       spotlight.value = {
         isBoss: true, ts: Date.now(), casterId: actor.memberId, casterName: actor.name, portrait: actor.portrait,
-        style, skillName: beat.skillName, skillType: beat.kind === 'hit' ? 'skill_attack' : beat.kind === 'cast' ? (beat.defenderId === 'enemy' ? 'debuff' : 'buff') : beat.kind
+        style, skillName: beat.skillName, skillType: beat.kind === 'hit' ? 'skill_attack' : beat.kind === 'cast' ? (enemyActors.value.some(enemy => enemy.id === beat.defenderId) ? 'debuff' : 'buff') : beat.kind
       }
       featured = true
     }
     if (hasWindup) {
       activeAttacker.value = beat.attackerId
       beatFrame.value = { ...frame, phase: 'windup', marks: [] }
-      await waitBeat(windup)
+      await waitBeat(Math.max(0, startedAt + prep - performance.now()))
       if (token !== playback) return
     }
     beatFrame.value = { ...frame, phase: 'impact', marks: applyImpact(beat) }
     playSound(beat, styleId, isBossFight.value)
-    await waitBeat(step - (hasWindup ? windup : 0))
+    const recallAt = move ? Math.round(beatStep * SWORD_RECALL) : beatStep
+    await waitBeat(Math.max(0, startedAt + recallAt - performance.now()))
     if (token !== playback) return
+    if (move) {
+      beatFrame.value = { ...beatFrame.value, phase: 'recovery' }
+      await waitBeat(Math.max(0, startedAt + beatStep - performance.now()))
+      if (token !== playback) return
+    }
   }
   syncHp(packet.hp)
+  shownIntent.value = packet.nextBossIntent
   if (beatFrame.value) beatFrame.value = { ...beatFrame.value, phase: 'rest', marks: [] }
   clearTransient()
   playing.value = false
 }, { immediate: true })
 
 function handleVisibility() {
+  online.value = navigator.onLine
   if (!document.hidden && navigator.onLine !== false) return
   cancelPlayback()
   syncHp(previousPacket?.hp)
+  shownIntent.value = previousPacket?.nextBossIntent
   entrance.value = false
 }
 document.addEventListener('visibilitychange', handleVisibility)
 window.addEventListener('offline', handleVisibility)
+window.addEventListener('online', handleVisibility)
 window.addEventListener('click', unlockSound, { once: true })
 
 watch([() => props.encounter?.inProgress, playing], ([inProgress, busy]) => {
   const encounter = props.encounter
   if (!encounter?.enemy || !encounter.round || inProgress !== false || busy || lastResultScene === sceneKey.value) return
   lastResultScene = sceneKey.value
-  const victory = encounter.enemy.currentHealth <= 0
+  const victory = enemiesDefeated.value
   if (!isBossFight.value || victory && playerStore.bossKillAnimation || document.hidden) return
   if (!victory && encounter.players.some(p => p.currentHealth > 0)) return
   resultCinematic.value = { show: true, type: victory ? 'victory' : 'defeat', key: sceneKey.value }
@@ -700,14 +710,14 @@ function getMemberClasses(memberId) {
   return classes.join(' ')
 }
 
-function getEnemyClasses() {
+function getEnemyClasses(actor) {
   const classes = []
-  if (activeAttacker.value === 'enemy') classes.push('attacking')
-  if (dodgeTarget.value === 'enemy') classes.push('evading')
-  if (activeDefender.value === 'enemy') {
+  if (activeAttacker.value === actor.id) classes.push('attacking')
+  if (dodgeTarget.value === actor.id) classes.push('evading')
+  if (activeDefender.value === actor.id) {
     classes.push('hurt', 'hurt-' + hurtLevel.value)
   }
-  if ((displayEnemyHp.value ?? props.encounter?.enemy?.currentHealth) <= 0) classes.push('dead')
+  if (actor.hp <= 0) classes.push('dead')
   return classes.join(' ')
 }
 
@@ -718,7 +728,6 @@ const topDownFx = computed(() => ({
   hurtLevel: hurtLevel.value,
   dodgeTarget: dodgeTarget.value,
   comboShadows: [...comboShadows],
-  comboShadowEnemy: comboShadowEnemy.value,
   status: {
     stunTarget: stunTarget.value,
     frozenTarget: frozenTarget.value,
@@ -763,6 +772,7 @@ onUnmounted(() => {
   clearTimeout(entranceTimer)
   document.removeEventListener('visibilitychange', handleVisibility)
   window.removeEventListener('offline', handleVisibility)
+  window.removeEventListener('online', handleVisibility)
   window.removeEventListener('click', unlockSound)
 })
 </script>
@@ -3108,14 +3118,6 @@ html.fx-medium .crit-slash-line, html.fx-medium .crit-flash-radial { will-change
   animation: none;
 }
 
-.battle-stage .fighter.member.attacking .medallion {
-  animation: attackRight 0.4s ease;
-}
-
-.battle-stage .fighter.enemy.attacking .medallion {
-  animation: attackLeft 0.4s ease;
-}
-
 .battle-stage .fighter.hurt .avatar-wrap::after {
   border-radius: 50%;
 }
@@ -3313,27 +3315,16 @@ html.fx-medium .crit-slash-line, html.fx-medium .crit-flash-radial { will-change
 .boss-entrance strong { font: bold clamp(15px, 3vw, 29px)/1.35 'STKaiti', 'KaiTi', serif; }
 @keyframes boss-arrival { 0% { opacity: 0; transform: translateX(14px); } 22%, 78% { opacity: 1; transform: none; } 100% { opacity: 0; transform: none; } }
 
-.battle-field { --strike-x: 14px; --strike-y: -2px; --prep-x: -4px; --strike-turn: 0deg; }
-.battle-field.style-guard { --strike-x: 8px; --strike-y: 2px; --prep-x: -2px; --strike-turn: -3deg; }
-.battle-field.style-fire { --strike-x: 4px; --strike-y: -8px; --prep-x: 0px; --strike-turn: 3deg; }
-.battle-field.style-medicine { --strike-x: 2px; --strike-y: -6px; --prep-x: 0px; }
-.battle-field.style-array { --strike-x: 2px; --strike-y: -10px; --prep-x: 0px; --strike-turn: -3deg; }
-.battle-field.style-enemy { --strike-x: -18px; --strike-y: 4px; --prep-x: 5px; }
 .battle-stage .battle-field .fighter.attacking .medallion,
 .battle-stage .battle-field :deep(.td-unit.attacking .unit-art) {
-  animation: battle-strike var(--beat-ms) cubic-bezier(.22,.56,.29,1) both;
+  animation: none;
+  filter: drop-shadow(0 0 9px #e7d5ad42);
 }
 .battle-stage .battle-field .fighter.evading .medallion,
 .battle-stage .battle-field :deep(.td-unit.evading .unit-art) {
   animation: battle-evade min(var(--beat-ms), 250ms) ease-out;
 }
-@keyframes battle-strike {
-  0% { transform: none; }
-  15% { transform: translateX(var(--prep-x)) scale(.985); }
-  35% { transform: translate(var(--strike-x), var(--strike-y)) rotate(var(--strike-turn)) scale(1.035); }
-  65%, 100% { transform: none; }
-}
-@keyframes battle-evade { 25% { transform: translateY(-7px) scale(.96); opacity: .48; } 100% { transform: none; } }
+@keyframes battle-evade { 25% { translate: 0 -4px; opacity: .48; } 100% { translate: none; } }
 .quality-low :is(.boss-entrance, .result-cinematic *) { animation: none; opacity: 1; }
 .quality-low :deep(.td-dust) { display: none; }
 .quality-low .fighter.hurt *, .quality-low :deep(.td-unit.hurt .unit-art), .quality-low :deep(.td-unit.hurt .unit-hitflash),
@@ -3354,5 +3345,26 @@ html.fx-medium .crit-slash-line, html.fx-medium .crit-flash-radial { will-change
 @media (prefers-reduced-motion: reduce) {
   .boss-entrance, .battle-stage .battle-field .fighter.attacking .medallion, .battle-stage .battle-field .fighter.evading .medallion,
   .battle-stage .battle-field :deep(.td-unit.attacking .unit-art), .battle-stage .battle-field :deep(.td-unit.evading .unit-art) { animation: none; opacity: 1; }
+}
+.boss-intent { display: flex; flex-wrap: wrap; gap: 5px 10px; align-items: baseline; padding: 6px 10px; font-size: 11px; color: #e5c5aa; background: #4a2e286e; border-left: 2px solid #d7a771; }
+.boss-intent.strike { color: #ffdbb7; background: #582d32ba; border-color: #f29178; }
+.boss-intent small { color: #ebbc9d; }
+.battle-stage .enemy-side.pack-formation {
+  --enemy-medal: clamp(37px, 16cqw, 108px);
+  --enemy-medal-gap: clamp(4px, 1.8cqw, 9px);
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, 1fr);
+  align-self: stretch; justify-items: center; align-items: center; min-width: 0;
+}
+.pack-formation .fighter.front { grid-area: 1 / 1 / 3 / 2; }
+.pack-formation .fighter.rear { grid-area: 1 / 2; }
+.pack-formation .fighter.flank { grid-area: 2 / 2; }
+.battle-stage .pack-formation .fighter.enemy { gap: 3px; width: 100%; }
+.battle-stage .pack-formation .fighter-info { width: 100%; text-align: center; }
+.battle-stage .pack-formation .enemy-name { font-size: clamp(8px, 2.7cqw, 14px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.battle-stage .pack-formation .enemy-hp-text { font-size: clamp(7px, 2.35cqw, 12px); white-space: nowrap; }
+.battle-stage .pack-formation .tier-badge { font-size: 8px; padding-inline: 3px; }
+@container (max-width: 455px) {
+  .battle-stage .has-pack .stage-arena { grid-template-columns: minmax(0,1fr) 12px minmax(0,44%); }
+  .battle-stage .enemy-side.pack-formation { --enemy-medal: clamp(36px, 16cqw, 72px); }
 }
 </style>

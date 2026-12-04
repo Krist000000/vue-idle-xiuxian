@@ -32,9 +32,10 @@ const heroStyles = {
 }
 
 export function getBattleStyle(actorId, templateId, kind) {
+  if (actorId === 'enemy' || String(actorId).startsWith('enemy:')) return 'enemy'
   if (kind === 'heal') return 'medicine'
   if (kind === 'shield') return 'guard'
-  return actorId === 'enemy' ? 'enemy' : heroStyles[templateId] || 'sword'
+  return heroStyles[templateId] || 'sword'
 }
 
 export function makeBattleBeats(events) {
@@ -52,12 +53,14 @@ export function makeBattleBeats(events) {
   return beats
 }
 
-export function getBattleTiming(quality, tier, count, reduced = false, finished = false) {
+export function getBattleTiming(quality, tier, count, reduced = false, finished = false, featured = false) {
   const boss = tier === 'boss'
   const regularBudget = { low: 650, medium: boss ? 1750 : 1550, high: boss ? 2550 : 1780 }[quality] || 1550
   const budget = finished ? Math.min(regularBudget, boss ? 1450 : 700) : regularBudget
   const normalStep = { low: 155, medium: 295, high: 400 }[quality] || 295
   const desired = quality === 'low' ? normalStep : normalStep + (boss ? 70 : tier === 'elite' ? 30 : 0)
-  const step = Math.max(1, Math.min(reduced ? 180 : desired, Math.floor(budget / Math.max(1, count))))
-  return { step, windup: reduced || quality === 'low' ? 0 : Math.min(145, Math.floor(step * .33)) }
+  const featuredStep = featured && !reduced && quality !== 'low'
+    ? Math.min(quality === 'high' ? 820 : 750, Math.floor(budget * .78)) : 0
+  const step = Math.max(1, Math.min(reduced ? 180 : desired, Math.floor((budget - featuredStep) / Math.max(1, count - Number(Boolean(featuredStep))))))
+  return { step, featuredStep, windup: reduced || quality === 'low' ? 0 : Math.min(145, Math.floor(step * .33)) }
 }

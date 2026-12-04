@@ -19,7 +19,7 @@ function readCommitHash() {
   }
 }
 
-export default defineConfig({
+const config = {
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
     __COMMIT_HASH__: JSON.stringify(readCommitHash())
@@ -43,13 +43,13 @@ export default defineConfig({
         '**/.pnpm-store/**',
         '**/node_modules/**',
         '**/.git/**',
+        '**/.deploy/**',
         '**/docs/**',
         '**/public/**'
       ]
     }
   },
   build: {
-    outDir: 'docs',
     minify: 'terser',
     chunkSizeWarningLimit: 800,
     // pixi-fx 是 836KB 的动态 chunk（仅技能演出时 import('pixi.js') 才加载）。
@@ -112,28 +112,39 @@ export default defineConfig({
           (match, href) => `<link rel="preload" href="${href}" as="style" onload="this.onload=null;this.rel='stylesheet'">`
         )
       }
-    },
+    }
+  ],
+  worker: {
+    format: 'es'
+  }
+}
+
+export default defineConfig(({ mode }) => {
+  const isPlaytest = mode === 'playtest'
+  const outDir = isPlaytest ? '.deploy/playtest' : 'docs'
+  const root = path.dirname(fileURLToPath(import.meta.url))
+  const outputPath = (...parts) => path.resolve(root, outDir, ...parts)
+
+  const outputPlugins = [
     // Service Worker 版本注入：把 sw.js 中的 __SW_VERSION__ 占位符
     // 替换为 v{version}_{timestamp}，发版时 SW 自动更新 + 清理旧缓存
     {
       name: 'sw-version-inject',
       closeBundle: () => {
-        const __dirname = path.dirname(fileURLToPath(import.meta.url))
-        const swPath = path.resolve(__dirname, 'docs/sw.js')
+        const swPath = outputPath('sw.js')
         if (!fs.existsSync(swPath)) return
         const version = `v${pkg.version}_${Date.now()}`
         const content = fs.readFileSync(swPath, 'utf8')
         fs.writeFileSync(swPath, content.replace(/__SW_VERSION__/g, version))
       }
     },
-    // 特效 chunk 清单生成：扫描 docs/assets/js/pixi-fx-*.js，写入 docs/fx-manifest.json
+    // 特效 chunk 清单生成：扫描构建目录的 assets/js/pixi-fx-*.js
     // 供 useAssetManager 主动预载 PixiJS chunk（避免首次技能演出卡顿）
     // 清单内含 _version 字段，与 skins.json 一致的版本号机制
     {
       name: 'fx-manifest-gen',
       closeBundle: () => {
-        const __dirname = path.dirname(fileURLToPath(import.meta.url))
-        const jsDir = path.resolve(__dirname, 'docs/assets/js')
+        const jsDir = outputPath('assets/js')
         if (!fs.existsSync(jsDir)) return
         const files = fs.readdirSync(jsDir)
         const pixiChunk = files.find(f => /^pixi-fx-[a-zA-Z0-9_-]+\.js$/i.test(f))
@@ -143,13 +154,33 @@ export default defineConfig({
           pixiChunk: `assets/js/${pixiChunk}`
         }
         fs.writeFileSync(
-          path.resolve(__dirname, 'docs/fx-manifest.json'),
+          outputPath('fx-manifest.json'),
           JSON.stringify(manifest, null, 2)
         )
       }
+    },
+    isPlaytest && {
+      name: 'isolated-playtest-assets',
+      apply: 'build',
+      transformIndexHtml: {
+        order: 'pre',
+        handler: () => [
+          { tag: 'meta', attrs: { name: 'robots', content: 'noindex' }, injectTo: 'head' }
+        ]
+      },
+      closeBundle() {
+        for (const file of ['CNAME', '_redirects', '.well-known/assetlinks.json']) {
+          fs.rmSync(outputPath(file), { force: true })
+        }
+        // 游戏采用 hash 路由；缺失的资源应返回 404，让浏览器和监测工具能识别错误。
+        fs.writeFileSync(outputPath('404.html'), '<!doctype html><meta charset="utf-8"><title>404</title><p>未找到试玩资源。<a href="/">返回试玩首页</a></p>')
+      }
     }
-  ],
-  worker: {
-    format: 'es'
+  ]
+
+  return {
+    ...config,
+    build: { ...config.build, outDir },
+    plugins: [...config.plugins, ...outputPlugins]
   }
 })

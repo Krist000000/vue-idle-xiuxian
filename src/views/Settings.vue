@@ -71,11 +71,11 @@
               :class="playerStore.dynamicPortrait ? 'btn-success' : 'btn-outline'"
               @click="toggleDynamicPortrait"
             >
-              {{ playerStore.dynamicPortrait ? '已开启（点击立绘播放视频）' : '已关闭（仅静态立绘）' }}
+              {{ playerStore.dynamicPortrait ? '已开启' : '已关闭（静态待机）' }}
             </button>
           </div>
           <p class="setting-hint">
-            开启后，点击已配置动态视频的角色立绘会自动加载并播放；关闭则始终显示静态立绘，更省流量。
+            中、高特效下，五位主角的元婴外观在宗门立绘和演武场中会动态待机。已配置视频的旧立绘仍可点击播放。
           </p>
         </div>
 
@@ -232,13 +232,13 @@
           <UserOutlined />
         </div>
         <div class="header-info">
-          <h2 class="card-title gold-gradient-text">账号与云存档</h2>
-          <p class="card-subtitle">登录后存档自动云同步，支持多端续玩</p>
+          <h2 class="card-title gold-gradient-text">{{ isPlaytest ? '本地存档' : '账号与云存档' }}</h2>
+          <p class="card-subtitle">{{ isPlaytest ? '跨设备续玩请在「其他操作」中导出和导入存档' : '登录后存档自动云同步，支持多端续玩' }}</p>
         </div>
       </div>
       <div class="card-body">
         <!-- 未登录：登录 / 注册 -->
-        <template v-if="!auth.isLoggedIn">
+        <template v-if="!isPlaytest && !auth.isLoggedIn">
           <div class="setting-row">
             <label class="setting-label">账号（用户ID）</label>
             <input
@@ -281,7 +281,7 @@
         </template>
 
         <!-- 已登录：信息 + 操作 -->
-        <template v-else>
+        <template v-else-if="!isPlaytest">
           <div class="setting-row">
             <label class="setting-label">当前账号</label>
             <div class="setting-input-group">
@@ -506,6 +506,7 @@
     CloudDownloadOutlined
   } from '@ant-design/icons-vue'
   import { GAME_VERSION, GAME_VERSION_NAME, GAME_VERSION_DATE } from '../plugins/version'
+  import { isPlaytest } from '../stores/auth'
   import {
     useAssetManager,
     downloadAllAssets,
@@ -730,7 +731,7 @@
   // 转世重修确认
   const handleReincarnation = () => {
     clickCount.value++
-    if (clickCount.value >= 10) {
+    if (!isPlaytest && clickCount.value >= 10) {
       dialog.warning({
         title: '提示',
         content: 'GM模式已开启！',

@@ -18,6 +18,8 @@
     "db:init": "wrangler d1 execute xiuxian --local --file=./migrations.sql",
     "prebuild": "node scripts/gen-portraits-manifest.mjs && node scripts/gen-monsters-manifest.mjs && node scripts/gen-skins-manifest.mjs && node scripts/gen-assets-manifest.mjs",
     "build": "vite build",
+    "build:playtest": "vite build --mode playtest",
+    "preview:playtest": "vite preview --mode playtest --port 2039 --strictPort",
     "preview": "vite preview --open --port 2026",
     "gen:guide": "python3 scripts/gen_guide.py",
     "test": "vitest run",

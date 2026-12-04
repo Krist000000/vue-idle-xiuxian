@@ -215,7 +215,7 @@
 <script setup>
   import { useRouter, useRoute } from 'vue-router'
   import { usePlayerStore } from './stores/player'
-  import { useAuthStore } from './stores/auth'
+  import { isPlaytest, useAuthStore } from './stores/auth'
   import { ref, computed, onMounted, onUnmounted, watch, nextTick, defineAsyncComponent } from 'vue'
   import { NIcon, darkTheme, createDiscreteApi } from 'naive-ui'
   // 全局 message 实例：通过 createDiscreteApi 创建，挂到 window.$message，
@@ -571,7 +571,7 @@ const BreakthroughEffect = defineAsyncComponent(() => import('./components/Break
       { label: '仙缘祈福', key: 'gacha', icon: StarOutlined },
       { label: '攻略', key: 'guide', icon: FileTextOutlined },
       { label: '设置', key: 'settings', icon: SettingOutlined },
-      ...(playerStore.isGMMode ? [{ label: 'GM', key: 'gm', icon: SmileOutlined }] : [])
+      ...(!isPlaytest && playerStore.isGMMode ? [{ label: 'GM', key: 'gm', icon: SmileOutlined }] : [])
     ]
   }
 

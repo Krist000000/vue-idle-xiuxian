@@ -1,12 +1,16 @@
 <template>
   <div v-if="frame && points" class="impact-layer" aria-hidden="true"
     :class="[quality, { reduced: frame.reduced }]" :style="{ '--ink': frame.style.color }">
-    <svg v-if="decorated && frame.phase === 'windup' && points.from" :key="`trail-${frame.key}`" class="impact-trails">
+    <svg v-if="decorated && frame.phase === 'windup' && points.from && !frame.move" :key="`trail-${frame.key}`" class="impact-trails">
       <path v-for="target in points.targets" :key="target.id" :d="trail(points.from, target.point)" class="travel-trail" />
     </svg>
-    <template v-if="decorated && frame.phase === 'impact'">
+    <svg v-if="swordActive" ref="swordSvg" class="impact-trails sword-slash" opacity="0">
+      <path class="sword-ribbon" :d="swordShape.ribbon" />
+      <path class="sword-edge" :d="swordShape.edge" pathLength="1" stroke-dasharray="1 1" />
+    </svg>
+    <template v-if="decorated && frame.phase === 'impact' && (!frame.sword || frame.beat.isDodged)">
       <div v-for="target in points.targets" :key="`impact-${frame.key}-${target.id}`"
-        class="impact-glyph" :class="[frame.styleId, frame.beat.kind, { critical: frame.beat.isCrit && !frame.beat.isDodged, avoided: frame.beat.isDodged, combo: frame.beat.isCombo && !frame.beat.isDodged, finishing: frame.beat.defenderHP === 0 && frame.beat.defenderId === 'enemy' }]"
+         class="impact-glyph" :class="[frame.styleId, frame.beat.kind, { critical: frame.beat.isCrit && !frame.beat.isDodged, heavy: frame.beat.emphasis === 'heavy' && !frame.beat.isDodged, avoided: frame.beat.isDodged, combo: frame.beat.isCombo && !frame.beat.isDodged, finishing: frame.beat.defenderHP === 0 && frame.beat.defenderId === 'enemy' }]"
         :style="position(target.point)">
         <span class="glyph-ring"></span><span class="glyph-stroke"></span>
         <span v-if="quality === 'high' && !frame.beat.isDodged" class="glyph-sparks"></span>
@@ -20,13 +24,47 @@
 </template>
 
 <script setup>
-import { computed, onUnmounted, shallowRef, watch } from 'vue'
+import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { isSwordMotionArt, sampleSwordSlash, swordProgress } from '../plugins/swordMotion.js'
 
 const props = defineProps({ frame: Object, field: Object, view: String, quality: String })
 const points = shallowRef(null)
 const decorated = computed(() => props.quality !== 'low' && !props.frame?.reduced)
 const position = point => ({ left: `${point.x}px`, top: `${point.y}px` })
 const trail = (from, to) => `M ${from.x} ${from.y} Q ${(from.x + to.x) / 2} ${Math.min(from.y, to.y) - 32} ${to.x} ${to.y}`
+const swordSvg = ref(null)
+const swordShape = computed(() => {
+  const start = points.value?.from?.release
+  const end = points.value?.targets[0]?.point
+  if (!start || !end) return null
+  const width = Math.hypot(end.x - start.x, end.y - start.y)
+  const bow = Math.min(29, Math.max(13, width * .20))
+  const midX = (start.x + end.x) / 2
+  const midY = (start.y + end.y) / 2
+  const edge = `M ${start.x} ${start.y} Q ${midX} ${midY - bow} ${end.x} ${end.y}`
+  return { edge, ribbon: `${edge} Q ${midX} ${midY + bow * .12} ${start.x} ${start.y} Z` }
+})
+const swordActive = computed(() => decorated.value && props.frame?.sword && props.frame.phase !== 'rest' && swordShape.value)
+
+function renderSword(svg, time) {
+  const { reveal, opacity, body } = sampleSwordSlash(swordProgress(props.frame.sword, time))
+  const [ribbon, edge] = svg.children
+  svg.setAttribute('opacity', opacity)
+  ribbon.setAttribute('opacity', body * .66)
+  edge.setAttribute('stroke-dashoffset', 1 - reveal)
+}
+
+watch(swordSvg, (svg, _, cleanup) => {
+  if (!svg) return
+  let animation
+  function draw(time) {
+    if (!swordActive.value) return
+    renderSword(svg, time)
+    animation = requestAnimationFrame(draw)
+  }
+  draw(performance.now())
+  cleanup(() => cancelAnimationFrame(animation))
+}, { flush: 'post' })
 
 function measure() {
   const { field, frame } = props
@@ -36,7 +74,13 @@ function measure() {
   for (const unit of field.querySelectorAll('[data-battle-actor]')) {
     const anchor = unit.querySelector('.unit-art, .medallion') || unit
     const rect = anchor.getBoundingClientRect()
-    actors.set(unit.dataset.battleActor, { x: rect.left - bounds.left + rect.width / 2, y: rect.top - bounds.top + rect.height * .45 })
+    const x = rect.left - bounds.left + rect.width / 2
+    const y = rect.top - bounds.top + rect.height * .45
+    const standingArt = anchor.querySelector('.ally-cutout')?.getAttribute('src')
+    const artSize = isSwordMotionArt(standingArt) ? Math.min(rect.width, rect.height) : 0
+    const release = artSize ? { x: x + .17 * artSize, y: rect.bottom - bounds.top - .73 * artSize }
+      : { x: x + Math.min(12, rect.width * .15), y }
+    actors.set(unit.dataset.battleActor, { x, y, release })
   }
   const locate = id => actors.get(String(id))
   const stacks = new Map()
@@ -69,6 +113,8 @@ onUnmounted(() => observer?.disconnect())
 .impact-layer { position: absolute; inset: 0; z-index: 16; pointer-events: none; overflow: hidden; }
 .impact-trails { width: 100%; height: 100%; overflow: visible; }
 .travel-trail { fill: none; stroke: var(--ink); stroke-linecap: round; stroke-width: 2; stroke-dasharray: 9 6; opacity: .6; }
+.sword-ribbon { fill: var(--ink); }
+.sword-edge { fill: none; stroke: #e0f8ff; stroke-width: 2.6; }
 .impact-glyph { position: absolute; width: clamp(36px, 12%, 112px); aspect-ratio: 1; translate: -50% -50%; animation: seal-burst 310ms ease-out both; color: var(--ink); }
 .glyph-ring, .glyph-stroke, .glyph-sparks { position: absolute; inset: 0; display: block; }
 .glyph-ring { border-radius: 50%; border: 1px solid currentColor; box-shadow: 0 0 15px color-mix(in srgb, currentColor 35%, transparent); }
@@ -83,6 +129,8 @@ onUnmounted(() => observer?.disconnect())
 .avoided .glyph-ring { border-style: dashed; }
 .critical { width: clamp(48px, 16%, 145px); }
 .critical .glyph-ring { border-width: 2px; }
+.heavy { width: clamp(65px, 25%, 192px); }
+.heavy .glyph-ring { border: 3px double #ffbe87; box-shadow: 0 0 22px #e8755aa0; }
 .finishing .glyph-ring { border: 3px double #ffdb9a; }
 .combo .glyph-ring::after { content: ''; position: absolute; inset: 10%; border: 1px dashed currentColor; border-radius: inherit; }
 .shield .glyph-ring { background: radial-gradient(transparent 42%, #a8d2ff60); border-color: #c2e4ff; }
