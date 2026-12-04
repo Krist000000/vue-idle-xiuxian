@@ -43,11 +43,15 @@ function draw(time) {
   if (lastTime !== null && !props.action) idleElapsed += Math.min(100, time - lastTime)
   lastTime = time
   const atlas = props.action ? actionAtlas : idleAtlas
-  const idleTick = Math.floor((idleElapsed + props.phaseOffset * 1000) / idleFrameMs)
-  const index = props.action ? swordFrameAt(swordProgress(props.action, time)) : idleTick
+  const profile = props.idleProfile
+  const sheet = !props.action && profile?.mode === 'sheet'
+  const index = props.action ? swordFrameAt(swordProgress(props.action, time))
+    : sheet ? Math.floor((idleElapsed + props.phaseOffset * 1000) / 180) % (profile.frames || 24)
+    : Math.floor((idleElapsed + props.phaseOffset * 1000) / idleFrameMs)
   if (atlas !== lastImage || index !== lastIndex) {
     if (props.action) drawHeroSprite(context, atlas, index, 6, 3, props.bottom)
-    else drawHeroIdle(context, atlas, props.idleProfile.layers, idleTick * idleFrameMs / 1000, props.bottom)
+    else if (sheet) drawHeroSprite(context, atlas, index, profile.columns || 6, profile.rows || 4, props.bottom)
+    else drawHeroIdle(context, atlas, profile.layers, idleElapsed / 1000, props.bottom)
     lastImage = atlas
     lastIndex = index
     setReady(true)

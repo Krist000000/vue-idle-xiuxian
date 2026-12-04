@@ -1,8 +1,12 @@
 import { MOTION_SPEED } from './motionSpeed.js'
 
 export function getHeroMotionProfile(src) {
-  const match = /^(.*\/heroes\/s1\/shen-zhaoxue\/1-(arena|portrait))\.webp(?:\?.*)?$/.exec(src || '')
-  return match ? { src: `${match[1]}-layers.webp`, layers: shenLayers[match[2]] } : null
+  const match = /^(.*\/heroes\/s1\/([a-z-]+)\/1-(arena|portrait))\.webp(?:\?.*)?$/.exec(src || '')
+  if (!match) return null
+  const [, base, heroId, variant] = match
+  // 申昭雪用分层旋转待机；其余四位主角沿用 6×4 呼吸序列帧，保证五人都有动态待机。
+  if (heroId === 'shen-zhaoxue') return { src: `${base}-layers.webp`, layers: shenLayers[variant], mode: 'layers' }
+  return { src: `${base}-idle-v7.webp`, mode: 'sheet', columns: 6, rows: 4, frames: 24 }
 }
 
 // Attachment points in the original art. Angles are in radians; no layer scales.

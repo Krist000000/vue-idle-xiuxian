@@ -46,6 +46,9 @@ export const BUILD_TIERS = {
   apex: { name: '极限', value: 20000000, desc: '全神话(+100)双五件套·混沌级' }
 }
 
+// 秘境图标基址：用 BASE_URL 拼接，保证 GitHub Pages 等子路径部署下不会请求到站点根目录而 404
+const ZONE_IMG_BASE = (import.meta.env.BASE_URL || './') + 'assets/zones/'
+
 export const zones = [
   {
     id: 'forest_edge',
@@ -57,7 +60,7 @@ export const zones = [
     minLevel: 1,
     spiritCost: 50,
     rewardMultiplier: 1.0,
-    image: '/assets/zones/zone_forest_edge.png',
+    image: ZONE_IMG_BASE + 'zone_forest_edge.png',
     monsters: ['野猪精', '山匪', '野狼'],
     bosses: [
       {
@@ -105,7 +108,7 @@ export const zones = [
     minLevel: 1,
     spiritCost: 50,
     rewardMultiplier: 1.5,
-    image: '/assets/zones/zone_misty_valley.png',
+    image: ZONE_IMG_BASE + 'zone_misty_valley.png',
     monsters: ['猛虎', '骷髅兵', '毒蛇'],
     bosses: [
       {
@@ -153,7 +156,7 @@ export const zones = [
     minLevel: 1,
     spiritCost: 50,
     rewardMultiplier: 2.0,
-    image: '/assets/zones/zone_phoenix_cave.png',
+    image: ZONE_IMG_BASE + 'zone_phoenix_cave.png',
     monsters: ['妖狼', '毒蛇', '焰魔'],
     bosses: [
       {
@@ -202,7 +205,7 @@ export const zones = [
     minLevel: 1,
     spiritCost: 50,
     rewardMultiplier: 3.0,
-    image: '/assets/zones/zone_dragon_abyss.png',
+    image: ZONE_IMG_BASE + 'zone_dragon_abyss.png',
     monsters: ['僵尸王', '血魔', '深渊蛟龙'],
     bosses: [
       {
@@ -251,7 +254,7 @@ export const zones = [
     minLevel: 1,
     spiritCost: 50,
     rewardMultiplier: 4.0,
-    image: '/assets/zones/zone_ghost_wasteland.png',
+    image: ZONE_IMG_BASE + 'zone_ghost_wasteland.png',
     monsters: ['噬魂鬼', '血魔'],
     bosses: [
       {
@@ -300,7 +303,7 @@ export const zones = [
     minLevel: 1,
     spiritCost: 50,
     rewardMultiplier: 5.0,
-    image: '/assets/zones/zone_ice_palace.png',
+    image: ZONE_IMG_BASE + 'zone_ice_palace.png',
     monsters: ['远古妖龙', '寒冰幽魂', '雪女'],
     bosses: [
       {
@@ -363,7 +366,7 @@ export const zones = [
     minLevel: 1,
     spiritCost: 50,
     rewardMultiplier: 7.0,
-    image: '/assets/zones/zone_immortal_ruins.png',
+    image: ZONE_IMG_BASE + 'zone_immortal_ruins.png',
     monsters: ['远古妖龙', '仙灵剑修', '堕仙残魂'],
     bosses: [
       {
@@ -426,7 +429,7 @@ export const zones = [
     minLevel: 1,
     spiritCost: 50,
     rewardMultiplier: 10.0,
-    image: '/assets/zones/zone_chaos_realm.png',
+    image: ZONE_IMG_BASE + 'zone_chaos_realm.png',
     monsters: ['远古妖龙', '混沌兽', '虚空魔灵'],
     bosses: [
       {
