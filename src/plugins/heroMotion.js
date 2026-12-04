@@ -1,25 +1,29 @@
 import { MOTION_SPEED } from './motionSpeed.js'
 
+// 战斗与立绘用的是两套不同裁剪的图集，文件不同名，不能共用同一个后缀。
+const IDLE_ATLAS = { arena: '-idle-v7.webp', portrait: '-idle-v8.webp' }
+
 export function getHeroMotionProfile(src) {
   const match = /^(.*\/heroes\/s1\/([a-z-]+)\/1-(arena|portrait))\.webp(?:\?.*)?$/.exec(src || '')
   if (!match) return null
   const [, base, heroId, variant] = match
-  // 申昭雪用分层旋转待机；其余四位主角沿用 6×4 呼吸序列帧，保证五人都有动态待机。
+  // 申昭雪用分层旋转待机；其余四位主角沿用 6×4 待机序列帧，保证五人都有动态待机。
   if (heroId === 'shen-zhaoxue') return { src: `${base}-layers.webp`, layers: shenLayers[variant], mode: 'layers' }
-  return { src: `${base}-idle-v8.webp`, mode: 'sheet', columns: 6, rows: 4, frames: 24 }
+  return { src: `${base}${IDLE_ATLAS[variant]}`, mode: 'sheet', columns: 6, rows: 4, frames: 24 }
 }
 
 // Attachment points in the original art. Angles are in radians; no layer scales.
+// swing 决定分层摆幅，数值越大发/袖/摆的位移越明显。
 const shenLayers = {
   arena: [
-    { anchor: [.439, .222], swing: .115, period: 4.1, delay: 0 },
-    { anchor: [.392, .601], swing: .082, period: 5.2, delay: .53 },
-    { anchor: [.650, .601], swing: .072, period: 5.7, delay: 1.41 }
+    { anchor: [.439, .222], swing: .165, period: 4.1, delay: 0 },
+    { anchor: [.392, .601], swing: .125, period: 5.2, delay: .53 },
+    { anchor: [.650, .601], swing: .112, period: 5.7, delay: 1.41 }
   ],
   portrait: [
-    { anchor: [.722, .137], swing: .083, period: 4.1, delay: 0 },
-    { anchor: [.413, .549], swing: .068, period: 5.2, delay: .53 },
-    { anchor: [.690, .582], swing: .073, period: 5.7, delay: 1.41 }
+    { anchor: [.722, .137], swing: .125, period: 4.1, delay: 0 },
+    { anchor: [.413, .549], swing: .100, period: 5.2, delay: .53 },
+    { anchor: [.690, .582], swing: .105, period: 5.7, delay: 1.41 }
   ]
 }
 
@@ -58,6 +62,8 @@ export function drawHeroSprite(context, atlas, index, columns, rows, bottom, pos
   const h = cellHeight * fit
   const x = (width - w) / 2
   const y = (height - h) * (bottom ? 1 : .5)
+  const sourceX = index % columns * cellWidth
+  const sourceY = Math.floor(index / columns) * cellHeight
   context.clearRect(0, 0, width, height)
   context.save()
   if (pose) {
@@ -71,6 +77,44 @@ export function drawHeroSprite(context, atlas, index, columns, rows, bottom, pos
     context.scale(scale, scale)
     context.translate(-ox, -oy)
   }
-  context.drawImage(atlas, index % columns * cellWidth, Math.floor(index / columns) * cellHeight, cellWidth, cellHeight, x, y, w, h)
+  if (pose?.wind) {
+    drawWindSlices(context, atlas, sourceX, sourceY, cellWidth, cellHeight, x, y, w, h, pose.wind)
+  } else {
+    context.drawImage(atlas, sourceX, sourceY, cellWidth, cellHeight, x, y, w, h)
+  }
   context.restore()
+}
+
+// 把整张立绘横向切成若干条带，按条带高度分配“风场”权重。
+// 顶部（头顶、发根）钉住不动，越往摆幅越大，衣摆再额外加一档：
+// 这样读起来是长发与布料被风带起，而不是整张图或头顶在滑。
+const ROOT = .06          // 该高度以上完全不位移
+const FREE = .52          // 该高度以下达到满幅
+const HEM = .62           // 衣摆额外增幅起点
+
+function windEnvelope(yn) {
+  let k = (yn - ROOT) / (FREE - ROOT)
+  k = k < 0 ? 0 : k > 1 ? 1 : k
+  const base = k * k * (3 - 2 * k)
+  let h = (yn - HEM) / (1 - HEM)
+  h = h < 0 ? 0 : h > 1 ? 1 : h
+  return base * (1 + .55 * h * h * (3 - 2 * h))
+}
+
+function drawWindSlices(context, atlas, sx, sy, sw, sh, dx, dy, dw, dh, wind) {
+  const slices = wind.slices || 18
+  const t = wind.time || 0
+  const amp = wind.amp || 0
+  const sliceH = sh / slices
+  for (let i = 0; i < slices; i++) {
+    const yn = (i + .5) / slices
+    // 两股不同周期的波叠加并沿身高方向错相，形成自下而上扫过的连续波纹
+    const wave = Math.sin(t * 2 * Math.PI / 3.6 + yn * 2.1) * .58
+      + Math.sin(t * 2 * Math.PI / 5.9 + yn * 1.15 + 1.7) * .42
+    const offset = windEnvelope(yn) * amp * wave * dw
+    const top = Math.round(dh * i / slices)
+    const bottom = Math.round(dh * (i + 1) / slices)
+    context.drawImage(atlas, sx, sy + sliceH * i, sw, sliceH,
+      dx + offset, dy + top, dw, bottom - top)
+  }
 }
