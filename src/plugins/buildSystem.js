@@ -43,7 +43,7 @@ export function getEffectiveHeroEquipment(item, level) {
     ...item,
     stats: Object.fromEntries(Object.entries(item.stats || {}).map(([key, value]) => [key, coreEquipmentStats.has(key) ? Math.floor(value * scale) : value * scale])),
     affixes: (item.affixes || []).filter(Boolean).map(affix => ({ ...affix, value: affix.value * scale })),
-    runes: (item.runes || []).map(rune => rune ? { ...rune, value: rune.value * scale } : null),
+    runes: (item.runes || []).map(rune => rune ? (typeof rune.value === 'number' ? { ...rune, value: rune.value * scale } : { ...rune }) : null),
     effectiveRuneScale: scale,
     setId: null,
     legendaryEffect: null,
@@ -278,6 +278,8 @@ function migrateEquipmentFields(eq) {
   if (eq.sockets === undefined) eq.sockets = 0
   if (!Array.isArray(eq.runes)) eq.runes = []
   if (eq.corrupted === undefined) eq.corrupted = false
+  // M2-P0：技能绑定位（辅助纹只作用于被绑定技能；缺省空＝未绑定，旧装行为不变）
+  if (eq.boundSkillId === undefined) eq.boundSkillId = null
   return eq
 }
 

@@ -515,6 +515,8 @@ export function usePixiFx() {
     releaseCache,
     // 播放
     play,
-    stop
+    stop,
+    // 供 src/effects/pixiFilters 冲击波等滤镜挂到同一单例 app（未初始化返回 null）
+    getApp: () => pixiApp
   }
 }

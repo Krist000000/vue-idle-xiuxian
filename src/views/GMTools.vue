@@ -1,1156 +1,367 @@
 <template>
   <div class="gm-tools">
     <div class="tools-header">
-      <h2>资源管理工具</h2>
+      <h2>🔧 GM 管理工具</h2>
       <div class="tools-tabs">
-        <button 
-          v-for="tab in tabs" 
-          :key="tab.key"
-          class="tab-btn"
-          :class="{ active: activeTab === tab.key }"
-          @click="activeTab = tab.key"
-        >
-          {{ tab.label }}
+        <button v-for="tab in tabs" :key="tab.id" :class="['tab-btn', { active: activeTab === tab.id }]" @click="activeTab = tab.id">
+          {{ tab.icon }} {{ tab.name }}
         </button>
       </div>
     </div>
 
     <div class="tools-content">
-      <!-- 数值调整面板 -->
-      <div v-if="activeTab === 'values'" class="panel">
-        <!-- 出战角色编辑（GM 快捷入口） -->
-        <div class="panel-section gm-team-section">
-          <h3>出战角色编辑</h3>
-          <div v-if="gmTeamMembers.length === 0" class="gm-empty-hint">
-            当前没有出战角色，请先在「队伍」页面配置出战队伍。
+      <!-- ===== 存档 / 账号 / 资源 ===== -->
+      <div v-if="activeTab === 'save'" class="panel">
+        <div class="panel-section gm-perfect-section">
+          <h3>⚡ 一键完美存档</h3>
+          <p class="hint">五主角满级（60级·金仙）+ 账号满境界 + 毕业装备 + 满培养神品宠 + 海量资源，写入主档并保存到所选槽位。</p>
+          <div class="row">
+            <label>保存槽位</label>
+            <select v-model.number="perfectSlot">
+              <option :value="1">槽位 1</option><option :value="2">槽位 2</option><option :value="3">槽位 3</option>
+              <option :value="4">槽位 4（推荐）</option><option :value="5">槽位 5</option><option :value="null">仅主档</option>
+            </select>
+            <button class="btn-primary" :disabled="perfectBusy" @click="runPerfectSave">{{ perfectBusy ? '注入中…' : '⚡ 一键完美存档' }}</button>
           </div>
-          <div v-else class="gm-team-list">
-            <div v-for="m in gmTeamMembers" :key="m.id" class="gm-team-card">
-              <div class="gm-team-card-head">
-                <span class="gm-team-name">{{ m.name }}</span>
-                <span class="gm-team-meta">{{ m.star }}★ · {{ m.schoolName }} · Lv.{{ m.level }} · 突破{{ m.breakThrough }}/5</span>
-              </div>
-              <div class="gm-team-grid">
-                <div class="value-item">
-                  <label>等级</label>
-                  <input type="number" v-model.number="gmEdits[m.id].level" min="1" max="9999" />
-                </div>
-                <div class="value-item">
-                  <label>突破 (0-5)</label>
-                  <input type="number" v-model.number="gmEdits[m.id].breakThrough" min="0" max="5" />
-                </div>
-                <div class="value-item">
-                  <label>努力值</label>
-                  <input type="number" v-model.number="gmEdits[m.id].effortValue" min="0" />
-                </div>
-                <div class="value-item">
-                  <label>经验</label>
-                  <input type="number" v-model.number="gmEdits[m.id].experience" min="0" />
-                </div>
-                <div class="value-item">
-                  <label>攻击</label>
-                  <input type="number" v-model.number="gmEdits[m.id].baseStats.attack" min="0" />
-                </div>
-                <div class="value-item">
-                  <label>生命</label>
-                  <input type="number" v-model.number="gmEdits[m.id].baseStats.health" min="0" />
-                </div>
-                <div class="value-item">
-                  <label>防御</label>
-                  <input type="number" v-model.number="gmEdits[m.id].baseStats.defense" min="0" />
-                </div>
-                <div class="value-item">
-                  <label>速度</label>
-                  <input type="number" v-model.number="gmEdits[m.id].baseStats.speed" min="0" />
-                </div>
-              </div>
-              <div class="panel-actions gm-team-actions">
-                <button class="btn-primary" @click="applyGmMemberEdit(m.id)">保存修改</button>
-                <button class="btn-secondary" @click="recalcGmMember(m.id)">重算属性</button>
-                <button class="btn-secondary" @click="resetGmEdit(m.id)">还原</button>
-                <button class="btn-danger" @click="maxLevelGmMember(m.id)">满级80</button>
-              </div>
-            </div>
-          </div>
-          <div v-if="gmEditMessage" class="gm-edit-msg" :class="{ ok: gmEditOk, err: !gmEditOk }">{{ gmEditMessage }}</div>
+          <div v-if="perfectMsg" class="msg" :class="{ ok: perfectOk, err: !perfectOk }">{{ perfectMsg }}</div>
         </div>
 
         <div class="panel-section">
-          <h3>修炼数值</h3>
-          <div class="value-grid">
-            <div class="value-item">
-              <label>基础修炼消耗</label>
-              <input type="number" v-model.number="gameValues.baseCultivationCost" @change="saveValues" />
-            </div>
-            <div class="value-item">
-              <label>消耗增长倍率</label>
-              <input type="number" step="0.1" v-model.number="gameValues.cultivationCostMultiplier" @change="saveValues" />
-            </div>
-            <div class="value-item">
-              <label>基础修炼获得</label>
-              <input type="number" v-model.number="gameValues.baseCultivationGain" @change="saveValues" />
-            </div>
-            <div class="value-item">
-              <label>获得增长倍率</label>
-              <input type="number" step="0.1" v-model.number="gameValues.cultivationGainMultiplier" @change="saveValues" />
-            </div>
-            <div class="value-item">
-              <label>灵力获取速率</label>
-              <input type="number" v-model.number="gameValues.spiritGainRate" @change="saveValues" />
-            </div>
-            <div class="value-item">
-              <label>境界突破倍率</label>
-              <input type="number" step="0.1" v-model.number="gameValues.breakthroughMultiplier" @change="saveValues" />
-            </div>
+          <h3>账号状态</h3>
+          <div class="grid">
+            <div class="field"><label>道号</label><input v-model="acct.name" /></div>
+            <div class="field"><label>境界等级 (1-{{ maxLevel }})</label><input type="number" v-model.number="acct.level" min="1" :max="maxLevel" /></div>
+            <div class="field"><label>修为公共池</label><input type="number" v-model.number="acct.cultivationPool" /></div>
+            <div class="field"><label>灵力</label><input type="number" v-model.number="acct.spirit" /></div>
+            <div class="field"><label>灵力上限</label><input type="number" v-model.number="acct.maxSpirit" /></div>
+            <div class="field"><label>修炼速率</label><input type="number" step="0.1" v-model.number="acct.cultivationRate" /></div>
+            <div class="field"><label>灵力倍率</label><input type="number" step="0.1" v-model.number="acct.spiritRate" /></div>
+            <div class="field"><label>幸运值</label><input type="number" v-model.number="acct.luck" /></div>
           </div>
+          <button class="btn-primary" @click="applyAccount">应用账号状态</button>
         </div>
 
         <div class="panel-section">
-          <h3>战斗数值</h3>
-          <div class="value-grid">
-            <div class="value-item">
-              <label>基础攻击</label>
-              <input type="number" v-model.number="gameValues.baseAttack" @change="saveValues" />
-            </div>
-            <div class="value-item">
-              <label>基础生命</label>
-              <input type="number" v-model.number="gameValues.baseHealth" @change="saveValues" />
-            </div>
-            <div class="value-item">
-              <label>基础防御</label>
-              <input type="number" v-model.number="gameValues.baseDefense" @change="saveValues" />
-            </div>
-            <div class="value-item">
-              <label>基础速度</label>
-              <input type="number" v-model.number="gameValues.baseSpeed" @change="saveValues" />
-            </div>
+          <h3>资源货币</h3>
+          <div class="grid">
+            <div class="field" v-for="r in resourceFields" :key="r.key"><label>{{ r.label }}</label><input type="number" v-model.number="acct[r.key]" /></div>
           </div>
+          <button class="btn-primary" @click="applyAccount">应用资源</button>
         </div>
 
         <div class="panel-section">
-          <h3>抽奖数值</h3>
-          <div class="value-grid">
-            <div class="value-item">
-              <label>综合池价格</label>
-              <input type="number" v-model.number="gameValues.gachaNormalCost" @change="saveValues" />
-            </div>
-            <div class="value-item">
-              <label>装备池价格</label>
-              <input type="number" v-model.number="gameValues.gachaEquipmentCost" @change="saveValues" />
-            </div>
-            <div class="value-item">
-              <label>灵宠池价格</label>
-              <input type="number" v-model.number="gameValues.gachaPetCost" @change="saveValues" />
-            </div>
+          <h3>存档槽管理</h3>
+          <div class="row">
+            <button class="btn-secondary" @click="refreshSlots">刷新列表</button>
+            <button class="btn-secondary" @click="saveCurrentToSlot">当前进度存入槽 {{ perfectSlot ?? 4 }}</button>
           </div>
-        </div>
-
-        <div class="panel-actions">
-          <button class="btn-primary" @click="exportValues">导出配置</button>
-          <button class="btn-secondary" @click="importValues">导入配置</button>
-          <button class="btn-danger" @click="resetValues">重置默认</button>
-        </div>
-      </div>
-
-      <!-- 主题配置面板 -->
-      <div v-if="activeTab === 'theme'" class="panel">
-        <div class="theme-import-export">
-          <button class="btn-primary" @click="bulkExport">📦 一键导出全部</button>
-          <button class="btn-secondary" @click="bulkImport">📥 一键批量导入</button>
-        </div>
-
-        <div class="theme-tabs">
-          <button :class="{ active: themeSection === 'colors' }" @click="themeSection = 'colors'">色彩</button>
-          <button :class="{ active: themeSection === 'start' }" @click="themeSection = 'start'">开始界面</button>
-          <button :class="{ active: themeSection === 'cultivation' }" @click="themeSection = 'cultivation'">修炼界面</button>
-          <button :class="{ active: themeSection === 'audio' }" @click="themeSection = 'audio'">音效</button>
-          <button :class="{ active: themeSection === 'effects' }" @click="themeSection = 'effects'">特效</button>
-        </div>
-
-        <div v-if="themeSection === 'colors'" class="theme-section">
-          <h3>主题色彩</h3>
-          <div class="value-grid">
-            <div class="value-item">
-              <label>主色调</label>
-              <input type="color" v-model="themeData.colors.primary" />
-            </div>
-            <div class="value-item">
-              <label>亮色</label>
-              <input type="color" v-model="themeData.colors.primaryLight" />
-            </div>
-            <div class="value-item">
-              <label>暗色</label>
-              <input type="color" v-model="themeData.colors.primaryDark" />
-            </div>
-            <div class="value-item">
-              <label>主背景</label>
-              <input type="color" v-model="themeData.colors.bgMain" />
-            </div>
-            <div class="value-item">
-              <label>主文字</label>
-              <input type="color" v-model="themeData.colors.textMain" />
-            </div>
-            <div class="value-item">
-              <label>副文字</label>
-              <input type="color" v-model="themeData.colors.textSecondary" />
-            </div>
-          </div>
-        </div>
-
-        <div v-if="themeSection === 'start'" class="theme-section">
-          <h3>开始界面配置</h3>
-          <div class="value-grid">
-            <div class="value-item full">
-              <label>游戏标题</label>
-              <input type="text" v-model="themeData.startScreen.logo.title" />
-            </div>
-            <div class="value-item full">
-              <label>副标题</label>
-              <input type="text" v-model="themeData.startScreen.logo.subtitle" />
-            </div>
-            <div class="value-item full">
-              <label>底部文字</label>
-              <input type="text" v-model="themeData.startScreen.footerText" />
-            </div>
-            <div class="value-item full">
-              <label>背景图片URL (留空使用渐变色)</label>
-              <input type="text" v-model="themeData.startScreen.background.image" placeholder="assets/bg/start.png" />
-              <div class="asset-selector">
-                <select v-model="themeData.startScreen.background.image">
-                  <option value="">选择已上传图片...</option>
-                  <option v-for="asset in imageAssets" :key="asset.name" :value="asset.name">{{ asset.name }}</option>
-                </select>
-              </div>
-            </div>
-            <div class="value-item">
-              <label>背景色1</label>
-              <input type="color" v-model="themeData.startScreen.background.gradient[0]" />
-            </div>
-            <div class="value-item">
-              <label>背景色2</label>
-              <input type="color" v-model="themeData.startScreen.background.gradient[1]" />
-            </div>
-          </div>
-          <div class="resource-list">
-            <h4>📋 开始界面资源清单</h4>
-            <ul>
-              <li>✅ 背景图 (1080x1920 / 1920x1080) - <code>bg_start.png</code></li>
-              <li>✅ Logo图 (512x512 透明PNG) - <code>logo.png</code></li>
-              <li>✅ 新的开始按钮图标 - <code>btn_newgame.png</code></li>
-              <li>✅ 读取存档按钮图标 - <code>btn_load.png</code></li>
-              <li>✅ 开始界面BGM - <code>bgm_start.mp3</code></li>
-              <li>✅ 按钮点击音效 - <code>sfx_click.mp3</code></li>
-            </ul>
-          </div>
-        </div>
-
-        <div v-if="themeSection === 'cultivation'" class="theme-section">
-    <h3>修炼界面配置</h3>
-    <div class="value-grid">
-      <div class="value-item full">
-        <label>修士立绘URL</label>
-        <input type="text" v-model="themeData.cultivationScreen.character.image" placeholder="assets/char/monk.png" />
-        <div class="asset-selector">
-          <select v-model="themeData.cultivationScreen.character.image">
-            <option value="">选择已上传图片...</option>
-            <option v-for="asset in imageAssets" :key="asset.name" :value="asset.name">{{ asset.name }}</option>
-          </select>
-        </div>
-      </div>
-      <div class="value-item full">
-        <label>背景图片URL</label>
-        <input type="text" v-model="themeData.cultivationScreen.background.image" placeholder="assets/bg/cultivation.png" />
-        <div class="asset-selector">
-          <select v-model="themeData.cultivationScreen.background.image">
-            <option value="">选择已上传图片...</option>
-            <option v-for="asset in imageAssets" :key="asset.name" :value="asset.name">{{ asset.name }}</option>
-          </select>
-        </div>
-      </div>
-            <div class="value-item">
-              <label>背景色1</label>
-              <input type="color" v-model="themeData.cultivationScreen.background.gradient[0]" />
-            </div>
-            <div class="value-item">
-              <label>背景色2</label>
-              <input type="color" v-model="themeData.cultivationScreen.background.gradient[1]" />
-            </div>
-            <div class="value-item">
-              <label>进度条光效色</label>
-              <input type="color" v-model="themeData.cultivationScreen.progressBar.glowColor" />
-            </div>
-          </div>
-          <div class="resource-list">
-            <h4>📋 修炼界面资源清单</h4>
-            <ul>
-              <li>✅ 背景图 - <code>bg_cultivation.png</code></li>
-              <li>✅ 修士打坐立绘 (多境界版本) - <code>char_stage1.png ~ char_stage12.png</code></li>
-              <li>✅ 修炼灵气粒子特效 - <code>effect_qi.png</code></li>
-              <li>✅ 境界突破特效 - <code>effect_breakthrough.png</code></li>
-              <li>✅ 修炼界面BGM - <code>bgm_cultivation.mp3</code></li>
-              <li>✅ 修炼音效 - <code>sfx_cultivate.mp3</code></li>
-              <li>✅ 突破音效 - <code>sfx_breakthrough.mp3</code></li>
-            </ul>
-          </div>
-        </div>
-
-        <div v-if="themeSection === 'audio'" class="theme-section">
-          <h3>音效配置</h3>
-          <div class="value-grid">
-            <div class="value-item full">
-              <label>开始界面BGM</label>
-              <input type="text" v-model="themeData.audio.bgm.startScreen" placeholder="assets/audio/bgm_start.mp3" />
-              <div class="asset-selector">
-                <select v-model="themeData.audio.bgm.startScreen">
-                  <option value="">选择已上传音频...</option>
-                  <option v-for="asset in audioAssets" :key="asset.name" :value="asset.name">{{ asset.name }}</option>
-                </select>
-              </div>
-            </div>
-            <div class="value-item full">
-              <label>修炼界面BGM</label>
-              <input type="text" v-model="themeData.audio.bgm.cultivation" placeholder="assets/audio/bgm_cultivate.mp3" />
-              <div class="asset-selector">
-                <select v-model="themeData.audio.bgm.cultivation">
-                  <option value="">选择已上传音频...</option>
-                  <option v-for="asset in audioAssets" :key="asset.name" :value="asset.name">{{ asset.name }}</option>
-                </select>
-              </div>
-            </div>
-            <div class="value-item full">
-              <label>点击音效</label>
-              <input type="text" v-model="themeData.audio.sfx.click" placeholder="assets/audio/sfx_click.mp3" />
-              <div class="asset-selector">
-                <select v-model="themeData.audio.sfx.click">
-                  <option value="">选择已上传音频...</option>
-                  <option v-for="asset in audioAssets" :key="asset.name" :value="asset.name">{{ asset.name }}</option>
-                </select>
-              </div>
-            </div>
-            <div class="value-item full">
-              <label>修炼音效</label>
-              <input type="text" v-model="themeData.audio.sfx.cultivate" placeholder="assets/audio/sfx_cultivate.mp3" />
-              <div class="asset-selector">
-                <select v-model="themeData.audio.sfx.cultivate">
-                  <option value="">选择已上传音频...</option>
-                  <option v-for="asset in audioAssets" :key="asset.name" :value="asset.name">{{ asset.name }}</option>
-                </select>
-              </div>
-            </div>
-            <div class="value-item full">
-              <label>突破音效</label>
-              <input type="text" v-model="themeData.audio.sfx.breakthrough" placeholder="assets/audio/sfx_break.mp3" />
-              <div class="asset-selector">
-                <select v-model="themeData.audio.sfx.breakthrough">
-                  <option value="">选择已上传音频...</option>
-                  <option v-for="asset in audioAssets" :key="asset.name" :value="asset.name">{{ asset.name }}</option>
-                </select>
-              </div>
-            </div>
-            <div class="value-item">
-              <label>BGM音量</label>
-              <input type="range" min="0" max="1" step="0.1" v-model.number="themeData.audio.volume.bgm" />
-            </div>
-            <div class="value-item">
-              <label>音效音量</label>
-              <input type="range" min="0" max="1" step="0.1" v-model.number="themeData.audio.volume.sfx" />
-            </div>
-          </div>
-        </div>
-
-        <div v-if="themeSection === 'effects'" class="theme-section">
-          <h3>特效配置</h3>
-          <div class="value-grid">
-            <div class="value-item">
-              <label>灵气粒子数量</label>
-              <input type="number" v-model.number="themeData.effects.cultivation.particleCount" />
-            </div>
-            <div class="value-item">
-              <label>粒子速度</label>
-              <input type="number" step="0.5" v-model.number="themeData.effects.cultivation.speed" />
-            </div>
-            <div class="value-item">
-              <label>粒子颜色</label>
-              <input type="color" v-model="themeData.effects.cultivation.particleColor" />
-            </div>
-            <div class="value-item">
-              <label>突破特效时长(ms)</label>
-              <input type="number" v-model.number="themeData.effects.breakthrough.duration" />
-            </div>
-            <div class="value-item">
-              <label>突破特效颜色</label>
-              <input type="color" v-model="themeData.effects.breakthrough.color" />
-            </div>
-          </div>
-        </div>
-
-        <div class="panel-actions">
-          <button class="btn-primary" @click="saveTheme">保存应用</button>
-          <button class="btn-secondary" @click="exportThemeConfig">导出主题</button>
-          <button class="btn-secondary" @click="importThemeConfig">导入主题</button>
-          <button class="btn-danger" @click="resetThemeConfig">重置默认</button>
-        </div>
-      </div>
-
-      <!-- 装备编辑器 -->
-      <div v-if="activeTab === 'equipment'" class="panel">
-        <div class="editor-header">
-          <button class="btn-add" @click="addEquipment">+ 新装备</button>
-          <select v-model="equipmentFilter" class="filter-select">
-            <option value="all">全部品质</option>
-            <option value="common">凡品</option>
-            <option value="uncommon">精品</option>
-            <option value="rare">稀有</option>
-            <option value="epic">史诗</option>
-            <option value="legendary">传说</option>
-            <option value="mythic">神话</option>
-          </select>
-        </div>
-        <div class="equipment-list">
-          <div 
-            v-for="(eq, index) in filteredEquipment" 
-            :key="eq.id"
-            class="equipment-card"
-            :class="eq.quality"
-            @click="editEquipment(eq)"
-          >
-            <div class="eq-icon">{{ eq.type === 'artifact' ? '🔮' : eq.type === 'body' ? '👕' : eq.type === 'head' ? '🪖' : eq.type === 'feet' ? '👢' : eq.type === 'legs' ? '👖' : eq.type === 'shoulder' ? '🦾' : eq.type === 'necklace' ? '📿' : eq.type === 'belt' ? '💼' : eq.type === 'wrist' ? '🧤' : eq.type === 'ring1' || eq.type === 'ring2' ? '💍' : eq.type === 'hands' ? '🧤' : '💎' }}</div>
-            <div class="eq-info">
-              <div class="eq-name">{{ eq.name }}</div>
-              <div class="eq-type">{{ getEquipmentTypeName(eq.type) }}</div>
-              <div class="eq-score">评分: {{ formatEquipmentScore(eq) }}</div>
-            </div>
-            <button class="btn-delete" @click.stop="deleteEquipment(index)">×</button>
-          </div>
-        </div>
-
-        <!-- 装备编辑弹窗 -->
-        <div v-if="editingEquipment" class="edit-modal">
-          <div class="modal-content">
-            <h3>编辑装备</h3>
-            <div class="form-grid">
-              <div class="form-item">
-                <label>名称</label>
-                <input type="text" v-model="editingEquipment.name" />
-              </div>
-              <div class="form-item">
-                <label>类型</label>
-                <select v-model="editingEquipment.type">
-                  <option value="head">头部</option>
-                  <option value="body">衣服</option>
-                  <option value="legs">裤子</option>
-                  <option value="feet">鞋子</option>
-                  <option value="shoulder">肩甲</option>
-                  <option value="necklace">项链</option>
-                  <option value="belt">腰带</option>
-                  <option value="wrist">护腕</option>
-                  <option value="hands">手套</option>
-                  <option value="ring1">戒指1</option>
-                  <option value="ring2">戒指2</option>
-                  <option value="artifact">法宝</option>
-                </select>
-              </div>
-              <div class="form-item">
-                <label>品质</label>
-                <select v-model="editingEquipment.quality">
-                  <option value="common">凡品</option>
-                  <option value="uncommon">良品</option>
-                  <option value="rare">上品</option>
-                  <option value="epic">极品</option>
-                  <option value="legendary">仙品</option>
-                  <option value="mythic">神品</option>
-                </select>
-              </div>
-              <div class="form-item">
-                <label>等级要求</label>
-                <input type="number" v-model.number="editingEquipment.levelReq" />
-              </div>
-              <div class="form-item">
-                <label>套装</label>
-                <select v-model="editingEquipment.setId">
-                  <option value="">无套装</option>
-                  <option v-for="set in setBonuses" :key="set.id" :value="set.id">{{ set.name }}</option>
-                </select>
-              </div>
-              <div class="form-item">
-                <label>强化等级</label>
-                <input type="number" v-model.number="editingEquipment.enhanceLevel" />
-              </div>
-              <div class="form-item full">
-                <label>基础属性 (JSON格式)</label>
-                <textarea v-model="equipmentStatsJson" rows="4"></textarea>
-              </div>
-              <div class="form-item full">
-                <label>词条列表</label>
-                <div class="affix-list">
-                  <div v-for="(affix, idx) in editingEquipment.affixes" :key="idx" class="affix-item">
-                    <select v-model="affix.id">
-                      <option v-for="poolAffix in getAvailableAffixes()" :key="poolAffix.id" :value="poolAffix.id">{{ poolAffix.name }}</option>
-                    </select>
-                    <input type="number" :step="affix.valueType === 'percent' ? '0.001' : '1'" v-model.number="affix.value" />
-                    <button class="btn-delete" @click="editingEquipment.affixes.splice(idx, 1)">×</button>
-                  </div>
-                  <button class="btn-add" @click="addAffixToEquipment">+ 添加词条</button>
-                </div>
-              </div>
-              <div class="form-item full">
-                <label>图片路径</label>
-                <input type="text" v-model="editingEquipment.image" placeholder="assets/equipment/xxx.png" />
-              </div>
-              <div class="form-item full">
-                <label>装备评分</label>
-                <span class="equipment-score">{{ formatEquipmentScore(editingEquipment) }}</span>
-              </div>
-            </div>
-            <div class="modal-actions">
-              <button class="btn-primary" @click="saveEquipment">保存</button>
-              <button class="btn-secondary" @click="editingEquipment = null">取消</button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- 词条编辑器 -->
-      <div v-if="activeTab === 'affixes'" class="panel">
-        <div class="editor-header">
-          <button class="btn-add" @click="addAffix">+ 新词条</button>
-          <select v-model="affixFilter" class="filter-select">
-            <option value="all">全部等级</option>
-            <option value="1">T1基础</option>
-            <option value="2">T2战斗</option>
-            <option value="3">T3稀有</option>
-          </select>
-        </div>
-        <div class="affix-list-panel">
-          <div 
-            v-for="(affix, index) in filteredAffixes" 
-            :key="affix.id"
-            class="affix-card"
-            :class="'affix-tier-' + affix.tier"
-            @click="editAffix(affix)"
-          >
-            <div class="affix-icon">{{ affix.tier === 1 ? '🌿' : affix.tier === 2 ? '⚡' : '💎' }}</div>
-            <div class="affix-info">
-              <div class="affix-name">{{ affix.name }}</div>
-              <div class="affix-stat">{{ getStatName(affix.stat) }} {{ affix.valueType === 'percent' ? '%' : '' }}</div>
-            </div>
-            <div class="affix-tier-badge">T{{ affix.tier }}</div>
-            <button class="btn-delete" @click.stop="deleteAffix(index)">×</button>
-          </div>
-        </div>
-
-        <!-- 词条编辑弹窗 -->
-        <div v-if="editingAffix" class="edit-modal">
-          <div class="modal-content">
-            <h3>编辑词条</h3>
-            <div class="form-grid">
-              <div class="form-item">
-                <label>ID</label>
-                <input type="text" v-model="editingAffix.id" />
-              </div>
-              <div class="form-item">
-                <label>名称</label>
-                <input type="text" v-model="editingAffix.name" />
-              </div>
-              <div class="form-item">
-                <label>属性</label>
-                <select v-model="editingAffix.stat">
-                  <option v-for="stat in allStats" :key="stat.key" :value="stat.key">{{ stat.name }}</option>
-                </select>
-              </div>
-              <div class="form-item">
-                <label>数值类型</label>
-                <select v-model="editingAffix.valueType">
-                  <option value="flat">固定值</option>
-                  <option value="percent">百分比</option>
-                </select>
-              </div>
-              <div class="form-item">
-                <label>等级</label>
-                <select v-model.number="editingAffix.tier">
-                  <option :value="1">T1 基础</option>
-                  <option :value="2">T2 战斗</option>
-                  <option :value="3">T3 稀有</option>
-                </select>
-              </div>
-              <div class="form-item">
-                <label>数值范围</label>
-                <input type="text" v-model="affixRange" placeholder="[min, max]" />
-              </div>
-              <div class="form-item full">
-                <label>适用部位</label>
-                <select multiple v-model="editingAffix.slots" class="multi-select">
-                  <option v-for="slot in equipmentSlots" :key="slot.key" :value="slot.key">{{ slot.name }}</option>
-                </select>
-              </div>
-            </div>
-            <div class="modal-actions">
-              <button class="btn-primary" @click="saveAffix">保存</button>
-              <button class="btn-secondary" @click="editingAffix = null">取消</button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- 套装编辑器 -->
-      <div v-if="activeTab === 'sets'" class="panel">
-        <div class="editor-header">
-          <button class="btn-add" @click="addSet">+ 新套装</button>
-        </div>
-        <div class="set-list">
-          <div 
-            v-for="(set, index) in setBonuses" 
-            :key="set.id"
-            class="set-card"
-            :style="{ borderColor: set.color }"
-            @click="editSet(set)"
-          >
-            <div class="set-icon">🔮</div>
-            <div class="set-info">
-              <div class="set-name" :style="{ color: set.color }">{{ set.name }}</div>
-              <div class="set-pieces">{{ set.pieces.length }}件套</div>
-            </div>
-            <div class="set-bonuses">
-              <span v-if="set.bonus2">2件+</span>
-              <span v-if="set.bonus3">3件+</span>
-              <span v-if="set.bonus4">4件+</span>
-              <span v-if="set.bonus5">5件+</span>
-            </div>
-            <button class="btn-delete" @click.stop="deleteSet(index)">×</button>
-          </div>
-        </div>
-
-        <!-- 套装编辑弹窗 -->
-        <div v-if="editingSet" class="edit-modal">
-          <div class="modal-content">
-            <h3>编辑套装</h3>
-            <div class="form-grid">
-              <div class="form-item">
-                <label>ID</label>
-                <input type="text" v-model="editingSet.id" />
-              </div>
-              <div class="form-item">
-                <label>名称</label>
-                <input type="text" v-model="editingSet.name" />
-              </div>
-              <div class="form-item">
-                <label>颜色</label>
-                <input type="color" v-model="editingSet.color" />
-              </div>
-              <div class="form-item">
-                <label>描述</label>
-                <textarea v-model="editingSet.description" rows="3"></textarea>
-              </div>
-              <div class="form-item full">
-                <label>套装部件</label>
-                <select multiple v-model="editingSet.pieces" class="multi-select">
-                  <option v-for="slot in equipmentSlots" :key="slot.key" :value="slot.key">{{ slot.name }}</option>
-                </select>
-              </div>
-              <div class="form-item full">
-                <label>2件套效果</label>
-                <input type="text" v-model="editingSet.bonus2.label" placeholder="例如: 攻击+10%" />
-                <div class="bonus-detail">
-                  <select v-model="editingSet.bonus2.stat">
-                    <option v-for="stat in allStats" :key="stat.key" :value="stat.key">{{ stat.name }}</option>
-                  </select>
-                  <input type="number" step="0.01" v-model.number="editingSet.bonus2.value" placeholder="数值" />
-                  <select v-model="editingSet.bonus2.valueType">
-                    <option value="percent">%</option>
-                    <option value="flat">固定</option>
-                  </select>
-                </div>
-              </div>
-              <div v-if="editingSet.bonus3" class="form-item full">
-                <label>3件套效果</label>
-                <input type="text" v-model="editingSet.bonus3.label" placeholder="例如: 暴击+10%" />
-                <div class="bonus-detail">
-                  <select v-model="editingSet.bonus3.stat">
-                    <option v-for="stat in allStats" :key="stat.key" :value="stat.key">{{ stat.name }}</option>
-                  </select>
-                  <input type="number" step="0.01" v-model.number="editingSet.bonus3.value" placeholder="数值" />
-                  <select v-model="editingSet.bonus3.valueType">
-                    <option value="percent">%</option>
-                    <option value="flat">固定</option>
-                  </select>
-                </div>
-              </div>
-              <div v-if="editingSet.bonus4" class="form-item full">
-                <label>4件套效果</label>
-                <input type="text" v-model="editingSet.bonus4.label" placeholder="例如: 增伤+15%" />
-                <div class="bonus-detail">
-                  <select v-model="editingSet.bonus4.stat">
-                    <option v-for="stat in allStats" :key="stat.key" :value="stat.key">{{ stat.name }}</option>
-                  </select>
-                  <input type="number" step="0.01" v-model.number="editingSet.bonus4.value" placeholder="数值" />
-                  <select v-model="editingSet.bonus4.valueType">
-                    <option value="percent">%</option>
-                    <option value="flat">固定</option>
-                  </select>
-                </div>
-              </div>
-              <div v-if="editingSet.bonus5" class="form-item full">
-                <label>5件套效果</label>
-                <input type="text" v-model="editingSet.bonus5.label" placeholder="例如: 最终增伤+20%" />
-                <div class="bonus-detail" v-if="editingSet.bonus5">
-                  <select v-model="editingSet.bonus5.stat">
-                    <option v-for="stat in allStats" :key="stat.key" :value="stat.key">{{ stat.name }}</option>
-                  </select>
-                  <input type="number" step="0.01" v-model.number="editingSet.bonus5.value" placeholder="数值" />
-                  <select v-model="editingSet.bonus5.valueType">
-                    <option value="percent">%</option>
-                    <option value="flat">固定</option>
-                  </select>
-                </div>
-              </div>
-            </div>
-            <div class="modal-actions">
-              <button class="btn-primary" @click="saveSet">保存</button>
-              <button class="btn-secondary" @click="editingSet = null">取消</button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- 人物编辑器 -->
-      <div v-if="activeTab === 'characters'" class="panel">
-        <div class="editor-header">
-          <button class="btn-add" @click="addCharacter">+ 新人物</button>
-          <select v-model="characterFilter" class="filter-select">
-            <option value="all">全部星级</option>
-            <option value="3">3星</option>
-            <option value="4">4星</option>
-            <option value="5">5星</option>
-          </select>
-          <button class="btn-secondary" @click="exportCharacters">📤 导出</button>
-          <button class="btn-secondary" @click="importCharacters">📥 导入</button>
-        </div>
-
-        <!-- 批量导入立绘 -->
-        <div class="batch-portrait">
-          <div class="batch-portrait-bar">
-            <span class="batch-title">🖼️ 批量导入立绘（本地预览）</span>
-            <button class="btn-secondary" @click="triggerBatchPortrait">选择图片（可多选 / 拖拽）</button>
-            <input type="file" ref="batchPortraitInput" @change="handleBatchPortraitSelect" accept="image/*" multiple hidden />
-          </div>
-          <p class="batch-hint">此处上传仅本机预览（IndexedDB）。要让 <b>所有玩家</b>都能看到，把立绘图片放进项目的 <code>public/portraits/</code> 目录（文件名用角色名或ID，如 <code>墨风.png</code> / <code>char_001.png</code>），提交推送后 CI 构建会自动生成清单并同源部署，无需再导出或另行共享。</p>
-          <div class="batch-dropzone" @click="triggerBatchPortrait" @dragover.prevent @drop.prevent="handleBatchPortraitDrop">
-            将多张立绘拖到此处，按文件名自动匹配角色（如 <code>李青.png</code> 或 <code>char_001.png</code>），匹配项可下拉改配
-          </div>
-          <div v-if="batchMatches.length" class="batch-preview">
-            <table class="batch-table">
-              <thead>
-                <tr><th>文件名</th><th>匹配角色</th><th>预览</th><th>状态</th></tr>
-              </thead>
-              <tbody>
-                <tr v-for="(m, i) in batchMatches" :key="i">
-                  <td class="batch-file">{{ m.fileName }}</td>
-                  <td>
-                    <select v-model="m.matchedId">
-                      <option value="">— 未匹配，手动选择 —</option>
-                      <option v-for="c in characterListGM" :key="c.id" :value="c.id">{{ c.name }} ({{ c.id }})</option>
-                    </select>
-                  </td>
-                  <td><img :src="m.base64" class="batch-thumb" alt="预览" /></td>
-                  <td>
-                    <span v-if="m.matchedId" class="batch-ok">✓ {{ batchMatchedName(m.matchedId) }}</span>
-                    <span v-else class="batch-warn">未匹配</span>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-            <div class="batch-actions">
-              <button class="btn-primary" @click="confirmBatchPortrait">确认导入（{{ batchMatchedCount }} 张）</button>
-              <button class="btn-secondary" @click="batchMatches = []">清空</button>
-            </div>
-          </div>
-        </div>
-
-        <div class="character-list">
-          <div 
-            v-for="(char, index) in filteredCharacters" 
-            :key="char.id"
-            class="character-card"
-            :class="'star-' + char.star"
-            @click="editCharacter(char)"
-          >
-            <div class="char-avatar">
-              <img v-if="char.avatar" :src="char.avatar" class="char-img" />
-              <span v-else class="char-placeholder">{{ char.name[0] }}</span>
-            </div>
-            <div class="char-info">
-              <div class="char-name">{{ char.name }}</div>
-              <div class="char-stars">
-                <span v-for="i in char.star" :key="i" class="star">★</span>
-              </div>
-              <div class="char-school">{{ getSchoolName(char.school) }}</div>
-            </div>
-            <button class="btn-delete" @click.stop="deleteCharacter(index)">×</button>
-          </div>
-        </div>
-
-        <!-- 人物编辑弹窗 -->
-        <div v-if="editingCharacter" class="edit-modal wide">
-          <div class="modal-content">
-            <h3>编辑人物</h3>
-            <div class="form-grid">
-              <div class="form-item">
-                <label>ID</label>
-                <input type="text" v-model="editingCharacter.id" />
-              </div>
-              <div class="form-item">
-                <label>名称</label>
-                <input type="text" v-model="editingCharacter.name" />
-              </div>
-              <div class="form-item">
-                <label>星级</label>
-                <select v-model.number="editingCharacter.star">
-                  <option :value="3">3星</option>
-                  <option :value="4">4星</option>
-                  <option :value="5">5星</option>
-                </select>
-              </div>
-              <div class="form-item">
-                <label>流派</label>
-                <select v-model="editingCharacter.school">
-                  <option v-for="(school, key) in characterSchools" :key="key" :value="key">{{ school.name }}</option>
-                </select>
-              </div>
-              <div class="form-item">
-                <label>天赋</label>
-                <select v-model="editingCharacter.talent">
-                  <option v-for="(talent, key) in characterTalents" :key="key" :value="key">{{ talent.name }}</option>
-                </select>
-              </div>
-              <div class="form-item">
-                <label>等级</label>
-                <input type="number" v-model.number="editingCharacter.level" />
-              </div>
-              <div class="form-item full">
-                <label>描述</label>
-                <textarea v-model="editingCharacter.description" rows="2"></textarea>
-              </div>
-              <div class="form-item">
-                <label>攻击</label>
-                <input type="number" v-model.number="editingCharacter.baseStats.attack" />
-              </div>
-              <div class="form-item">
-                <label>生命</label>
-                <input type="number" v-model.number="editingCharacter.baseStats.health" />
-              </div>
-              <div class="form-item">
-                <label>防御</label>
-                <input type="number" v-model.number="editingCharacter.baseStats.defense" />
-              </div>
-              <div class="form-item">
-                <label>速度</label>
-                <input type="number" v-model.number="editingCharacter.baseStats.speed" />
-              </div>
-              <div class="form-item full">
-                <label>立绘上传</label>
-                <div class="avatar-upload-area">
-                  <div class="avatar-preview" v-if="editingCharacter.avatar">
-                    <img :src="editingCharacter.avatar" class="avatar-img" />
-                    <button class="btn-delete" @click="removeAvatar">×</button>
-                  </div>
-                  <div v-else class="avatar-placeholder" @click="triggerAvatarUpload">
-                    <span>点击上传立绘</span>
-                  </div>
-                  <input type="file" ref="avatarInput" @change="handleAvatarUpload" accept="image/*" hidden />
-                </div>
-              </div>
-              <div class="form-item full">
-                <label>立绘URL (可选，优先使用上传图片)</label>
-                <input type="text" v-model="editingCharacter.avatarUrl" placeholder="assets/characters/xxx.png" />
-                <div class="asset-selector">
-                  <select v-model="editingCharacter.avatarUrl">
-                    <option value="">选择已上传图片...</option>
-                    <option v-for="asset in imageAssets" :key="asset.name" :value="asset.name">{{ asset.name }}</option>
-                  </select>
-                </div>
-              </div>
-            </div>
-            <div class="modal-actions">
-              <button class="btn-primary" @click="saveCharacter">保存</button>
-              <button class="btn-secondary" @click="editingCharacter = null">取消</button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- 灵宠编辑器 -->
-      <div v-if="activeTab === 'pets'" class="panel">
-        <div class="editor-header">
-          <button class="btn-add" @click="addPet">+ 新灵宠</button>
-          <select v-model="petFilter" class="filter-select">
-            <option value="all">全部稀有度</option>
-            <option value="mortal">凡品</option>
-            <option value="spiritual">灵品</option>
-            <option value="mystic">玄品</option>
-            <option value="celestial">仙品</option>
-            <option value="divine">神品</option>
-          </select>
-        </div>
-        <div class="pet-list">
-          <div 
-            v-for="(pet, index) in filteredPets" 
-            :key="pet.id"
-            class="pet-card"
-            :class="pet.rarity"
-            @click="editPet(pet)"
-          >
-            <div class="pet-icon">🐾</div>
-            <div class="pet-info">
-              <div class="pet-name">{{ pet.name }}</div>
-              <div class="pet-rarity">{{ getPetRarityName(pet.rarity) }}</div>
-            </div>
-            <button class="btn-delete" @click.stop="deletePet(index)">×</button>
-          </div>
-        </div>
-
-        <!-- 灵宠编辑弹窗 -->
-        <div v-if="editingPet" class="edit-modal">
-          <div class="modal-content">
-            <h3>编辑灵宠</h3>
-            <div class="form-grid">
-              <div class="form-item">
-                <label>名称</label>
-                <input type="text" v-model="editingPet.name" />
-              </div>
-              <div class="form-item">
-                <label>稀有度</label>
-                <select v-model="editingPet.rarity">
-                  <option value="mortal">凡品</option>
-                  <option value="spiritual">灵品</option>
-                  <option value="mystic">玄品</option>
-                  <option value="celestial">仙品</option>
-                  <option value="divine">神品</option>
-                </select>
-              </div>
-              <div class="form-item full">
-                <label>攻击加成 (%)</label>
-                <input type="number" v-model.number="editingPet.attackBonus" />
-              </div>
-              <div class="form-item full">
-                <label>生命加成 (%)</label>
-                <input type="number" v-model.number="editingPet.healthBonus" />
-              </div>
-              <div class="form-item full">
-                <label>修炼加速 (%)</label>
-                <input type="number" v-model.number="editingPet.cultivationSpeed" />
-              </div>
-              <div class="form-item full">
-                <label>灵力加成 (%)</label>
-                <input type="number" v-model.number="editingPet.spiritBonus" />
-              </div>
-              <div class="form-item full">
-                <label>技能描述</label>
-                <textarea v-model="editingPet.skillDesc"></textarea>
-              </div>
-              <div class="form-item full">
-                <label>图片路径</label>
-                <input type="text" v-model="editingPet.image" placeholder="assets/pets/xxx.png" />
-              </div>
-            </div>
-            <div class="modal-actions">
-              <button class="btn-primary" @click="savePet">保存</button>
-              <button class="btn-secondary" @click="editingPet = null">取消</button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- 怪物编辑器 -->
-      <div v-if="activeTab === 'monsters'" class="panel">
-        <div class="editor-header">
-          <button class="btn-add" @click="addMonster">+ 新怪物</button>
-          <select v-model="monsterFilter" class="filter-select">
-            <option value="all">全部难度</option>
-            <option value="easy">简单</option>
-            <option value="normal">普通</option>
-            <option value="hard">困难</option>
-            <option value="boss">Boss</option>
-          </select>
-        </div>
-        <div class="monster-list">
-          <div 
-            v-for="(monster, index) in filteredMonsters" 
-            :key="monster.id"
-            class="monster-card"
-            :class="monster.difficulty"
-            @click="editMonster(monster)"
-          >
-            <div class="monster-icon">👹</div>
-            <div class="monster-info">
-              <div class="monster-name">{{ monster.name }}</div>
-              <div class="monster-level">Lv.{{ monster.level }}</div>
-            </div>
-            <button class="btn-delete" @click.stop="deleteMonster(index)">×</button>
-          </div>
-        </div>
-
-        <!-- 怪物编辑弹窗 -->
-        <div v-if="editingMonster" class="edit-modal">
-          <div class="modal-content">
-            <h3>编辑怪物</h3>
-            <div class="form-grid">
-              <div class="form-item">
-                <label>名称</label>
-                <input type="text" v-model="editingMonster.name" />
-              </div>
-              <div class="form-item">
-                <label>等级</label>
-                <input type="number" v-model.number="editingMonster.level" />
-              </div>
-              <div class="form-item">
-                <label>难度</label>
-                <select v-model="editingMonster.difficulty">
-                  <option value="easy">简单</option>
-                  <option value="normal">普通</option>
-                  <option value="hard">困难</option>
-                  <option value="boss">Boss</option>
-                </select>
-              </div>
-              <div class="form-item full">
-                <label>攻击</label>
-                <input type="number" v-model.number="editingMonster.attack" />
-              </div>
-              <div class="form-item full">
-                <label>生命</label>
-                <input type="number" v-model.number="editingMonster.health" />
-              </div>
-              <div class="form-item full">
-                <label>防御</label>
-                <input type="number" v-model.number="editingMonster.defense" />
-              </div>
-              <div class="form-item full">
-                <label>灵石奖励</label>
-                <input type="number" v-model.number="editingMonster.stoneReward" />
-              </div>
-              <div class="form-item full">
-                <label>经验奖励</label>
-                <input type="number" v-model.number="editingMonster.expReward" />
-              </div>
-              <div class="form-item full">
-                <label>掉落装备ID</label>
-                <input type="text" v-model="editingMonster.dropEquipmentId" placeholder="装备ID,留空无掉落" />
-              </div>
-              <div class="form-item full">
-                <label>图片路径</label>
-                <input type="text" v-model="editingMonster.image" placeholder="assets/monsters/xxx.png" />
-              </div>
-            </div>
-            <div class="modal-actions">
-              <button class="btn-primary" @click="saveMonster">保存</button>
-              <button class="btn-secondary" @click="editingMonster = null">取消</button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- 素材管理面板 -->
-      <div v-if="activeTab === 'assets'" class="panel">
-        <div class="assets-upload">
-          <h3>素材上传</h3>
-          <div class="upload-area">
-            <div class="upload-zone" @click="triggerUpload" @dragover.prevent @drop.prevent="handleDrop">
-              <input type="file" ref="fileInput" @change="handleFileSelect" multiple accept="image/*,audio/*" hidden />
-              <div class="upload-icon">📁</div>
-              <p>点击或拖拽上传图片/音频</p>
-              <p class="upload-hint">支持 PNG, JPG, MP3, WAV</p>
-            </div>
-            <div class="upload-actions">
-              <button
-                class="btn btn-success"
-                :disabled="committingRepo || !pendingImageFiles.length"
-                @click="commitImagesToRepo"
-              >
-                {{ committingRepo ? '提交中…' : `提交 ${pendingImageFiles.length || ''} 张立绘到仓库` }}
-              </button>
-              <span class="upload-hint" style="margin-left:8px">
-                （调用 server/ 后端代理，GitHub PAT 不会下发到浏览器）
+          <div class="slot-list">
+            <div v-for="s in slots" :key="s.slot" class="slot-item">
+              <span class="slot-name">槽{{ s.slot }} {{ s.isEmpty ? '（空）' : `· ${s.name} · ${s.realm}` }}</span>
+              <span class="slot-actions">
+                <button class="btn-small" :disabled="s.isEmpty" @click="loadSlot(s.slot)">读取</button>
+                <button class="btn-small btn-danger" :disabled="s.isEmpty" @click="removeSlot(s.slot)">删除</button>
               </span>
             </div>
-            <div v-if="repoCommitResult" class="upload-result" :class="repoCommitResult.ok ? 'ok' : 'err'">
-              {{ repoCommitResult.message }}
+          </div>
+          <div v-if="slotMsg" class="msg ok">{{ slotMsg }}</div>
+        </div>
+      </div>
+
+      <!-- ===== 五主角养成 ===== -->
+      <div v-if="activeTab === 'heroes'" class="panel">
+        <div class="panel-section">
+          <div class="row between">
+            <h3>五主角养成（{{ store.sectMembers.length }} 人）</h3>
+            <button class="btn-primary" @click="graduateAll">全员一键毕业</button>
+          </div>
+          <p class="hint">等级上限 60（金仙）。修改等级会按 heroProgression 重算基础属性与技能；天赋/参悟/命纹走真实解锁规则。</p>
+        </div>
+        <div v-for="(m, mi) in store.sectMembers" :key="m.id" class="hero-card">
+          <div class="hero-head">
+            <strong>{{ m.name }}</strong>
+            <span class="meta">{{ professionName(m) }} · {{ m.heroProgression?.cycle || 1 }}转 · {{ heroRealm(m) }} {{ m.heroProgression?.level || 1 }}级</span>
+            <button class="btn-small" @click="graduateOne(m, mi)">一键毕业</button>
+          </div>
+          <div class="row">
+            <label>等级</label>
+            <input type="number" class="num-sm" min="1" max="60" v-model.number="heroLevel[m.id]" />
+            <button class="btn-small" @click="applyHeroLevel(m)">应用</button>
+            <button class="btn-small" @click="setHeroLevel(m, 60)">满级60</button>
+            <button class="btn-small" @click="setHeroLevel(m, 1)">重置1</button>
+            <button class="btn-small" @click="reincarnate(m)">转生</button>
+          </div>
+          <div class="grid">
+            <div class="field"><label>职业天赋</label>
+              <select :value="m.heroProgression?.talent || ''" @change="store.setHeroTalent(m.id, $event.target.value)">
+                <option value="">未选</option><option value="origin">本源</option><option value="mastery">精通</option>
+              </select>
+            </div>
+            <div class="field"><label>第二天赋</label>
+              <select :value="m.heroProgression?.talent2 || ''" @change="store.setTalent2(m.id, $event.target.value)">
+                <option value="">未选</option><option value="heng">恒</option><option value="ji">疾</option>
+              </select>
+            </div>
+            <div class="field"><label>本命分支</label>
+              <select :value="m.heroProgression?.natalBranch || ''" @change="store.setNatalBranch(m.id, $event.target.value)">
+                <option value="">未定</option><option value="left">左</option><option value="right">右</option><option value="third">第三</option>
+              </select>
+            </div>
+            <div class="field"><label>立绘皮肤</label>
+              <input type="number" class="num-sm" min="0" :value="m.heroSkin || 0" @change="store.setHeroSkin(m.id, Number($event.target.value))" />
+            </div>
+          </div>
+          <div class="field">
+            <label>命纹（{{ (m.heroProgression?.sigils || []).length }}/{{ sigilSlots(m) }}）</label>
+            <div class="chips">
+              <label v-for="(s, sid) in heroSigils" :key="sid" class="chip">
+                <input type="checkbox" :checked="(m.heroProgression?.sigils || []).includes(sid)" @change="store.toggleHeroSigil(m.id, sid)" />{{ s.name }}
+              </label>
+            </div>
+          </div>
+          <div class="field">
+            <label>技能参悟</label>
+            <div class="grid">
+              <div class="field" v-for="ins in insightsOf(m)" :key="ins.skill">
+                <label>{{ ins.skill }}</label>
+                <select :value="m.heroProgression?.insights?.[ins.skill] || ''" @change="setInsightLine(m, ins.skill, $event.target.value)">
+                  <option value="">未参悟</option><option value="a">甲</option><option value="b">乙</option>
+                </select>
+              </div>
             </div>
           </div>
         </div>
+        <div v-if="heroMsg" class="msg ok">{{ heroMsg }}</div>
+      </div>
 
-        <div class="assets-preview">
-          <h3>已上传素材</h3>
-          <div class="assets-tabs">
-            <button :class="{ active: assetType === 'images' }" @click="assetType = 'images'">图片</button>
-            <button :class="{ active: assetType === 'audio' }" @click="assetType = 'audio'">音频</button>
+      <!-- ===== 装备生成 ===== -->
+      <div v-if="activeTab === 'gear'" class="panel">
+        <div class="panel-section">
+          <h3>装备生成器</h3>
+          <div class="grid">
+            <div class="field"><label>部位</label><select v-model="gear.slot"><option v-for="s in slotKeys" :key="s" :value="s">{{ slotName(s) }}</option></select></div>
+            <div class="field"><label>品质</label><select v-model="gear.rarity"><option v-for="(r, k) in rarityConfig" :key="k" :value="k">{{ r.name }}</option></select></div>
+            <div class="field"><label>装等 ilvl (1-11)</label><input type="number" v-model.number="gear.ilvl" min="1" max="11" /></div>
+            <div class="field"><label>强化 (0-15)</label><input type="number" v-model.number="gear.enhance" min="0" max="15" /></div>
+            <div class="field"><label>词条档 (1-6)</label><input type="number" v-model.number="gear.qualityTier" min="1" max="6" /></div>
+            <div class="field"><label>词条数</label><input type="number" v-model.number="gear.affixCount" min="0" max="5" /></div>
+            <div class="field"><label>套装</label>
+              <select v-model="gear.setId">
+                <option :value="null">无</option>
+                <optgroup label="本命套"><option v-for="s in heroGear" :key="s.id" :value="s.id">{{ s.name }}</option></optgroup>
+                <optgroup label="通用套"><option v-for="s in genericSets" :key="s.id" :value="s.id">{{ s.name }}</option></optgroup>
+              </select>
+            </div>
+            <div class="field"><label>灵纹元素</label><select v-model="gear.runeElement"><option v-for="(e, k) in runeElements" :key="k" :value="k">{{ e.name }}</option></select></div>
+            <div class="field"><label>灵纹数</label><input type="number" v-model.number="gear.runeCount" min="0" max="3" /></div>
+            <div class="field"><label>目标</label>
+              <select v-model="gear.target">
+                <option value="bag">背包</option>
+                <option value="account">主角自身</option>
+                <option value="hero">指定角色</option>
+              </select>
+            </div>
+            <div class="field" v-if="gear.target === 'hero'"><label>角色</label><select v-model="gear.heroId"><option v-for="m in store.sectMembers" :key="m.id" :value="m.id">{{ m.name }}</option></select></div>
           </div>
+          <div class="row">
+            <button class="btn-primary" @click="generateGear">生成并装配</button>
+            <button class="btn-secondary" @click="gearAllHeroes">五主角穿毕业套</button>
+          </div>
+          <div v-if="gearMsg" class="msg ok">{{ gearMsg }}</div>
+        </div>
+      </div>
+
+      <!-- ===== 灵宠生成 ===== -->
+      <div v-if="activeTab === 'pets'" class="panel">
+        <div class="panel-section">
+          <h3>灵宠生成器</h3>
+          <div class="grid">
+            <div class="field"><label>品质</label><select v-model="pet.rarity"><option v-for="(r, k) in petRarities" :key="k" :value="k">{{ r.name }}</option></select></div>
+            <div class="field"><label>等级</label><input type="number" v-model.number="pet.level" min="1" max="200" /></div>
+            <div class="field"><label>星级</label><input type="number" v-model.number="pet.star" min="0" max="10" /></div>
+            <div class="field"><label>种类</label><select v-model="pet.templateId"><option v-for="(n, i) in petNameParts" :key="i" :value="`pet_kind_${String(i + 1).padStart(2, '0')}`">{{ n }}</option></select></div>
+            <div class="field"><label>目标</label>
+              <select v-model="pet.target"><option value="bag">背包</option><option value="active">出战</option><option value="hero">指定角色</option></select>
+            </div>
+            <div class="field" v-if="pet.target === 'hero'"><label>角色</label><select v-model="pet.heroId"><option v-for="m in store.sectMembers" :key="m.id" :value="m.id">{{ m.name }}</option></select></div>
+          </div>
+          <div class="row">
+            <button class="btn-primary" @click="generatePet">生成并装配</button>
+            <button class="btn-secondary" @click="maxDivinePet">满培养神品宠</button>
+          </div>
+          <div v-if="petMsg" class="msg ok">{{ petMsg }}</div>
+        </div>
+      </div>
+
+      <!-- ===== 素材 / 货币 / 灵纹 ===== -->
+      <div v-if="activeTab === 'materials'" class="panel">
+        <div class="panel-section">
+          <h3>强化石</h3>
+          <div class="grid">
+            <div class="field" v-for="s in stoneFields" :key="s.id"><label>{{ s.name }}</label><input type="number" v-model.number="mat[s.id]" min="0" /></div>
+          </div>
+          <button class="btn-primary" @click="grantStones">发放强化石</button>
+        </div>
+        <div class="panel-section">
+          <h3>工艺货币</h3>
+          <div class="grid">
+            <div class="field" v-for="c in craftCurrencyList" :key="c.id"><label>{{ c.name }}</label><input type="number" v-model.number="mat['cu_' + c.id]" min="0" /></div>
+          </div>
+          <button class="btn-primary" @click="grantCurrencies">发放工艺货币</button>
+        </div>
+        <div class="panel-section">
+          <h3>BOSS 素材 / 门票</h3>
+          <div class="grid">
+            <div class="field"><label>BOSS</label><select v-model="mat.bossId"><option v-for="b in bossOptions" :key="b.id" :value="b.id">{{ b.zone }}·{{ b.name }}</option></select></div>
+            <div class="field"><label>数量</label><input type="number" v-model.number="mat.bossCount" min="0" /></div>
+          </div>
+          <button class="btn-primary" @click="grantBoss">发放 BOSS 素材</button>
+        </div>
+        <div class="panel-section">
+          <h3>灵纹库存</h3>
+          <div class="grid">
+            <div class="field"><label>元素</label><select v-model="mat.runeElement"><option v-for="(e, k) in runeElements" :key="k" :value="k">{{ e.name }}</option></select></div>
+            <div class="field"><label>稀有度</label><select v-model="mat.runeRarity"><option value="rare">稀有</option><option value="epic">史诗</option></select></div>
+            <div class="field"><label>数量</label><input type="number" v-model.number="mat.runeCount" min="0" /></div>
+          </div>
+          <button class="btn-primary" @click="grantRunes">发放灵纹</button>
+          <div v-if="matMsg" class="msg ok">{{ matMsg }}</div>
+        </div>
+      </div>
+
+      <!-- ===== 深度玩法 ===== -->
+      <div v-if="activeTab === 'deep'" class="panel">
+        <div class="panel-section">
+          <h3>合击 / 阵势</h3>
+          <div class="row">
+            <button class="btn-secondary" @click="unlockAllCombos">解锁全部合击</button>
+            <button class="btn-secondary" @click="grantComboPages">全合击残页+20</button>
+          </div>
+          <div class="grid">
+            <div class="field"><label>装配合击</label><select v-model="deep.comboId"><option v-for="c in COMBOS" :key="c.id" :value="c.id">{{ c.name }}</option></select></div>
+            <div class="field"><label>阵势</label><select v-model="deep.formation"><option value="none">无</option><option v-for="f in FORMATIONS" :key="f.id" :value="f.id">{{ f.name }}</option></select></div>
+          </div>
+          <button class="btn-primary" @click="applyDeepCombo">应用合击/阵势</button>
+        </div>
+        <div class="panel-section">
+          <h3>天命 / 心魔塔 / 道果 / 赛季</h3>
+          <div class="grid">
+            <div class="field"><label>天命印</label><input type="number" v-model.number="deep.omenMarks" min="0" /></div>
+            <div class="field"><label>心魔塔最高层 (0-100)</label><input type="number" v-model.number="deep.towerFloor" min="0" max="100" /></div>
+            <div class="field"><label>道果点</label><input type="number" v-model.number="deep.daoFruitPoints" min="0" /></div>
+            <div class="field"><label>赛季</label><input type="number" v-model.number="deep.season" min="1" /></div>
+            <div class="field"><label>周</label><input type="number" v-model.number="deep.week" min="1" max="12" /></div>
+            <div class="field"><label>轮回露</label><input type="number" v-model.number="deep.fruit" min="0" /></div>
+          </div>
+          <div class="row">
+            <button class="btn-primary" @click="applyDeep">应用深度状态</button>
+            <button class="btn-secondary" @click="store.seasonAdvanceWeek()">推进一周</button>
+            <label class="chip"><input type="checkbox" v-model="deep.secondCycle" @change="store.secondCycleUnlocked = deep.secondCycle" />二周目解锁</label>
+          </div>
+          <div v-if="deepMsg" class="msg ok">{{ deepMsg }}</div>
+        </div>
+      </div>
+
+      <!-- ===== 主题配置（保留） ===== -->
+      <div v-if="activeTab === 'theme'" class="panel">
+        <div class="panel-section">
+          <h3>主题颜色</h3>
+          <div class="grid">
+            <div class="field" v-for="c in themeColorFields" :key="c.key"><label>{{ c.label }}</label><input type="color" v-model="themeData.colors[c.key]" /></div>
+          </div>
+        </div>
+        <div class="panel-section">
+          <h3>开始界面</h3>
+          <div class="grid">
+            <div class="field"><label>标题</label><input v-model="themeData.startScreen.logo.title" /></div>
+            <div class="field"><label>副标题</label><input v-model="themeData.startScreen.logo.subtitle" /></div>
+            <div class="field"><label>底部文字</label><input v-model="themeData.startScreen.footerText" /></div>
+            <div class="field"><label>背景图URL</label><input v-model="themeData.startScreen.background.image" placeholder="url(...)" /></div>
+          </div>
+        </div>
+        <div class="panel-section">
+          <h3>音频</h3>
+          <div class="grid">
+            <div class="field"><label>开始BGM</label><input v-model="themeData.audio.bgm.startScreen" /></div>
+            <div class="field"><label>修炼BGM</label><input v-model="themeData.audio.bgm.cultivation" /></div>
+            <div class="field"><label>BGM音量</label><input type="number" step="0.1" min="0" max="1" v-model.number="themeData.audio.volume.bgm" /></div>
+            <div class="field"><label>音效音量</label><input type="number" step="0.1" min="0" max="1" v-model.number="themeData.audio.volume.sfx" /></div>
+          </div>
+        </div>
+        <div class="panel-actions">
+          <button class="btn-primary" @click="saveTheme">保存主题</button>
+          <button class="btn-secondary" @click="exportThemeConfig">导出</button>
+          <button class="btn-secondary" @click="importThemeConfig">导入</button>
+          <button class="btn-danger" @click="resetThemeConfig">重置</button>
+        </div>
+      </div>
+
+      <!-- ===== 素材 / 立绘管理（保留） ===== -->
+      <div v-if="activeTab === 'assets'" class="panel">
+        <div class="panel-section">
+          <h3>上传素材</h3>
+          <div class="upload-zone" @click="triggerUpload" @dragover.prevent @drop.prevent="handleDrop">
+            <p>📁 点击或拖拽上传图片/音频</p>
+            <input ref="fileInput" type="file" multiple accept="image/*,audio/*" @change="handleFileSelect" hidden />
+          </div>
+          <div v-if="pendingImageFiles.length" class="row">
+            <span class="hint">待提交立绘 {{ pendingImageFiles.length }} 张</span>
+            <button class="btn-primary" :disabled="committingRepo" @click="commitImagesToRepo">{{ committingRepo ? '提交中…' : '提交到仓库' }}</button>
+          </div>
+          <div v-if="repoCommitResult" class="msg" :class="{ ok: repoCommitResult.ok, err: !repoCommitResult.ok }">{{ repoCommitResult.message }}</div>
+        </div>
+        <div class="panel-section">
+          <h3>批量立绘导入（按文件名匹配角色）</h3>
+          <div class="upload-zone" @click="triggerBatchPortrait" @dragover.prevent @drop.prevent="handleBatchPortraitDrop">
+            <p>🖼 点击或拖拽立绘图片（文件名含角色名/ID）</p>
+            <input ref="batchPortraitInput" type="file" multiple accept="image/*" @change="handleBatchPortraitSelect" hidden />
+          </div>
+          <div v-if="batchMatches.length" class="slot-list">
+            <div v-for="(m, i) in batchMatches" :key="i" class="slot-item">
+              <span class="slot-name">{{ m.fileName }}</span>
+              <select v-model="m.matchedId"><option value="">不导入</option><option v-for="t in portraitTargets" :key="t.id" :value="t.id">{{ t.name }}</option></select>
+            </div>
+            <button class="btn-primary" @click="confirmBatchPortrait">确认导入 {{ batchMatchedCount }} 张</button>
+          </div>
+        </div>
+        <div class="panel-section">
+          <h3>素材预览</h3>
           <div class="assets-grid">
-            <div v-for="asset in filteredAssets" :key="asset.name" class="asset-item">
-              <img v-if="asset.type === 'image'" :src="asset.url" class="asset-thumb" />
-              <div v-else class="audio-thumb">
-                <span>🎵</span>
-                <audio :src="asset.url" controls></audio>
-              </div>
-              <div class="asset-name">{{ asset.name }}</div>
-              <button class="btn-delete" @click="deleteAsset(asset.name)">×</button>
+            <div v-for="a in assetsList" :key="a.name" class="asset-item">
+              <img v-if="a.type === 'image'" :src="a.url" class="asset-preview" />
+              <audio v-else :src="a.url" controls class="asset-audio"></audio>
+              <span class="asset-name">{{ a.name }}</span>
+              <button class="btn-small btn-danger" @click="deleteAsset(a.name)">删除</button>
             </div>
           </div>
         </div>
       </div>
 
-      <!-- 礼包发放 -->
-      <div v-if="activeTab === 'gm-gift'" class="panel">
+      <!-- ===== 礼包发放（保留） ===== -->
+      <div v-if="activeTab === 'gift'" class="panel">
         <div class="panel-section">
-          <h3>GM 登录</h3>
-          <div class="value-grid">
-            <div class="value-item">
-              <label>GM 账号</label>
-              <input v-model="gmForm.username" placeholder="GM 账号" :disabled="!!gmToken" />
-            </div>
-            <div class="value-item">
-              <label>GM 密码</label>
-              <input v-model="gmForm.password" type="password" placeholder="GM 密码" :disabled="!!gmToken" @keyup.enter="!gmToken && gmLogin()" />
-            </div>
+          <h3>GM 凭证</h3>
+          <div v-if="!gmToken" class="grid">
+            <div class="field"><label>GM 账号</label><input v-model="gmForm.username" /></div>
+            <div class="field"><label>GM 密码</label><input type="password" v-model="gmForm.password" @keyup.enter="gmLogin" /></div>
+            <button class="btn-primary" :disabled="gmBusy" @click="gmLogin">登录</button>
           </div>
-          <div class="panel-actions">
-            <button v-if="!gmToken" class="btn-primary" :disabled="gmBusy || !gmForm.username || !gmForm.password" @click="gmLogin">登录并获取凭证</button>
-            <button v-else class="btn-secondary" @click="gmLogout">退出 GM 凭证（{{ gmUsername }}）</button>
+          <div v-else class="row between">
+            <span class="hint">已登录：{{ gmUsername }}</span>
+            <button class="btn-small" @click="gmLogout">退出</button>
           </div>
-          <p v-if="gmError" class="gift-error">{{ gmError }}</p>
+          <div v-if="gmError" class="msg err">{{ gmError }}</div>
         </div>
-
-        <div class="panel-section">
-          <h3>发送礼包给玩家</h3>
-          <div class="value-grid">
-            <div class="value-item">
-              <label>目标玩家账号（用户ID）</label>
-              <input v-model="giftForm.username" placeholder="要发放的用户名" />
-            </div>
-            <div class="value-item">
-              <label>留言</label>
-              <input v-model="giftForm.message" placeholder="如：开服福利" />
-            </div>
+        <div v-if="gmToken" class="panel-section">
+          <h3>发放礼包</h3>
+          <div class="grid">
+            <div class="field"><label>目标道号</label><input v-model="giftForm.username" /></div>
+            <div class="field"><label>留言</label><input v-model="giftForm.message" /></div>
+            <div class="field" v-for="r in giftResourceFields" :key="r.key"><label>{{ r.label }}</label><input type="number" v-model.number="giftForm.resources[r.key]" min="0" /></div>
+            <div class="field" v-for="m in giftMaterialFields" :key="m.id"><label>{{ m.name }}</label><input type="number" v-model.number="giftForm.materials[m.id]" min="0" /></div>
           </div>
-
-          <h4>数值资源</h4>
-          <div class="value-grid">
-            <div class="value-item" v-for="r in giftResourceFields" :key="r.key">
-              <label>{{ r.label }}</label>
-              <input type="number" min="0" v-model.number="giftForm.resources[r.key]" />
-            </div>
-          </div>
-
-          <h4>素材（强化石 / 洗练石）</h4>
-          <div class="value-grid">
-            <div class="value-item" v-for="m in giftMaterialFields" :key="m.id">
-              <label>{{ m.name }}</label>
-              <input type="number" min="0" v-model.number="giftForm.materials[m.id]" />
-            </div>
-          </div>
-
-          <div class="panel-actions">
-            <button class="btn-primary" :disabled="!gmToken || gmBusy || !giftForm.username" @click="sendGift">发送礼包</button>
-          </div>
-          <p v-if="giftResult" class="gift-result">{{ giftResult }}</p>
+          <button class="btn-primary" :disabled="gmBusy" @click="sendGift">发送礼包</button>
+          <div v-if="giftResult" class="msg ok">{{ giftResult }}</div>
         </div>
       </div>
     </div>
@@ -1158,2244 +369,497 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, reactive } from 'vue'
 import { usePlayerStore } from '../stores/player'
 import { GameDB } from '../stores/db'
-import { importTheme, exportTheme, resetTheme, getCurrentTheme, defaultTheme } from '../plugins/theme'
-import { equipmentQualities, equipmentTypeNames, petRarities, equipmentNameParts, petNameParts, petDescriptions, equipmentStatPool } from '../plugins/gacha'
-import { rarityConfig, affixPool, setBonuses, calculateEquipmentScore, formatEquipmentScore, getAffixesForSlot } from '../plugins/buildSystem'
-import { characterList, characterSchools, characterTalents, generateCharacterById, getCharacterAvatar, initCharacterDefs, characterDefMap, syncCharacterDefs } from '../plugins/characters'
+import { importTheme, exportTheme, resetTheme, getCurrentTheme } from '../plugins/theme'
+import { rarityConfig, affixPool, setBonuses, getEquipmentDropLevel, getEquipmentRequiredLevel, QUALITY_TIER_CENTER } from '../plugins/buildSystem'
+import { runes as runePool, getSocketsByRarity, RUNE_ELEMENTS } from '../plugins/runes'
+import { HERO_REALMS, getHeroLevelExperience, syncHeroStats, syncHeroSkills, getHeroSigilSlots, heroSigils } from '../plugins/heroProgression'
+import { heroGear } from '../plugins/heroGear'
+import { INSIGHTS } from '../plugins/buildDepth'
+import { COMBOS } from '../plugins/combos'
+import { FORMATIONS } from '../plugins/formations'
+import { craftCurrencies } from '../plugins/craftCurrency'
+import { zones } from '../plugins/zones'
+import { petNameParts, petDescriptions, petRarities, equipmentTypeNames } from '../plugins/gacha'
+import { getRealmName, getRealmLength } from '../plugins/realm'
+import { characterList, characterDefMap, syncCharacterDefs } from '../plugins/characters'
 
-const playerStore = usePlayerStore()
-const activeTab = ref('values')
+const store = usePlayerStore()
+const activeTab = ref('save')
 const tabs = [
-  { key: 'values', label: '数值调整' },
-  { key: 'theme', label: '主题配置' },
-  { key: 'characters', label: '人物编辑' },
-  { key: 'equipment', label: '装备编辑' },
-  { key: 'affixes', label: '词条编辑' },
-  { key: 'sets', label: '套装编辑' },
-  { key: 'pets', label: '灵宠编辑' },
-  { key: 'monsters', label: '怪物编辑' },
-  { key: 'assets', label: '素材管理' },
-  { key: 'gm-gift', label: '礼包发放' }
+  { id: 'save', name: '存档', icon: '💾' },
+  { id: 'heroes', name: '五主角', icon: '🧙' },
+  { id: 'gear', name: '装备', icon: '🗡️' },
+  { id: 'pets', name: '灵宠', icon: '🐉' },
+  { id: 'materials', name: '素材', icon: '📦' },
+  { id: 'deep', name: '深度玩法', icon: '🌀' },
+  { id: 'theme', name: '主题', icon: '🎨' },
+  { id: 'assets', name: '立绘素材', icon: '🖼️' },
+  { id: 'gift', name: '礼包', icon: '🎁' }
 ]
 
-// ===== 出战角色编辑（GM 首页快捷入口）=====
-const gmTeamMembers = computed(() => playerStore.getTeamMembersDetail ? playerStore.getTeamMembersDetail() : [])
-// 每个出战角色的可编辑表单数据：gmEdits[memberId] = { level, breakThrough, effortValue, experience, baseStats }
-const gmEdits = ref({})
-const gmEditMessage = ref('')
-const gmEditOk = ref(false)
-let gmEditTimer = null
+const maxLevel = getRealmLength()
+const slotKeys = Object.keys(equipmentTypeNames)
+const slotName = s => equipmentTypeNames[s] || s
+const runeElements = RUNE_ELEMENTS
+const craftCurrencyList = Object.values(craftCurrencies)
+const genericSets = setBonuses.filter(s => !s.hero)
+const professionName = m => ({ vanguard: '剑锋', blade: '炎刃', herb: '医修', shield: '岳卫', tactician: '阵师' }[m.role] || m.role)
+const heroRealm = m => HERO_REALMS[m.heroProgression?.unlockedRealm || 0] || HERO_REALMS[0]
+const sigilSlots = m => getHeroSigilSlots(m.heroProgression)
+const insightsOf = m => INSIGHTS.filter(i => i.hero === m.templateId)
 
-// 同步 gmEdits 与当前出战队伍（首次加载 / 队伍变化时填充）
-function syncGmEdits() {
-  const next = {}
-  for (const m of gmTeamMembers.value) {
-    next[m.id] = {
-      level: m.level,
-      breakThrough: m.breakThrough || 0,
-      effortValue: m.effortValue || 0,
-      experience: m.experience || 0,
-      baseStats: { ...(m.baseStats || { attack: 0, health: 0, defense: 0, speed: 0 }) }
-    }
-  }
-  gmEdits.value = next
-}
+let seq = 0
+const uid = p => `${p}_${Date.now().toString(36)}_${(++seq).toString(36)}`
+const flash = (r, text) => { r.value = text; setTimeout(() => { r.value = '' }, 5000) }
 
-// 应用修改到 store
-function applyGmMemberEdit(memberId) {
-  const edit = gmEdits.value[memberId]
-  if (!edit) return
-  const res = playerStore.gmModifyTeamMember(memberId, {
-    level: edit.level,
-    breakThrough: edit.breakThrough,
-    effortValue: edit.effortValue,
-    experience: edit.experience,
-    baseStats: edit.baseStats
-  })
-  showGmResult(res)
-  // 同步最新值回表单
-  syncGmEdits()
-}
-
-// 重算角色 baseStats
-function recalcGmMember(memberId) {
-  const res = playerStore.gmRecalcMemberStats(memberId)
-  showGmResult(res)
-  syncGmEdits()
-}
-
-// 还原表单到当前角色数据
-function resetGmEdit(memberId) {
-  const m = gmTeamMembers.value.find(x => x.id === memberId)
-  if (!m) return
-  gmEdits.value[memberId] = {
-    level: m.level,
-    breakThrough: m.breakThrough || 0,
-    effortValue: m.effortValue || 0,
-    experience: m.experience || 0,
-    baseStats: { ...(m.baseStats || { attack: 0, health: 0, defense: 0, speed: 0 }) }
-  }
-  showGmResult({ success: true, message: `${m.name} 表单已还原` })
-}
-
-// 快捷：满级80
-function maxLevelGmMember(memberId) {
-  const edit = gmEdits.value[memberId]
-  if (!edit) return
-  edit.level = 80
-  const res = playerStore.gmModifyTeamMember(memberId, { level: 80 })
-  showGmResult(res)
-  syncGmEdits()
-}
-
-function showGmResult(res) {
-  gmEditMessage.value = res.message || (res.success ? '操作成功' : '操作失败')
-  gmEditOk.value = !!res.success
-  if (gmEditTimer) clearTimeout(gmEditTimer)
-  gmEditTimer = setTimeout(() => { gmEditMessage.value = '' }, 4000)
-}
-
-// 默认游戏数值
-const defaultValues = {
-  baseCultivationCost: 10,
-  cultivationCostMultiplier: 1.5,
-  baseCultivationGain: 1,
-  cultivationGainMultiplier: 1.2,
-  spiritGainRate: 1,
-  breakthroughMultiplier: 1.1,
-  baseAttack: 10,
-  baseHealth: 100,
-  baseDefense: 5,
-  baseSpeed: 10,
-  gachaNormalCost: 100,
-  gachaEquipmentCost: 150,
-  gachaPetCost: 200
-}
-
-const gameValues = ref({ ...defaultValues })
-
-// 主题配置
-const themeData = ref({ ...defaultTheme })
-const themeSection = ref('start')
-
-// 词条编辑器数据
-const affixFilter = ref('all')
-const editingAffix = ref(null)
-const affixRange = ref('')
-
-const equipmentSlots = [
-  { key: 'head', name: '头部' },
-  { key: 'body', name: '衣服' },
-  { key: 'legs', name: '裤子' },
-  { key: 'feet', name: '鞋子' },
-  { key: 'shoulder', name: '肩甲' },
-  { key: 'necklace', name: '项链' },
-  { key: 'belt', name: '腰带' },
-  { key: 'wrist', name: '护腕' },
-  { key: 'hands', name: '手套' },
-  { key: 'ring1', name: '戒指1' },
-  { key: 'ring2', name: '戒指2' },
-  { key: 'artifact', name: '法宝' }
-]
-
-const allStats = [
-  { key: 'attack', name: '攻击' },
-  { key: 'health', name: '生命' },
-  { key: 'defense', name: '防御' },
-  { key: 'speed', name: '速度' },
-  { key: 'critRate', name: '暴击率' },
-  { key: 'critDamageBoost', name: '暴击伤害' },
-  { key: 'comboRate', name: '连击率' },
-  { key: 'counterRate', name: '反击率' },
-  { key: 'stunRate', name: '眩晕率' },
-  { key: 'dodgeRate', name: '闪避率' },
-  { key: 'vampireRate', name: '吸血率' },
-  { key: 'healBoost', name: '治疗效果' },
-  { key: 'finalDamageBoost', name: '最终增伤' },
-  { key: 'finalDamageReduce', name: '最终减伤' },
-  { key: 'combatBoost', name: '战斗属性' },
-  { key: 'resistanceBoost', name: '战斗抗性' },
-  { key: 'spiritRate', name: '灵力获取' },
-  { key: 'cultivationRate', name: '修炼效率' },
-  { key: 'critResist', name: '抗暴' },
-  { key: 'comboResist', name: '抗连' },
-  { key: 'dodgeResist', name: '命击' },
-  { key: 'stunResist', name: '抗晕' },
-  { key: 'vampireResist', name: '抗吸血' },
-  { key: 'counterResist', name: '抗反击' }
-]
-
-const filteredAffixes = computed(() => {
-  if (affixFilter.value === 'all') return affixPool
-  return affixPool.filter(a => a.tier === parseInt(affixFilter.value))
-})
-
-const getStatName = (stat) => {
-  const found = allStats.find(s => s.key === stat)
-  return found ? found.name : stat
-}
-
-const addAffix = () => {
-  editingAffix.value = {
-    id: `affix_${Date.now()}`,
-    name: '新词条',
-    stat: 'attack',
-    valueType: 'flat',
-    baseRange: [5, 15],
-    tier: 1,
-    slots: ['artifact']
-  }
-  affixRange.value = '[5, 15]'
-}
-
-const editAffix = (affix) => {
-  editingAffix.value = { ...affix, slots: [...affix.slots] }
-  affixRange.value = JSON.stringify(affix.baseRange)
-}
-
-const saveAffix = () => {
+// ===== 一键完美存档 =====
+const perfectSlot = ref(4)
+const perfectBusy = ref(false)
+const perfectMsg = ref('')
+const perfectOk = ref(false)
+async function runPerfectSave() {
+  perfectBusy.value = true; perfectMsg.value = ''
   try {
-    editingAffix.value.baseRange = JSON.parse(affixRange.value)
-  } catch (e) {
-    alert('数值范围格式错误')
-    return
-  }
-  const index = affixPool.findIndex(a => a.id === editingAffix.value.id)
-  if (index >= 0) {
-    affixPool[index] = { ...editingAffix.value }
-  } else {
-    affixPool.push({ ...editingAffix.value })
-  }
-  editingAffix.value = null
-  alert('词条已保存！')
+    const { injectPerfectSave } = await import('../utils/devPerfectSave')
+    const res = await injectPerfectSave({ slot: perfectSlot.value })
+    perfectOk.value = true
+    flash(perfectMsg, `已注入「${res.name}」：${res.realm}，五主角满级，保存至${res.slot == null ? '仅主档' : '槽位 ' + res.slot}`)
+    syncAcct(); refreshSlots(); syncHeroLevels()
+  } catch (e) { perfectOk.value = false; flash(perfectMsg, '注入失败：' + (e.message || e)) }
+  finally { perfectBusy.value = false }
 }
 
-const deleteAffix = (index) => {
-  if (confirm('确定删除此词条吗？')) {
-    affixPool.splice(index, 1)
-  }
+// ===== 账号 / 资源 =====
+const resourceFields = [
+  { key: 'spiritStones', label: '灵石' }, { key: 'phantomCrystals', label: '幻灵结晶' },
+  { key: 'reinforceStones', label: '强化石' }, { key: 'refinementStones', label: '洗练石' },
+  { key: 'petEssence', label: '灵宠精华' }, { key: 'petFragments', label: '灵宠碎片' },
+  { key: 'insightPages', label: '参悟残页' }, { key: 'daoShadowTickets', label: '道影挑战券' },
+  { key: 'reincarnationFruit', label: '轮回露' }
+]
+const acct = reactive({ name: '', level: 1, cultivationPool: 0, spirit: 0, maxSpirit: 0, cultivationRate: 1, spiritRate: 1, luck: 0 })
+resourceFields.forEach(r => { acct[r.key] = 0 })
+function syncAcct() {
+  acct.name = store.name; acct.level = store.level; acct.cultivationPool = store.cultivationPool
+  acct.spirit = store.spirit; acct.maxSpirit = store.maxSpirit; acct.cultivationRate = store.cultivationRate
+  acct.spiritRate = store.spiritRate; acct.luck = store.luck
+  resourceFields.forEach(r => { acct[r.key] = store[r.key] || 0 })
+}
+function applyAccount() {
+  const lv = Math.max(1, Math.min(maxLevel, Math.floor(acct.level) || 1))
+  store.name = acct.name; store.level = lv; store.realm = getRealmName(lv).name
+  store.cultivationPool = acct.cultivationPool; store.spirit = acct.spirit; store.maxSpirit = acct.maxSpirit
+  store.cultivationRate = acct.cultivationRate; store.spiritRate = acct.spiritRate; store.luck = acct.luck
+  resourceFields.forEach(r => { store[r.key] = Math.max(0, Math.floor(acct[r.key]) || 0) })
+  store.recomputeAttributes(); store.queueSave()
+  flash(slotMsg, '账号状态与资源已应用')
 }
 
-// 套装编辑器数据
-const editingSet = ref(null)
+// ===== 存档槽 =====
+const slots = ref([])
+const slotMsg = ref('')
+async function refreshSlots() { slots.value = await store.getSaveSlots() }
+async function saveCurrentToSlot() { await store.saveToSlot(perfectSlot.value ?? 4); await refreshSlots(); flash(slotMsg, '已存入槽 ' + (perfectSlot.value ?? 4)) }
+async function loadSlot(n) { await store.loadFromSlot(n); syncAcct(); syncHeroLevels(); await refreshSlots(); flash(slotMsg, '已读取槽 ' + n) }
+async function removeSlot(n) { await store.deleteSlot(n); await refreshSlots(); flash(slotMsg, '已删除槽 ' + n) }
 
-const addSet = () => {
-  editingSet.value = {
-    id: `set_${Date.now()}`,
-    name: '新套装',
-    description: '',
-    pieces: ['artifact', 'head'],
-    color: '#FFD700',
-    bonus2: { stat: 'attack', value: 0.1, valueType: 'percent', label: '' },
-    bonus3: null,
-    bonus4: null,
-    bonus5: null
-  }
+// ===== 五主角 =====
+const heroLevel = reactive({})
+const heroMsg = ref('')
+function syncHeroLevels() { store.sectMembers.forEach(m => { heroLevel[m.id] = m.heroProgression?.level || 1 }) }
+function setHeroLevel(m, lv) { heroLevel[m.id] = lv; applyHeroLevel(m) }
+function applyHeroLevel(m) {
+  const lv = Math.max(1, Math.min(60, Math.floor(heroLevel[m.id]) || 1))
+  const p = m.heroProgression
+  p.level = lv; p.unlockedRealm = Math.floor((lv - 1) / 6); p.experience = 0
+  p.highestSkinRealm = Math.max(p.highestSkinRealm || 0, p.unlockedRealm)
+  syncHeroStats(m); syncHeroSkills(m, -1)
+  store.queueSave(); flash(heroMsg, `${m.name} 已设为 ${lv} 级`)
+}
+function setInsightLine(m, skill, line) {
+  const p = m.heroProgression
+  p.insights = { ...(p.insights || {}) }
+  if (line) p.insights[skill] = line; else delete p.insights[skill]
+  store.queueSave()
+}
+async function reincarnate(m) {
+  if ((store.reincarnationFruit || 0) < 1) store.reincarnationFruit = 1
+  const res = store.reincarnateMember(m.id)
+  flash(heroMsg, res.message); syncHeroLevels()
+}
+async function graduateOne(m, i) {
+  const { maxHero } = await import('../utils/devPerfectSave')
+  maxHero(m, i); store.queueSave(); syncHeroLevels(); flash(heroMsg, `${m.name} 已毕业`)
+}
+async function graduateAll() {
+  const { maxHero } = await import('../utils/devPerfectSave')
+  store.sectMembers.forEach((m, i) => maxHero(m, i))
+  store.queueSave(); syncHeroLevels(); flash(heroMsg, '全员已毕业')
 }
 
-const editSet = (set) => {
-  editingSet.value = { 
-    ...set, 
-    pieces: [...set.pieces],
-    bonus2: set.bonus2 ? { ...set.bonus2 } : null,
-    bonus3: set.bonus3 ? { ...set.bonus3 } : null,
-    bonus4: set.bonus4 ? { ...set.bonus4 } : null,
-    bonus5: set.bonus5 ? { ...set.bonus5 } : null
-  }
-}
-
-const saveSet = () => {
-  const index = setBonuses.findIndex(s => s.id === editingSet.value.id)
-  if (index >= 0) {
-    setBonuses[index] = { ...editingSet.value }
-  } else {
-    setBonuses.push({ ...editingSet.value })
-  }
-  editingSet.value = null
-  alert('套装已保存！')
-}
-
-const deleteSet = (index) => {
-  if (confirm('确定删除此套装吗？')) {
-    setBonuses.splice(index, 1)
-  }
-}
-
-const loadThemeData = () => {
-  themeData.value = getCurrentTheme()
-}
-
-const saveTheme = () => {
-  importTheme(themeData.value)
-  alert('主题配置已保存并应用！')
-}
-
-const exportThemeConfig = () => {
-  const data = exportTheme()
-  const blob = new Blob([data], { type: 'application/json' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = 'theme-config.json'
-  a.click()
-}
-
-const importThemeConfig = () => {
-  const input = document.createElement('input')
-  input.type = 'file'
-  input.accept = '.json'
-  input.onchange = (e) => {
-    const file = e.target.files[0]
-    const reader = new FileReader()
-    reader.onload = (e) => {
-      try {
-        const result = importTheme(e.target.result)
-        if (result.success) {
-          themeData.value = result.theme
-          alert('主题配置导入成功！')
-        } else {
-          alert('导入失败：' + result.error)
-        }
-      } catch (err) {
-        alert('导入失败：无效的JSON文件')
-      }
-    }
-    reader.readAsText(file)
-  }
-  input.click()
-}
-
-const bulkImport = () => {
-  const input = document.createElement('input')
-  input.type = 'file'
-  input.accept = '.json'
-  input.onchange = (e) => {
-    const file = e.target.files[0]
-    const reader = new FileReader()
-    reader.onload = (e) => {
-      try {
-        const data = JSON.parse(e.target.result)
-        let count = 0
-        if (data.gameValues) {
-          gameValues.value = { ...gameValues.value, ...data.gameValues }
-          localStorage.setItem('gm_gameValues', JSON.stringify(gameValues.value))
-          count++
-        }
-        if (data.characters) {
-          characterListGM.value = data.characters
-          count++
-        }
-        if (data.equipment) {
-          equipmentList.value = data.equipment
-          count++
-        }
-        if (data.pets) {
-          petList.value = data.pets
-          count++
-        }
-        if (data.monsters) {
-          monsterList.value = data.monsters
-          count++
-        }
-        if (data.theme) {
-          importTheme(data.theme)
-          themeData.value = getCurrentTheme()
-          count++
-        }
-        saveToStorage()
-        alert(`批量导入成功！导入了 ${count} 项配置`)
-      } catch (err) {
-        alert('批量导入失败：' + err.message)
-      }
-    }
-    reader.readAsText(file)
-  }
-  input.click()
-}
-
-const bulkExport = () => {
-  const data = {
-    version: '1.0.0',
-    exportTime: new Date().toISOString(),
-    gameValues: gameValues.value,
-    characters: characterListGM.value,
-    equipment: equipmentList.value,
-    pets: petList.value,
-    monsters: monsterList.value,
-    theme: getCurrentTheme()
-  }
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = 'game-config-full.json'
-  a.click()
-}
-
-const resetThemeConfig = () => {
-  if (confirm('确定要重置主题为默认值吗？')) {
-    resetTheme()
-    themeData.value = getCurrentTheme()
-  }
-}
-
-// 装备数据
-const equipmentList = ref([])
-const equipmentFilter = ref('all')
-const editingEquipment = ref(null)
-
-const filteredEquipment = computed(() => {
-  if (equipmentFilter.value === 'all') return equipmentList.value
-  return equipmentList.value.filter(eq => eq.quality === equipmentFilter.value)
-})
-
-const getEquipmentTypeName = (type) => {
-  const names = {
-    head: '头部',
-    body: '衣服',
-    legs: '裤子',
-    feet: '鞋子',
-    shoulder: '肩甲',
-    necklace: '项链',
-    belt: '腰带',
-    wrist: '护腕',
-    hands: '手套',
-    ring1: '戒指1',
-    ring2: '戒指2',
-    artifact: '法宝'
-  }
-  return names[type] || type
-}
-
-const equipmentStatsJson = ref('')
-
-const addEquipment = () => {
-  editingEquipment.value = {
-    id: `eq_${Date.now()}`,
-    name: '新装备',
-    type: 'artifact',
-    quality: 'common',
-    levelReq: 1,
-    stats: { attack: 0, health: 0, defense: 0, speed: 0 },
-    affixes: [],
-    setId: '',
-    enhanceLevel: 0,
-    image: ''
-  }
-  equipmentStatsJson.value = JSON.stringify(editingEquipment.value.stats, null, 2)
-}
-
-const editEquipment = (eq) => {
-  editingEquipment.value = { ...eq, affixes: eq.affixes ? [...eq.affixes] : [], stats: eq.stats ? { ...eq.stats } : {} }
-  equipmentStatsJson.value = JSON.stringify(editingEquipment.value.stats, null, 2)
-}
-
-const getAvailableAffixes = () => {
-  if (!editingEquipment.value) return []
-  return affixPool.filter(a => a.slots.includes(editingEquipment.value.type))
-}
-
-const addAffixToEquipment = () => {
-  if (!editingEquipment.value) return
-  const available = getAvailableAffixes()
-  if (available.length === 0) return
-  const affix = available[0]
-  editingEquipment.value.affixes.push({
-    id: affix.id,
-    name: affix.name,
-    stat: affix.stat,
-    value: affix.valueType === 'percent' ? 0.05 : 10,
-    valueType: affix.valueType,
-    tier: affix.tier
+// ===== 装备生成 =====
+const gear = reactive({ slot: 'artifact', rarity: 'mythic', ilvl: 11, enhance: 12, qualityTier: 1, affixCount: 5, setId: null, runeElement: 'fire', runeCount: 3, target: 'bag', heroId: '' })
+const gearMsg = ref('')
+const RARITY_MULT = { common: 1, uncommon: 1.3, rare: 1.8, epic: 2.5, legendary: 4, mythic: 7 }
+function pickAffixes(slot, count, qt) {
+  const pool = affixPool.filter(a => a.slots.includes(slot)).sort((a, b) => b.tier - a.tier)
+  const center = QUALITY_TIER_CENTER[qt] || 1
+  return pool.slice(0, count).map(a => {
+    const mid = (a.baseRange[0] + a.baseRange[1]) / 2
+    return { id: a.id, name: a.name, stat: a.stat, value: Math.round(mid * center * 1.08 * 1000) / 1000, valueType: a.valueType, tier: a.tier, qualityTier: qt }
   })
 }
-
-const saveEquipment = () => {
-  try {
-    editingEquipment.value.stats = JSON.parse(equipmentStatsJson.value)
-  } catch (e) {
-    alert('属性JSON格式错误')
-    return
-  }
-  const index = equipmentList.value.findIndex(eq => eq.id === editingEquipment.value.id)
-  if (index >= 0) {
-    equipmentList.value[index] = { ...editingEquipment.value }
-  } else {
-    equipmentList.value.push({ ...editingEquipment.value })
-  }
-  editingEquipment.value = null
-  saveToStorage()
+function makeRune(element) {
+  const pool = runePool.filter(r => r.element === element)
+  const def = pool.find(r => r.rarity === 'epic') || pool[0]
+  return def ? { ...def, uid: uid(def.id) } : null
 }
-
-const deleteEquipment = (index) => {
-  equipmentList.value.splice(index, 1)
-  saveToStorage()
-}
-
-// 人物数据
-const characterListGM = ref([])
-const characterFilter = ref('all')
-const editingCharacter = ref(null)
-const avatarInput = ref(null)
-
-const filteredCharacters = computed(() => {
-  if (characterFilter.value === 'all') return characterListGM.value
-  return characterListGM.value.filter(c => c.star === parseInt(characterFilter.value))
-})
-
-const imageAssets = computed(() => {
-  return assetsList.value.filter(a => a.type === 'image')
-})
-
-const getSchoolName = (schoolKey) => {
-  return characterSchools[schoolKey]?.name || schoolKey
-}
-
-const addCharacter = () => {
-  editingCharacter.value = {
-    id: `char_${Date.now()}`,
-    name: '新人物',
-    star: 3,
-    school: 'sword',
-    talent: 'sword_mastery',
-    description: '一位神秘的修士',
-    level: 1,
-    baseStats: { attack: 15, health: 80, defense: 8, speed: 12 },
-    avatar: null,
-    avatarUrl: ''
+function buildGear(o) {
+  const zone = zones[zones.length - 1]
+  const mult = RARITY_MULT[o.rarity] || 1
+  const em = Math.pow(1.2, o.enhance)
+  const set = heroGear.find(s => s.id === o.setId)
+  const isLegendary = set && set.legendary.slot === o.slot
+  const sockets = getSocketsByRarity(o.rarity)
+  return {
+    id: uid('eq_gm'), type: 'equipment', slot: o.slot,
+    name: `${slotName(o.slot)}·${rarityConfig[o.rarity].name}`,
+    quality: o.rarity, rarity: o.rarity, qualityInfo: rarityConfig[o.rarity],
+    ilvl: o.ilvl, dropZoneId: zone.id, dropDifficulty: 12,
+    requiredLevel: getEquipmentRequiredLevel(zone.id, 12, o.enhance),
+    sockets, runes: Array.from({ length: Math.min(o.runeCount, sockets) }, () => makeRune(o.runeElement)).filter(Boolean),
+    boundSkillId: null, corrupted: false, isExclusive: false,
+    stats: {
+      attack: Math.floor(zone.recommendedStats.attack * 0.22 * mult * em),
+      health: Math.floor(zone.recommendedStats.health * 0.16 * mult * em),
+      defense: Math.floor(zone.recommendedStats.attack * 0.13 * mult * em),
+      speed: Math.floor(8 * mult)
+    },
+    affixes: pickAffixes(o.slot, o.affixCount, o.qualityTier),
+    setId: set && set.pieces.includes(o.slot) ? set.id : (isLegendary ? null : o.setId),
+    ...(isLegendary && { legendaryEffect: set.legendary.id }),
+    enhanceLevel: o.enhance, value: 1000
   }
 }
-
-const editCharacter = (char) => {
-  editingCharacter.value = {
-    ...char,
-    baseStats: { ...char.baseStats }
-  }
+function generateGear() {
+  const item = buildGear(gear)
+  if (gear.target === 'bag') store.addEquipment(item)
+  else if (gear.target === 'account') { const old = store.equippedArtifacts[gear.slot]; if (old) store.items.push(old); store.equippedArtifacts[gear.slot] = item; store.recomputeAttributes() }
+  else { const m = store.sectMembers.find(x => x.id === gear.heroId) || store.sectMembers[0]; store.equipCharacterArtifact(m.id, item, gear.slot) }
+  store.queueSave(); flash(gearMsg, `已生成 ${item.name} +${item.enhanceLevel}`)
 }
-
-const saveCharacter = () => {
-  const char = { ...editingCharacter.value }
-  if (char.avatarUrl && !char.avatar) {
-    char.avatar = char.avatarUrl
-  }
-  const index = characterListGM.value.findIndex(c => c.id === char.id)
-  if (index >= 0) {
-    characterListGM.value[index] = char
-  } else {
-    characterListGM.value.push(char)
-  }
-  editingCharacter.value = null
-  saveToStorage()
-  alert('人物已保存！')
-}
-
-const deleteCharacter = (index) => {
-  if (confirm('确定删除此人物吗？')) {
-    characterListGM.value.splice(index, 1)
-    saveToStorage()
-  }
-}
-
-const triggerAvatarUpload = () => {
-  avatarInput.value?.click()
-}
-
-const handleAvatarUpload = (e) => {
-  const file = e.target.files[0]
-  if (!file) return
-  const reader = new FileReader()
-  reader.onload = (e) => {
-    if (editingCharacter.value) {
-      editingCharacter.value.avatar = e.target.result
-      const cid = editingCharacter.value.id
-      if (cid) characterDefMap[cid] = { ...(characterDefMap[cid] || {}), avatar: e.target.result }
+async function gearAllHeroes() {
+  const { perfectEquipment } = await import('../utils/devPerfectSave')
+  for (const m of store.sectMembers) {
+    const set = heroGear.find(s => s.hero === m.templateId)
+    for (const slot of slotKeys) {
+      const eq = perfectEquipment(slot, { idPrefix: m.templateId, heroSet: set })
+      eq.runes = Array.from({ length: 3 }, () => makeRune('fire')).filter(Boolean)
+      m.equippedArtifacts[slot] = eq
     }
   }
-  reader.readAsDataURL(file)
-  e.target.value = ''
+  store.queueSave(); flash(gearMsg, '五主角已穿毕业套')
 }
 
-const removeAvatar = () => {
-  if (editingCharacter.value) {
-    editingCharacter.value.avatar = null
+// ===== 灵宠生成 =====
+const pet = reactive({ rarity: 'divine', level: 80, star: 5, templateId: 'pet_kind_01', target: 'active', heroId: '' })
+const petMsg = ref('')
+const PET_MULT = { mortal: 1, spiritual: 1.5, mystic: 2, celestial: 3, divine: 5 }
+const PET_QM = { mortal: 1.2, spiritual: 1.4, mystic: 1.6, celestial: 1.8, divine: 2 }
+function buildPet(o) {
+  const zone = zones[zones.length - 1]
+  const mult = PET_MULT[o.rarity] || 1
+  const qm = PET_QM[o.rarity] || 1
+  const lg = 0.02 * qm, sg = 0.01 * qm
+  const flatMult = Math.pow(1 + sg, o.star) * Math.pow(1 + lg, Math.max(0, o.level - 1))
+  const rateAdd = sg * o.star + lg * Math.max(0, o.level - 1)
+  const flat = v => Math.floor(v * flatMult)
+  const rate = v => Math.min(1, v + rateAdd)
+  const idx = Math.max(0, (parseInt(String(o.templateId).replace('pet_kind_', ''), 10) || 1) - 1)
+  const id = uid('pet_gm')
+  return {
+    id, uid: id, name: `${petNameParts[idx] || '灵宠'}·${petRarities[o.rarity].name}`, type: 'pet',
+    description: petDescriptions[0], rarity: o.rarity, level: o.level, star: o.star, templateId: o.templateId, currentSkin: 0,
+    combatAttributes: {
+      attack: flat(zone.recommendedStats.attack * 0.16 * mult), defense: flat(zone.recommendedStats.attack * 0.09 * mult),
+      health: flat(zone.recommendedStats.health * 0.09 * mult), speed: flat(6 * mult),
+      critRate: rate(0.25), comboRate: rate(0.25), counterRate: rate(0.2), stunRate: rate(0.2), dodgeRate: rate(0.25), vampireRate: rate(0.2),
+      critResist: rate(0.2), comboResist: rate(0.2), counterResist: rate(0.2), stunResist: rate(0.2), dodgeResist: rate(0.2), vampireResist: rate(0.2),
+      healBoost: rateAdd, critDamageBoost: rateAdd, critDamageReduce: rateAdd, finalDamageBoost: rateAdd, finalDamageReduce: rateAdd, combatBoost: rateAdd, resistanceBoost: rateAdd
+    }
   }
 }
+function generatePet() {
+  const p = buildPet(pet)
+  if (pet.target === 'bag') store.gainItem(p)
+  else if (pet.target === 'active') store.deployPet(p)
+  else { const m = store.sectMembers.find(x => x.id === pet.heroId) || store.sectMembers[0]; store.equipCharacterPet(m.id, p) }
+  store.queueSave(); flash(petMsg, `已生成 ${p.name} ${p.level}级${p.star}星`)
+}
+async function maxDivinePet() {
+  const { perfectPet } = await import('../utils/devPerfectSave')
+  store.deployPet(perfectPet(0)); store.queueSave(); flash(petMsg, '已部署满培养神品宠')
+}
 
-// ===== 批量导入立绘 =====
+// ===== 素材 =====
+const stoneFields = [
+  { id: 'common_enhance_stone', name: '普通强化石' }, { id: 'advanced_enhance_stone', name: '高级强化石' }, { id: 'supreme_enhance_stone', name: '至尊强化石' }
+]
+const mat = reactive({ bossId: '', bossCount: 10, runeElement: 'fire', runeRarity: 'epic', runeCount: 10 })
+stoneFields.forEach(s => { mat[s.id] = 0 })
+craftCurrencyList.forEach(c => { mat['cu_' + c.id] = 0 })
+const matMsg = ref('')
+const bossOptions = zones.flatMap(z => z.bosses.map(b => ({ id: b.id, name: b.name, zone: z.name })))
+function grantStones() {
+  const arr = []
+  stoneFields.forEach(s => { const n = Math.floor(mat[s.id]) || 0; for (let i = 0; i < n; i++) arr.push({ kind: 'ore', id: s.id, name: s.name }) })
+  store.gainMaterials(arr); flash(matMsg, `发放强化石 ${arr.length} 个`)
+}
+function grantCurrencies() {
+  let n = 0
+  craftCurrencyList.forEach(c => { const v = Math.floor(mat['cu_' + c.id]) || 0; if (v > 0) { store.gainCraftCurrency(c.id, v); n += v } })
+  flash(matMsg, `发放工艺货币 ${n} 个`)
+}
+function grantBoss() {
+  const b = bossOptions.find(x => x.id === mat.bossId) || bossOptions[0]
+  const n = Math.floor(mat.bossCount) || 0
+  const arr = Array.from({ length: n }, () => ({ kind: 'boss_material', id: b.id, name: b.name, quality: 'mythic' }))
+  store.gainMaterials(arr); flash(matMsg, `发放 ${b.name} ×${n}`)
+}
+function grantRunes() {
+  const n = Math.floor(mat.runeCount) || 0
+  for (let i = 0; i < n; i++) {
+    const pool = runePool.filter(r => r.element === mat.runeElement && r.rarity === mat.runeRarity)
+    const def = pool[i % pool.length]
+    if (def) store.gainRune({ ...def, uid: uid(def.id) })
+  }
+  flash(matMsg, `发放灵纹 ${n} 个`)
+}
+
+// ===== 深度玩法 =====
+const deep = reactive({ comboId: 'frostfire', formation: 'none', omenMarks: 0, towerFloor: 0, daoFruitPoints: 0, season: 1, week: 1, fruit: 0, secondCycle: false })
+const deepMsg = ref('')
+function unlockAllCombos() { store.comboState.unlocked = COMBOS.map(c => c.id); store.queueSave(); flash(deepMsg, '已解锁全部合击') }
+function grantComboPages() { COMBOS.forEach(c => store.gainComboPages(c.id, 20)); flash(deepMsg, '全合击残页+20') }
+function applyDeepCombo() {
+  if (!store.comboState.unlocked.includes(deep.comboId)) store.comboState.unlocked.push(deep.comboId)
+  store.comboState.equipped = [deep.comboId]
+  store.setFormation(deep.formation)
+  store.queueSave(); flash(deepMsg, '合击/阵势已应用')
+}
+function applyDeep() {
+  store.gainOmenMarks(Math.floor(deep.omenMarks) || 0)
+  store.tower.highestFloor = Math.max(0, Math.min(100, Math.floor(deep.towerFloor) || 0))
+  store.daoFruit.points += Math.floor(deep.daoFruitPoints) || 0
+  store.season.season = Math.max(1, Math.floor(deep.season) || 1)
+  store.season.week = Math.max(1, Math.min(12, Math.floor(deep.week) || 1))
+  store.reincarnationFruit = Math.max(0, Math.floor(deep.fruit) || 0)
+  store.secondCycleUnlocked = deep.secondCycle
+  store.queueSave(); flash(deepMsg, '深度状态已应用')
+}
+
+// ===== 主题（保留） =====
+const themeData = ref(getCurrentTheme())
+const themeColorFields = [
+  { key: 'primary', label: '主色' }, { key: 'primaryLight', label: '主色亮' }, { key: 'primaryDark', label: '主色暗' },
+  { key: 'bgMain', label: '背景色' }, { key: 'textMain', label: '主文字' }, { key: 'textSecondary', label: '次文字' }
+]
+function saveTheme() { importTheme(themeData.value); flash(slotMsg, '主题已保存') }
+function exportThemeConfig() { download('theme-config.json', exportTheme()) }
+function importThemeConfig() { pickJson(d => { const r = importTheme(d); if (r.success) themeData.value = r.theme }) }
+function resetThemeConfig() { resetTheme(); themeData.value = getCurrentTheme() }
+
+// ===== 素材 / 立绘（保留） =====
+const fileInput = ref(null)
 const batchPortraitInput = ref(null)
+const assetsList = ref([])
+const pendingImageFiles = ref([])
+const committingRepo = ref(false)
+const repoCommitResult = ref(null)
 const batchMatches = ref([])
-
-const triggerBatchPortrait = () => batchPortraitInput.value?.click()
-
-const matchPortraitToCharacter = (fileName) => {
-  const base = fileName.replace(/\.[^.]+$/, '').trim()
-  const lower = base.toLowerCase()
-  const byId = characterListGM.value.find(c => c.id && c.id.toLowerCase() === lower)
-  if (byId) return byId
-  const byName = characterListGM.value.find(c => c.name && c.name.trim().toLowerCase() === lower)
-  if (byName) return byName
-  return characterListGM.value.find(c =>
-    (c.id && lower.includes(c.id.toLowerCase())) ||
-    (c.name && (lower.includes(c.name.toLowerCase()) || c.name.toLowerCase().includes(lower)))
-  ) || null
-}
-
-const processPortraitFiles = (fileList) => {
-  const files = Array.from(fileList || [])
-  if (!files.length) return
-  files.forEach(file => {
+const GMTOOLS_SERVER = import.meta.env.DEV ? (import.meta.env.VITE_GMTOOLS_SERVER || `http://${location.hostname}:8787`) : (import.meta.env.VITE_GMTOOLS_SERVER || '')
+const portraitTargets = computed(() => [
+  ...store.sectMembers.map(m => ({ id: m.templateId, name: m.name })),
+  ...characterList.map(c => ({ id: c.id, name: c.name }))
+])
+const batchMatchedCount = computed(() => batchMatches.value.filter(m => m.matchedId).length)
+function triggerUpload() { fileInput.value?.click() }
+function handleFileSelect(e) { processFiles(e.target.files); e.target.value = '' }
+function handleDrop(e) { processFiles(e.dataTransfer.files) }
+function processFiles(files) {
+  for (const file of files) {
     const reader = new FileReader()
-    reader.onload = (e) => {
-      const base64 = e.target.result
-      const matched = matchPortraitToCharacter(file.name)
-      batchMatches.value.push({
-        fileName: file.name,
-        base64,
-        matchedId: matched ? matched.id : ''
-      })
+    reader.onload = e => {
+      const type = file.type.startsWith('image') ? 'image' : 'audio'
+      assetsList.value.push({ name: file.name, type, url: e.target.result })
+      if (type === 'image' && !pendingImageFiles.value.find(f => f.name === file.name)) pendingImageFiles.value.push(file)
     }
     reader.readAsDataURL(file)
-  })
+  }
 }
-
-const handleBatchPortraitSelect = (e) => { processPortraitFiles(e.target.files); e.target.value = '' }
-const handleBatchPortraitDrop = (e) => processPortraitFiles(e.dataTransfer.files)
-
-const batchMatchedName = (id) => {
-  const c = characterListGM.value.find(x => x.id === id)
-  return c ? `${c.name} (${c.id})` : ''
+function deleteAsset(name) { assetsList.value = assetsList.value.filter(a => a.name !== name) }
+async function commitImagesToRepo() {
+  committingRepo.value = true; repoCommitResult.value = null
+  let ok = 0, err = 0
+  for (const file of pendingImageFiles.value) {
+    const form = new FormData(); form.append('file', file); form.append('path', 'public/portraits')
+    try {
+      const r = await fetch(GMTOOLS_SERVER ? `${GMTOOLS_SERVER}/api/upload` : '/api/upload', { method: 'POST', body: form })
+      const j = await r.json().catch(() => ({}))
+      if (r.ok && j.ok) ok++; else err++
+    } catch { err++ }
+  }
+  committingRepo.value = false
+  repoCommitResult.value = { ok: err === 0, message: err === 0 ? `已提交 ${ok} 张立绘到仓库` : `成功 ${ok}，失败 ${err}` }
+  if (err === 0) pendingImageFiles.value = []
 }
-const batchMatchedCount = computed(() => batchMatches.value.filter(m => m.matchedId).length)
-
-const confirmBatchPortrait = () => {
+function triggerBatchPortrait() { batchPortraitInput.value?.click() }
+function handleBatchPortraitSelect(e) { processPortraits(e.target.files); e.target.value = '' }
+function handleBatchPortraitDrop(e) { processPortraits(e.dataTransfer.files) }
+function processPortraits(files) {
+  for (const file of Array.from(files || [])) {
+    const reader = new FileReader()
+    reader.onload = e => {
+      const lower = file.name.replace(/\.[^.]+$/, '').trim().toLowerCase()
+      const t = portraitTargets.value.find(x => x.id.toLowerCase() === lower || x.name.toLowerCase() === lower)
+        || portraitTargets.value.find(x => lower.includes(x.id.toLowerCase()) || lower.includes(x.name.toLowerCase()))
+      batchMatches.value.push({ fileName: file.name, base64: e.target.result, matchedId: t ? t.id : '' })
+    }
+    reader.readAsDataURL(file)
+  }
+}
+function confirmBatchPortrait() {
   let n = 0
   batchMatches.value.forEach(m => {
     if (!m.matchedId) return
-    const idx = characterListGM.value.findIndex(c => c.id === m.matchedId)
-    if (idx >= 0) {
-      characterListGM.value[idx] = { ...characterListGM.value[idx], avatar: m.base64 }
-      characterDefMap[m.matchedId] = { ...(characterDefMap[m.matchedId] || {}), avatar: m.base64 }
-      n++
-    }
+    characterDefMap[m.matchedId] = { ...(characterDefMap[m.matchedId] || {}), avatar: m.base64 }
+    n++
   })
-  saveToStorage()
+  syncCharacterDefs(characterList)
+  GameDB.setData('gm_portrait_overrides', batchMatches.value.filter(m => m.matchedId).map(m => ({ id: m.matchedId, avatar: m.base64 }))).catch(() => {})
   batchMatches.value = []
-  alert(`已批量导入 ${n} 张人物立绘（base64 内嵌，离线可用，大陆稳定加载）`)
+  flash(matMsg, `已导入 ${n} 张立绘`)
 }
 
-const exportCharacters = () => {
-  const data = JSON.stringify(characterListGM.value, null, 2)
-  const blob = new Blob([data], { type: 'application/json' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = 'characters.json'
-  a.click()
-}
-
-const importCharacters = () => {
-  const input = document.createElement('input')
-  input.type = 'file'
-  input.accept = '.json'
-  input.onchange = (e) => {
-    const file = e.target.files[0]
-    const reader = new FileReader()
-    reader.onload = (e) => {
-      try {
-        const data = JSON.parse(e.target.result)
-        if (Array.isArray(data)) {
-          characterListGM.value = data
-          saveToStorage()
-          alert(`成功导入 ${data.length} 个人物！`)
-        } else {
-          alert('导入失败：数据格式不正确')
-        }
-      } catch (err) {
-        alert('导入失败：无效的JSON文件')
-      }
-    }
-    reader.readAsText(file)
-  }
-  input.click()
-}
-
-// 灵宠数据
-const petList = ref([])
-const petFilter = ref('all')
-const editingPet = ref(null)
-
-const filteredPets = computed(() => {
-  if (petFilter.value === 'all') return petList.value
-  return petList.value.filter(pet => pet.rarity === petFilter.value)
-})
-
-const getPetRarityName = (rarity) => {
-  const names = {
-    mortal: '凡品',
-    spiritual: '灵品',
-    mystic: '玄品',
-    celestial: '仙品',
-    divine: '神品'
-  }
-  return names[rarity] || rarity
-}
-
-const addPet = () => {
-  editingPet.value = {
-    id: `pet_${Date.now()}`,
-    name: '新灵宠',
-    rarity: 'mortal',
-    attackBonus: 0,
-    healthBonus: 0,
-    cultivationSpeed: 0,
-    spiritBonus: 0,
-    skillDesc: '',
-    image: ''
-  }
-}
-
-const editPet = (pet) => {
-  editingPet.value = { ...pet }
-}
-
-const savePet = () => {
-  const index = petList.value.findIndex(pet => pet.id === editingPet.value.id)
-  if (index >= 0) {
-    petList.value[index] = { ...editingPet.value }
-  } else {
-    petList.value.push({ ...editingPet.value })
-  }
-  editingPet.value = null
-  saveToStorage()
-}
-
-const deletePet = (index) => {
-  petList.value.splice(index, 1)
-  saveToStorage()
-}
-
-// 怪物数据
-const monsterList = ref([])
-const monsterFilter = ref('all')
-const editingMonster = ref(null)
-
-const filteredMonsters = computed(() => {
-  if (monsterFilter.value === 'all') return monsterList.value
-  return monsterList.value.filter(m => m.difficulty === monsterFilter.value)
-})
-
-const addMonster = () => {
-  editingMonster.value = {
-    id: `monster_${Date.now()}`,
-    name: '新怪物',
-    level: 1,
-    difficulty: 'normal',
-    attack: 10,
-    health: 100,
-    defense: 5,
-    stoneReward: 10,
-    expReward: 5,
-    dropEquipmentId: '',
-    image: ''
-  }
-}
-
-const editMonster = (monster) => {
-  editingMonster.value = { ...monster }
-}
-
-const saveMonster = () => {
-  const index = monsterList.value.findIndex(m => m.id === editingMonster.value.id)
-  if (index >= 0) {
-    monsterList.value[index] = { ...editingMonster.value }
-  } else {
-    monsterList.value.push({ ...editingMonster.value })
-  }
-  editingMonster.value = null
-  saveToStorage()
-}
-
-const deleteMonster = (index) => {
-  monsterList.value.splice(index, 1)
-  saveToStorage()
-}
-
-const generateDefaultEquipment = () => {
-  const equipment = []
-  const types = Object.keys(equipmentTypeNames)
-  const qualities = Object.keys(equipmentQualities)
-  
-  types.forEach(type => {
-    qualities.forEach(quality => {
-      const qualityInfo = equipmentQualities[quality]
-      const parts = equipmentNameParts[type] || equipmentNameParts.artifact
-      const namePart = parts[Math.floor(Math.random() * parts.length)]
-      
-      let baseStats = {}
-      const statKeys = Object.keys(equipmentStatPool)
-      const numStats = type === 'artifact' ? 3 : 2
-      
-      for (let i = 0; i < numStats; i++) {
-        const stat = statKeys[Math.floor(Math.random() * statKeys.length)]
-        const pool = equipmentStatPool[stat]
-        const qualityIndex = qualities.indexOf(quality)
-        const min = pool.min[qualityIndex] || pool.min[0]
-        const max = pool.max[qualityIndex] || pool.max[0]
-        baseStats[stat] = Math.floor(min + Math.random() * (max - min)) * (1 + qualityIndex * 0.2)
-      }
-      
-      equipment.push({
-        id: `eq_${type}_${quality}_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-        name: `${qualityInfo.name}${namePart}`,
-        type,
-        quality,
-        qualityInfo,
-        levelReq: qualityIndex * 5 + 1,
-        stats: baseStats,
-        enhanceLevel: 0,
-        image: ''
-      })
-    })
-  })
-  
-  return equipment.slice(0, 30)
-}
-
-const generateDefaultPets = () => {
-  const pets = []
-  const rarities = Object.keys(petRarities)
-  
-  rarities.forEach(rarity => {
-    const rarityInfo = petRarities[rarity]
-    const rarityIndex = rarities.indexOf(rarity)
-    
-    for (let i = 0; i < 3; i++) {
-      const namePart1 = petNameParts[Math.floor(Math.random() * petNameParts.length)]
-      const namePart2 = petNameParts[Math.floor(Math.random() * petNameParts.length)]
-      const desc = petDescriptions[Math.floor(Math.random() * petDescriptions.length)]
-      
-      pets.push({
-        id: `pet_${rarity}_${Date.now()}_${i}`,
-        name: `${namePart1}${namePart2}`,
-        rarity,
-        rarityInfo,
-        levelReq: rarityIndex * 10 + 1,
-        stats: {
-          attack: (5 + rarityIndex * 10) * (1 + Math.random() * 0.3),
-          defense: (3 + rarityIndex * 6) * (1 + Math.random() * 0.3),
-          health: (20 + rarityIndex * 50) * (1 + Math.random() * 0.3),
-          critRate: 0.02 + rarityIndex * 0.03,
-          comboRate: 0.01 + rarityIndex * 0.02
-        },
-        description: desc,
-        image: ''
-      })
-    }
-  })
-  
-  return pets
-}
-
-const generateDefaultMonsters = () => {
-  const monsters = [
-    { id: 'monster_1', name: '野猪精', level: 3, difficulty: 'easy', stats: { health: 50, damage: 8, defense: 3, speed: 8 }, rewards: { spiritStones: [5, 15], experience: 10 } },
-    { id: 'monster_2', name: '山匪', level: 5, difficulty: 'easy', stats: { health: 80, damage: 12, defense: 5, speed: 10 }, rewards: { spiritStones: [10, 25], experience: 15 } },
-    { id: 'monster_3', name: '猛虎', level: 8, difficulty: 'normal', stats: { health: 150, damage: 20, defense: 10, speed: 15 }, rewards: { spiritStones: [20, 50], experience: 30 } },
-    { id: 'monster_4', name: '骷髅兵', level: 12, difficulty: 'normal', stats: { health: 200, damage: 25, defense: 15, speed: 8 }, rewards: { spiritStones: [30, 80], experience: 45 } },
-    { id: 'monster_5', name: '妖狼', level: 15, difficulty: 'normal', stats: { health: 300, damage: 35, defense: 18, speed: 20 }, rewards: { spiritStones: [50, 120], experience: 60 } },
-    { id: 'monster_6', name: '僵尸王', level: 20, difficulty: 'hard', stats: { health: 500, damage: 50, defense: 25, speed: 12 }, rewards: { spiritStones: [100, 200], experience: 100 } },
-    { id: 'monster_7', name: '毒蛇', level: 25, difficulty: 'hard', stats: { health: 400, damage: 60, defense: 20, speed: 25 }, rewards: { spiritStones: [150, 300], experience: 150 } },
-    { id: 'monster_8', name: '血魔', level: 30, difficulty: 'expert', stats: { health: 800, damage: 80, defense: 35, speed: 18 }, rewards: { spiritStones: [300, 500], experience: 250 } },
-    { id: 'monster_9', name: '噬魂鬼', level: 35, difficulty: 'expert', stats: { health: 1000, damage: 100, defense: 40, speed: 22 }, rewards: { spiritStones: [500, 800], experience: 350 } },
-    { id: 'monster_10', name: '远古妖龙', level: 40, difficulty: 'expert', stats: { health: 2000, damage: 150, defense: 60, speed: 25 }, rewards: { spiritStones: [1000, 2000], experience: 500 } }
-  ]
-  return monsters
-}
-
-// 素材管理
-const fileInput = ref(null)
-const assetType = ref('images')
-const assetsList = ref([])
-
-const filteredAssets = computed(() => {
-  return assetsList.value.filter(a => 
-    assetType.value === 'images' ? a.type === 'image' : a.type === 'audio'
-  )
-})
-
-const triggerUpload = () => {
-  fileInput.value?.click()
-}
-
-const handleFileSelect = (e) => {
-  const files = e.target.files
-  processFiles(files)
-  e.target.value = ''
-}
-
-const handleDrop = (e) => {
-  const files = e.dataTransfer.files
-  processFiles(files)
-}
-
-// 提交素材中的图片到 GitHub 仓库（走后端代理）
-const committingRepo = ref(false)
-const repoCommitResult = ref(null)
-const pendingImageFiles = ref([])
-
-// 自动检测后端代理地址：优先使用同源相对路径（部署同域时），本地开发时用 localhost
-const GMTOOLS_SERVER = import.meta.env.DEV
-  ? (import.meta.env.VITE_GMTOOLS_SERVER || `http://${location.hostname}:8787`)
-  : (import.meta.env.VITE_GMTOOLS_SERVER || '')
-
-const commitImagesToRepo = async () => {
-  if (!pendingImageFiles.value.length) return
-  committingRepo.value = true
-  repoCommitResult.value = null
-  let okCount = 0
-  let errCount = 0
-  const errors = []
-  for (const file of pendingImageFiles.value) {
-    const form = new FormData()
-    form.append('file', file)
-    form.append('path', 'public/portraits')
-    try {
-      const uploadUrl = GMTOOLS_SERVER ? `${GMTOOLS_SERVER}/api/upload` : '/api/upload'
-      const r = await fetch(uploadUrl, { method: 'POST', body: form })
-      if (!r.ok) {
-        const txt = await r.text().catch(() => '')
-        errCount++
-        errors.push(`${file.name}: HTTP ${r.status} ${txt.slice(0, 100)}`)
-        continue
-      }
-      const j = await r.json()
-      if (j.ok) okCount++
-      else { errCount++; errors.push(`${file.name}: ${j.error}`) }
-    } catch (e) {
-      errCount++
-      const hint = e.message === 'Failed to fetch'
-        ? '无法连接后端代理，请确认 server/ 已启动（cd server && node index.js）'
-        : e.message
-      errors.push(`${file.name}: ${hint}`)
-    }
-  }
-  committingRepo.value = false
-  repoCommitResult.value = {
-    ok: errCount === 0,
-    message: errCount === 0
-      ? `✅ 已成功提交 ${okCount} 张立绘到仓库`
-      : `❌ 成功 ${okCount}，失败 ${errCount}。${errors.slice(0, 3).join('；')}`
-  }
-  if (errCount === 0) pendingImageFiles.value = []
-}
-
-const processFiles = (files) => {
-  for (const file of files) {
-    const reader = new FileReader()
-    reader.onload = (e) => {
-      const type = file.type.startsWith('image') ? 'image' : 'audio'
-      assetsList.value.push({
-        name: file.name,
-        type,
-        url: e.target.result,
-        data: e.target.result
-      })
-      // 把图片同时加入"待提交到仓库"列表
-      if (type === 'image' && !pendingImageFiles.value.find(f => f.name === file.name)) {
-        pendingImageFiles.value.push(file)
-      }
-      saveToStorage()
-    }
-    reader.readAsDataURL(file)
-  }
-}
-
-const deleteAsset = (name) => {
-  const index = assetsList.value.findIndex(a => a.name === name)
-  if (index >= 0) {
-    assetsList.value.splice(index, 1)
-    saveToStorage()
-  }
-}
-
-// 数值操作
-const saveValues = () => {
-  localStorage.setItem('gm_gameValues', JSON.stringify(gameValues.value))
-}
-
-const exportValues = () => {
-  const data = JSON.stringify(gameValues.value, null, 2)
-  const blob = new Blob([data], { type: 'application/json' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = 'game-values.json'
-  a.click()
-}
-
-const importValues = () => {
-  const input = document.createElement('input')
-  input.type = 'file'
-  input.accept = '.json'
-  input.onchange = (e) => {
-    const file = e.target.files[0]
-    const reader = new FileReader()
-    reader.onload = (e) => {
-      try {
-        gameValues.value = JSON.parse(e.target.result)
-        saveValues()
-      } catch (err) {
-        alert('导入失败：无效的JSON文件')
-      }
-    }
-    reader.readAsText(file)
-  }
-  input.click()
-}
-
-const resetValues = () => {
-  if (confirm('确定要重置所有数值为默认值吗？')) {
-    gameValues.value = { ...defaultValues }
-    saveValues()
-  }
-}
-
-// 本地存储
-const saveToStorage = () => {
-  localStorage.setItem('gm_characters', JSON.stringify(characterListGM.value))
-  // 立绘 base64 容量大，持久化到 IndexedDB（gm_characters）以免 localStorage 5MB 上限
-  GameDB.setData('gm_characters', characterListGM.value).catch(err => console.error('保存立绘失败:', err))
-  syncCharacterDefs(characterListGM.value)
-  localStorage.setItem('gm_equipment', JSON.stringify(equipmentList.value))
-  localStorage.setItem('gm_pets', JSON.stringify(petList.value))
-  localStorage.setItem('gm_monsters', JSON.stringify(monsterList.value))
-  localStorage.setItem('gm_assets', JSON.stringify(assetsList.value))
-}
-
-const loadFromStorage = async () => {
-  try {
-    const values = localStorage.getItem('gm_gameValues')
-    if (values) gameValues.value = JSON.parse(values)
-
-    // 角色：优先 IndexedDB（容量大，可存 base64 立绘），回退 localStorage / 静态表
-    let characters = null
-    try { characters = await GameDB.getData('gm_characters') } catch (e) { characters = null }
-    if (!Array.isArray(characters) || !characters.length) {
-      const raw = localStorage.getItem('gm_characters')
-      if (raw) characters = JSON.parse(raw)
-    }
-    if (Array.isArray(characters) && characters.length) {
-      characterListGM.value = characters
-    } else {
-      characterListGM.value = characterList.map(c => ({
-        id: c.id,
-        templateId: c.templateId || c.id,
-        name: c.name,
-        star: c.star,
-        school: c.school,
-        talent: c.talent,
-        description: c.description,
-        level: c.level || 1,
-        baseStats: { ...c.baseStats },
-        avatar: c.avatar || null,
-        avatarUrl: ''
-      }))
-    }
-    syncCharacterDefs(characterListGM.value)
-
-    const equipment = localStorage.getItem('gm_equipment')
-    if (equipment) equipmentList.value = JSON.parse(equipment)
-    if (equipmentList.value.length === 0) equipmentList.value = generateDefaultEquipment()
-
-    const pets = localStorage.getItem('gm_pets')
-    if (pets) petList.value = JSON.parse(pets)
-    if (petList.value.length === 0) petList.value = generateDefaultPets()
-
-    const monsters = localStorage.getItem('gm_monsters')
-    if (monsters) monsterList.value = JSON.parse(monsters)
-    if (monsterList.value.length === 0) monsterList.value = generateDefaultMonsters()
-
-    const assets = localStorage.getItem('gm_assets')
-    if (assets) assetsList.value = JSON.parse(assets)
-  } catch (err) {
-    console.error('加载配置失败:', err)
-  }
-}
-
-// ===== 礼包发放（GM 凭证系统）=====
+// ===== 礼包（保留） =====
 const GM_TOKEN_KEY = 'xx_gm_token'
 const gmToken = ref(localStorage.getItem(GM_TOKEN_KEY) || '')
 const gmUsername = ref(localStorage.getItem('xx_gm_username') || '')
 const gmBusy = ref(false)
 const gmError = ref('')
 const gmForm = ref({ username: '', password: '' })
-
-const gmLogin = async () => {
-  gmBusy.value = true
-  gmError.value = ''
-  try {
-    const r = await fetch('/api/gm/login', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ username: gmForm.value.username.trim(), password: gmForm.value.password })
-    })
-    const data = await r.json().catch(() => ({}))
-    if (!r.ok || !data.ok) throw new Error(data.error || 'GM 登录失败')
-    gmToken.value = data.token
-    gmUsername.value = data.username
-    localStorage.setItem(GM_TOKEN_KEY, data.token)
-    localStorage.setItem('xx_gm_username', data.username)
-    gmForm.value.password = ''
-  } catch (e) {
-    gmError.value = e.message || 'GM 登录失败'
-  } finally {
-    gmBusy.value = false
-  }
-}
-const gmLogout = () => {
-  gmToken.value = ''
-  gmUsername.value = ''
-  localStorage.removeItem(GM_TOKEN_KEY)
-  localStorage.removeItem('xx_gm_username')
-}
-
 const giftResourceFields = [
-  { key: 'spiritStones', label: '灵石' },
-  { key: 'phantomCrystals', label: '幻灵结晶' },
-  { key: 'reinforceStones', label: '强化石' },
-  { key: 'refinementStones', label: '高级洗炼石' },
-  { key: 'petEssence', label: '灵宠精华' }
+  { key: 'spiritStones', label: '灵石' }, { key: 'phantomCrystals', label: '幻灵结晶' },
+  { key: 'reinforceStones', label: '强化石' }, { key: 'refinementStones', label: '洗练石' }, { key: 'petEssence', label: '灵宠精华' }
 ]
-const giftMaterialFields = [
-  { id: 'common_enhance_stone', name: '普通强化石' },
-  { id: 'advanced_enhance_stone', name: '高级强化石' },
-  { id: 'supreme_enhance_stone', name: '至尊强化石' },
-  { id: 'reforge_stone', name: '高级洗炼石' }
-]
-const giftForm = ref({
-  username: '',
-  message: '',
-  resources: {},
-  materials: {}
-})
+const giftMaterialFields = stoneFields
+const giftForm = ref({ username: '', message: '', resources: {}, materials: {} })
 const giftResult = ref('')
-
-const sendGift = async () => {
+async function gmLogin() {
+  gmBusy.value = true; gmError.value = ''
+  try {
+    const r = await fetch('/api/gm/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: gmForm.value.username.trim(), password: gmForm.value.password }) })
+    const d = await r.json().catch(() => ({}))
+    if (!r.ok || !d.ok) throw new Error(d.error || 'GM 登录失败')
+    gmToken.value = d.token; gmUsername.value = d.username
+    localStorage.setItem(GM_TOKEN_KEY, d.token); localStorage.setItem('xx_gm_username', d.username)
+    gmForm.value.password = ''
+  } catch (e) { gmError.value = e.message || 'GM 登录失败' }
+  finally { gmBusy.value = false }
+}
+function gmLogout() { gmToken.value = ''; gmUsername.value = ''; localStorage.removeItem(GM_TOKEN_KEY); localStorage.removeItem('xx_gm_username') }
+async function sendGift() {
   if (!gmToken.value) { gmError.value = '请先登录 GM 凭证'; return }
-  gmBusy.value = true
-  giftResult.value = ''
+  gmBusy.value = true; giftResult.value = ''
   try {
     const resources = {}
-    for (const r of giftResourceFields) {
-      const v = Number(giftForm.value.resources[r.key]) || 0
-      if (v > 0) resources[r.key] = v
-    }
+    giftResourceFields.forEach(r => { const v = Number(giftForm.value.resources[r.key]) || 0; if (v > 0) resources[r.key] = v })
     const materials = []
-    for (const m of giftMaterialFields) {
-      const v = Math.floor(Number(giftForm.value.materials[m.id]) || 0)
-      if (v > 0) materials.push({ id: m.id, count: v })
-    }
-    if (!Object.keys(resources).length && !materials.length) {
-      giftResult.value = '请至少填写一项大于 0 的礼包内容'
-      return
-    }
-    const r = await fetch('/api/gm/gift', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', Authorization: `Bearer ${gmToken.value}` },
-      body: JSON.stringify({
-        username: giftForm.value.username.trim(),
-        message: giftForm.value.message,
-        items: { resources, materials }
-      })
-    })
-    const data = await r.json().catch(() => ({}))
-    if (!r.ok || !data.ok) throw new Error(data.error || '发送失败')
-    giftResult.value = `已向「${data.to}」发放礼包：${JSON.stringify(data.items)}`
-    giftForm.value.username = ''
-    giftForm.value.message = ''
-    giftForm.value.resources = {}
-    giftForm.value.materials = {}
-  } catch (e) {
-    giftResult.value = '发送失败：' + (e.message || e)
-  } finally {
-    gmBusy.value = false
+    giftMaterialFields.forEach(m => { const v = Math.floor(Number(giftForm.value.materials[m.id]) || 0); if (v > 0) materials.push({ id: m.id, count: v }) })
+    if (!Object.keys(resources).length && !materials.length) { giftResult.value = '请至少填写一项大于 0 的内容'; return }
+    const r = await fetch('/api/gm/gift', { method: 'POST', headers: { 'content-type': 'application/json', Authorization: `Bearer ${gmToken.value}` }, body: JSON.stringify({ username: giftForm.value.username.trim(), message: giftForm.value.message, items: { resources, materials } }) })
+    const d = await r.json().catch(() => ({}))
+    if (!r.ok || !d.ok) throw new Error(d.error || '发送失败')
+    giftResult.value = `已向「${d.to}」发放礼包`
+    giftForm.value = { username: '', message: '', resources: {}, materials: {} }
+  } catch (e) { giftResult.value = '发送失败：' + (e.message || e) }
+  finally { gmBusy.value = false }
+}
+
+// ===== 工具 =====
+function download(name, text) {
+  const blob = new Blob([text], { type: 'application/json' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a'); a.href = url; a.download = name; a.click()
+  URL.revokeObjectURL(url)
+}
+function pickJson(cb) {
+  const input = document.createElement('input'); input.type = 'file'; input.accept = '.json'
+  input.onchange = e => {
+    const reader = new FileReader()
+    reader.onload = ev => { try { cb(JSON.parse(ev.target.result)) } catch { alert('无效的JSON文件') } }
+    reader.readAsText(e.target.files[0])
   }
+  input.click()
 }
 
 onMounted(async () => {
-  await loadFromStorage()
-  loadThemeData()
-  // 初始化出战角色编辑表单
-  syncGmEdits()
+  syncAcct(); syncHeroLevels(); await refreshSlots()
+  deep.secondCycle = !!store.secondCycleUnlocked
+  try {
+    const ov = await GameDB.getData('gm_portrait_overrides')
+    if (Array.isArray(ov)) ov.forEach(o => { characterDefMap[o.id] = { ...(characterDefMap[o.id] || {}), avatar: o.avatar } })
+  } catch { /* ignore */ }
 })
-
-// 监听出战队伍变化（玩家在队伍页面调整出战角色后自动同步表单）
-watch(gmTeamMembers, () => {
-  syncGmEdits()
-}, { deep: true })
 </script>
 
 <style scoped>
-.gm-tools {
-  padding: 20px;
-  max-width: 800px;
-  margin: 0 auto;
-}
-
-.tools-header {
-  margin-bottom: 20px;
-}
-
-.tools-header h2 {
-  font-family: 'Ma Shan Zheng', cursive;
-  font-size: 24px;
-  color: #FFD700;
-  margin-bottom: 15px;
-}
-
-.tools-tabs {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.tab-btn {
-  padding: 8px 16px;
-  background: rgba(0, 0, 0, 0.3);
-  border: 1px solid rgba(218, 165, 32, 0.3);
-  border-radius: 8px;
-  color: #C9C4BA;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.tab-btn:hover {
-  background: rgba(218, 165, 32, 0.1);
-}
-
-.tab-btn.active {
-  background: rgba(218, 165, 32, 0.2);
-  border-color: #DAA520;
-  color: #FFD700;
-}
-
-.panel {
-  background: rgba(20, 25, 30, 0.8);
-  border-radius: 12px;
-  padding: 20px;
-  border: 1px solid rgba(218, 165, 32, 0.2);
-}
-
-.panel-section {
-  margin-bottom: 25px;
-}
-
-/* ===== 出战角色编辑（GM 首页）===== */
-.gm-team-section {
-  border: 1px solid rgba(218, 165, 32, 0.35);
-  border-radius: 10px;
-  padding: 15px;
-  background: rgba(40, 30, 10, 0.25);
-}
-
-.gm-empty-hint {
-  color: #C9C4BA;
-  font-size: 13px;
-  padding: 12px 0;
-}
-
-.gm-team-list {
-  display: flex;
-  flex-direction: column;
-  gap: 15px;
-}
-
-.gm-team-card {
-  background: rgba(0, 0, 0, 0.35);
-  border: 1px solid rgba(218, 165, 32, 0.2);
-  border-radius: 8px;
-  padding: 12px;
-}
-
-.gm-team-card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 12px;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.gm-team-name {
-  font-size: 15px;
-  color: #FFD700;
-  font-weight: bold;
-}
-
-.gm-team-meta {
-  font-size: 12px;
-  color: #C9C4BA;
-}
-
-.gm-team-grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 10px;
-}
-
-.gm-team-actions {
-  margin-top: 12px;
-  flex-wrap: wrap;
-}
-
-.gm-edit-msg {
-  margin-top: 10px;
-  padding: 8px 12px;
-  border-radius: 6px;
-  font-size: 13px;
-}
-
-.gm-edit-msg.ok {
-  background: rgba(50, 205, 50, 0.15);
-  color: #32CD32;
-  border: 1px solid rgba(50, 205, 50, 0.3);
-}
-
-.gm-edit-msg.err {
-  background: rgba(178, 34, 34, 0.15);
-  color: #FF6347;
-  border: 1px solid rgba(178, 34, 34, 0.3);
-}
-
-.panel-section h3 {
-  font-size: 16px;
-  color: #DAA520;
-  margin-bottom: 15px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid rgba(218, 165, 32, 0.2);
-}
-
-.value-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 15px;
-}
-
-.value-item {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.value-item label {
-  font-size: 12px;
-  color: #C9C4BA;
-}
-
-.value-item input {
-  padding: 8px 12px;
-  background: rgba(0, 0, 0, 0.4);
-  border: 1px solid rgba(218, 165, 32, 0.3);
-  border-radius: 6px;
-  color: #F5DEB3;
-  font-size: 14px;
-}
-
-.value-item input:focus {
-  outline: none;
-  border-color: #DAA520;
-}
-
-.panel-actions {
-  display: flex;
-  gap: 10px;
-  margin-top: 20px;
-}
-
-.btn-primary,
-.btn-secondary,
-.btn-danger {
-  padding: 10px 20px;
-  border-radius: 8px;
-  border: none;
-  cursor: pointer;
-  font-size: 14px;
-  transition: all 0.2s;
-}
-
-.btn-primary {
-  background: linear-gradient(135deg, #DAA520, #FFD700);
-  color: #0D0D12;
-}
-
-.btn-secondary {
-  background: rgba(255, 255, 255, 0.1);
-  color: #F5DEB3;
-  border: 1px solid rgba(218, 165, 32, 0.3);
-}
-
-.btn-danger {
-  background: rgba(255, 99, 71, 0.2);
-  color: #FF6347;
-  border: 1px solid rgba(255, 99, 71, 0.3);
-}
-
-.editor-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 20px;
-}
-
-.btn-add {
-  padding: 10px 20px;
-  background: rgba(50, 205, 50, 0.2);
-  border: 1px solid rgba(50, 205, 50, 0.3);
-  border-radius: 8px;
-  color: #32CD32;
-  cursor: pointer;
-}
-
-.filter-select {
-  padding: 8px 12px;
-  background: rgba(0, 0, 0, 0.4);
-  border: 1px solid rgba(218, 165, 32, 0.3);
-  border-radius: 6px;
-  color: #F5DEB3;
-}
-
-.equipment-list,
-.character-list,
-.pet-list,
-.monster-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 12px;
-}
-
-.character-card,
-.equipment-card,
-.pet-card,
-.monster-card {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 12px;
-  background: rgba(0, 0, 0, 0.3);
-  border-radius: 8px;
-  cursor: pointer;
-  transition: all 0.2s;
-  border: 1px solid transparent;
-  position: relative;
-}
-
-.character-card:hover,
-.equipment-card:hover,
-.pet-card:hover,
-.monster-card:hover {
-  background: rgba(218, 165, 32, 0.1);
-  border-color: rgba(218, 165, 32, 0.3);
-}
-
-.character-card.star-5 {
-  border-color: #FFD700;
-  box-shadow: 0 0 10px rgba(255, 215, 0, 0.2);
-}
-
-.character-card.star-4 {
-  border-color: #9932CC;
-  box-shadow: 0 0 8px rgba(153, 50, 204, 0.2);
-}
-
-.character-card.star-3 {
-  border-color: #6fb3ff;
-}
-
-.char-avatar {
-  width: 40px;
-  height: 50px;
-  border-radius: 6px;
-  overflow: hidden;
-  background: rgba(139, 69, 19, 0.3);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.char-img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.char-placeholder {
-  font-size: 18px;
-  color: #DAA520;
-  font-weight: bold;
-}
-
-.char-info {
-  flex: 1;
-  min-width: 0;
-}
-
-.char-name {
-  font-size: 14px;
-  font-weight: bold;
-  color: #fff;
-  margin-bottom: 2px;
-}
-
-.char-stars {
-  display: flex;
-  gap: 1px;
-  margin-bottom: 2px;
-}
-
-.char-stars .star {
-  font-size: 10px;
-  color: #FFD700;
-}
-
-.char-school {
-  font-size: 11px;
-  color: #C9C4BA;
-}
-
-.avatar-upload-area {
-  display: flex;
-  gap: 16px;
-  align-items: center;
-}
-
-.avatar-preview {
-  position: relative;
-  width: 100px;
-  height: 130px;
-  border-radius: 8px;
-  overflow: hidden;
-  border: 2px solid rgba(218, 165, 32, 0.5);
-}
-
-.avatar-img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.avatar-placeholder {
-  width: 100px;
-  height: 130px;
-  border-radius: 8px;
-  border: 2px dashed rgba(218, 165, 32, 0.5);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  background: rgba(0, 0, 0, 0.2);
-  font-size: 12px;
-  color: #C9C4BA;
-  transition: all 0.2s;
-}
-
-.avatar-placeholder:hover {
-  border-color: #DAA520;
-  color: #DAA520;
-  background: rgba(218, 165, 32, 0.1);
-}
-
-.asset-selector {
-  margin-top: 6px;
-}
-
-.asset-selector select {
-  width: 100%;
-  padding: 6px;
-  background: rgba(0, 0, 0, 0.3);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 6px;
-  color: #fff;
-  font-size: 12px;
-}
-
-.edit-modal.wide .modal-content {
-  max-width: 600px;
-}
-
-.eq-icon,
-.pet-icon,
-.monster-icon {
-  font-size: 24px;
-}
-
-.eq-info,
-.pet-info,
-.monster-info {
-  flex: 1;
-}
-
-.eq-name,
-.pet-name,
-.monster-name {
-  font-size: 14px;
-  color: #F5DEB3;
-  font-weight: bold;
-}
-
-.eq-type,
-.pet-rarity,
-.monster-level {
-  font-size: 12px;
-  color: #C9C4BA;
-}
-
-.btn-delete {
-  width: 24px;
-  height: 24px;
-  background: rgba(255, 99, 71, 0.2);
-  border: none;
-  border-radius: 50%;
-  color: #FF6347;
-  cursor: pointer;
-  font-size: 14px;
-}
-
-.edit-modal {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(0, 0, 0, 0.8);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 1000;
-}
-
-.modal-content {
-  background: rgba(20, 25, 30, 0.95);
-  border-radius: 16px;
-  padding: 25px;
-  max-width: 500px;
-  width: 90%;
-  border: 1px solid rgba(218, 165, 32, 0.3);
-}
-
-.modal-content h3 {
-  font-size: 18px;
-  color: #FFD700;
-  margin-bottom: 20px;
-}
-
-.form-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 15px;
-}
-
-.form-item {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.form-item.full {
-  grid-column: span 2;
-}
-
-.form-item label {
-  font-size: 12px;
-  color: #C9C4BA;
-}
-
-.form-item input,
-.form-item select,
-.form-item textarea {
-  padding: 8px 12px;
-  background: rgba(0, 0, 0, 0.4);
-  border: 1px solid rgba(218, 165, 32, 0.3);
-  border-radius: 6px;
-  color: #F5DEB3;
-  font-size: 14px;
-}
-
-.form-item textarea {
-  min-height: 60px;
-  resize: vertical;
-}
-
-.modal-actions {
-  display: flex;
-  gap: 10px;
-  margin-top: 20px;
-  justify-content: flex-end;
-}
-
-.assets-upload {
-  margin-bottom: 30px;
-}
-
-.assets-upload h3 {
-  font-size: 16px;
-  color: #DAA520;
-  margin-bottom: 15px;
-}
-
-.upload-zone {
-  padding: 40px;
-  background: rgba(0, 0, 0, 0.3);
-  border: 2px dashed rgba(218, 165, 32, 0.3);
-  border-radius: 12px;
-  text-align: center;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.upload-zone:hover {
-  border-color: #DAA520;
-  background: rgba(218, 165, 32, 0.05);
-}
-
-.upload-icon {
-  font-size: 48px;
-  margin-bottom: 10px;
-}
-
-.upload-zone p {
-  color: #F5DEB3;
-  margin-bottom: 5px;
-}
-
-.upload-hint {
-  font-size: 12px;
-  color: #C9C4BA;
-}
-
-.assets-preview h3 {
-  font-size: 16px;
-  color: #DAA520;
-  margin-bottom: 15px;
-}
-
-.assets-tabs {
-  display: flex;
-  gap: 10px;
-  margin-bottom: 15px;
-}
-
-.assets-tabs button {
-  padding: 6px 12px;
-  background: rgba(0, 0, 0, 0.3);
-  border: 1px solid rgba(218, 165, 32, 0.3);
-  border-radius: 6px;
-  color: #C9C4BA;
-  cursor: pointer;
-}
-
-.assets-tabs button.active {
-  background: rgba(218, 165, 32, 0.2);
-  color: #FFD700;
-}
-
-.assets-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
-  gap: 12px;
-}
-
-.asset-item {
-  position: relative;
-  padding: 10px;
-  background: rgba(0, 0, 0, 0.3);
-  border-radius: 8px;
-  text-align: center;
-}
-
-.asset-thumb {
-  width: 100%;
-  height: 80px;
-  object-fit: cover;
-  border-radius: 4px;
-}
-
-.audio-thumb {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 5px;
-}
-
-.audio-thumb span {
-  font-size: 32px;
-}
-
-.audio-thumb audio {
-  width: 100%;
-  height: 30px;
-}
-
-.asset-name {
-  font-size: 12px;
-  color: #C9C4BA;
-  margin-top: 5px;
-  word-break: break-all;
-}
-
-.asset-item .btn-delete {
-  position: absolute;
-  top: 5px;
-  right: 5px;
-}
-
-.theme-import-export {
-  display: flex;
-  gap: 10px;
-  margin-bottom: 20px;
-}
-
-.theme-tabs {
-  display: flex;
-  gap: 8px;
-  margin-bottom: 20px;
-  flex-wrap: wrap;
-  border-bottom: 1px solid rgba(218, 165, 32, 0.2);
-  padding-bottom: 15px;
-}
-
-.theme-tabs button {
-  padding: 8px 16px;
-  background: rgba(0, 0, 0, 0.3);
-  border: 1px solid rgba(218, 165, 32, 0.3);
-  border-radius: 8px;
-  color: #C9C4BA;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.theme-tabs button.active {
-  background: rgba(218, 165, 32, 0.2);
-  border-color: #DAA520;
-  color: #FFD700;
-}
-
-.theme-section {
-  margin-bottom: 25px;
-}
-
-.theme-section h3 {
-  font-size: 16px;
-  color: #DAA520;
-  margin-bottom: 15px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid rgba(218, 165, 32, 0.2);
-}
-
-.value-item.full {
-  grid-column: span 2;
-}
-
-.value-item input[type="color"] {
-  width: 100%;
-  height: 40px;
-  padding: 2px;
-  cursor: pointer;
-}
-
-.value-item input[type="range"] {
-  width: 100%;
-  cursor: pointer;
-}
-
-.resource-list {
-  margin-top: 20px;
-  padding: 15px;
-  background: rgba(0, 0, 0, 0.3);
-  border-radius: 8px;
-  border: 1px solid rgba(218, 165, 32, 0.1);
-}
-
-.resource-list h4 {
-  font-size: 14px;
-  color: #FFD700;
-  margin-bottom: 10px;
-}
-
-.resource-list ul {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-}
-
-.resource-list li {
-  font-size: 13px;
-  color: #F5DEB3;
-  padding: 6px 0;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-}
-
-.resource-list li:last-child {
-  border-bottom: none;
-}
-
-.asset-selector {
-  margin-top: 8px;
-}
-
-.asset-selector select {
-  width: 100%;
-  padding: 8px 12px;
-  background: rgba(0, 0, 0, 0.4);
-  border: 1px solid rgba(218, 165, 32, 0.3);
-  border-radius: 6px;
-  color: #F5DEB3;
-  font-size: 13px;
-  cursor: pointer;
-}
-
-.asset-selector select option {
-  background: #1A1A2E;
-  color: #F5DEB3;
-}
-
-.eq-score {
-  font-size: 12px;
-  color: #FFD700;
-}
-
-.equipment-score {
-  font-size: 18px;
-  font-weight: bold;
-  color: #FFD700;
-  text-shadow: 0 0 10px rgba(255, 215, 0, 0.5);
-}
-
-.affix-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.affix-item {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-
-.affix-item select {
-  flex: 1;
-}
-
-.affix-item input {
-  width: 100px;
-}
-
-.affix-list-panel {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: 12px;
-}
-
-.affix-card {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 12px;
-  background: rgba(0, 0, 0, 0.3);
-  border-radius: 8px;
-  cursor: pointer;
-  transition: all 0.2s;
-  border: 1px solid transparent;
-}
-
-.affix-card:hover {
-  background: rgba(218, 165, 32, 0.1);
-  border-color: rgba(218, 165, 32, 0.3);
-}
-
-.affix-icon {
-  font-size: 20px;
-}
-
-.affix-info {
-  flex: 1;
-}
-
-.affix-name {
-  font-size: 14px;
-  color: #F5DEB3;
-  font-weight: bold;
-}
-
-.affix-stat {
-  font-size: 12px;
-  color: #C9C4BA;
-}
-
-.affix-tier-badge {
-  font-size: 11px;
-  padding: 2px 6px;
-  border-radius: 4px;
-}
-
-.affix-tier-1 {
-  border-color: #32CD32;
-}
-
-.affix-tier-1 .affix-tier-badge {
-  background: rgba(50, 205, 50, 0.2);
-  color: #32CD32;
-}
-
-.affix-tier-2 {
-  border-color: #1E90FF;
-}
-
-.affix-tier-2 .affix-tier-badge {
-  background: rgba(30, 144, 255, 0.2);
-  color: #1E90FF;
-}
-
-.affix-tier-3 {
-  border-color: #FFD700;
-}
-
-.affix-tier-3 .affix-tier-badge {
-  background: rgba(255, 215, 0, 0.2);
-  color: #FFD700;
-}
-
-.set-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  gap: 12px;
-}
-
-.set-card {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 12px;
-  background: rgba(0, 0, 0, 0.3);
-  border-radius: 8px;
-  cursor: pointer;
-  transition: all 0.2s;
-  border: 2px solid transparent;
-}
-
-.set-card:hover {
-  background: rgba(218, 165, 32, 0.1);
-}
-
-.set-icon {
-  font-size: 24px;
-}
-
-.set-info {
-  flex: 1;
-}
-
-.set-name {
-  font-size: 14px;
-  font-weight: bold;
-}
-
-.set-pieces {
-  font-size: 12px;
-  color: #C9C4BA;
-}
-
-.set-bonuses {
-  display: flex;
-  gap: 4px;
-}
-
-.set-bonuses span {
-  font-size: 10px;
-  padding: 2px 4px;
-  background: rgba(255, 215, 0, 0.1);
-  color: #FFD700;
-  border-radius: 4px;
-}
-
-.multi-select {
-  height: 120px;
-}
-
-.bonus-detail {
-  display: flex;
-  gap: 8px;
-  margin-top: 8px;
-}
-
-.bonus-detail select,
-.bonus-detail input {
-  flex: 1;
-}
-
-.batch-portrait {
-  margin: 16px 0;
-  padding: 16px;
-  background: rgba(0, 0, 0, 0.35);
-  border: 1px solid rgba(218, 165, 32, 0.3);
-  border-radius: 12px;
-}
-
-.batch-portrait-bar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-bottom: 12px;
-}
-
-.batch-title {
-  font-size: 16px;
-  font-weight: 600;
-  color: #FFD700;
-}
-
-.batch-hint {
-  margin: 10px 0 0;
-  font-size: 12px;
-  line-height: 1.6;
-  color: rgba(245, 222, 179, 0.7);
-}
-
-.batch-hint code {
-  background: rgba(0, 0, 0, 0.4);
-  padding: 1px 6px;
-  border-radius: 4px;
-  color: #FFD700;
-  font-size: 11px;
-}
-
-.batch-dropzone {
-  padding: 24px 16px;
-  border: 2px dashed rgba(218, 165, 32, 0.45);
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.04);
-  color: #F5DEB3;
-  text-align: center;
-  cursor: pointer;
-  transition: all 0.2s;
-  font-size: 14px;
-  line-height: 1.6;
-}
-
-.batch-dropzone:hover {
-  border-color: #FFD700;
-  background: rgba(218, 165, 32, 0.12);
-}
-
-.batch-dropzone code {
-  background: rgba(0, 0, 0, 0.4);
-  padding: 1px 6px;
-  border-radius: 4px;
-  color: #FFD700;
-  font-size: 13px;
-}
-
-.batch-preview {
-  margin-top: 14px;
-  overflow-x: auto;
-}
-
-.batch-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13px;
-  color: #F5DEB3;
-}
-
-.batch-table th,
-.batch-table td {
-  padding: 8px 10px;
-  border-bottom: 1px solid rgba(218, 165, 32, 0.2);
-  text-align: left;
-  vertical-align: middle;
-}
-
-.batch-table th {
-  color: #FFD700;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.batch-table select {
-  padding: 6px 8px;
-  background: rgba(0, 0, 0, 0.4);
-  border: 1px solid rgba(218, 165, 32, 0.3);
-  border-radius: 6px;
-  color: #F5DEB3;
-  max-width: 220px;
-}
-
-.batch-file {
-  max-width: 200px;
-  word-break: break-all;
-}
-
-.batch-thumb {
-  width: 48px;
-  height: 48px;
-  object-fit: cover;
-  border-radius: 8px;
-  border: 1px solid rgba(218, 165, 32, 0.4);
-}
-
-.batch-ok {
-  color: #32CD32;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.batch-warn {
-  color: #FFA500;
-  white-space: nowrap;
-}
-
-.batch-actions {
-  display: flex;
-  gap: 12px;
-  margin-top: 14px;
-  flex-wrap: wrap;
-}
-
-@media (max-width: 600px) {
-  .value-grid,
-  .form-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .form-item.full,
-  .value-item.full {
-    grid-column: span 1;
-  }
-
-  .gm-team-grid {
-    grid-template-columns: repeat(2, 1fr);
-  }
-
-  .gm-team-actions {
-    flex-direction: column;
-  }
-}
-
-.gift-error {
-  color: #ff6b6b;
-  font-size: 13px;
-  margin-top: 8px;
-}
-
-.gift-result {
-  color: #66BB6A;
-  font-size: 13px;
-  margin-top: 8px;
-  word-break: break-all;
-}
+.gm-tools { padding: 20px; max-width: 900px; margin: 0 auto; }
+.tools-header { margin-bottom: 20px; }
+.tools-header h2 { font-size: 24px; color: #FFD700; margin-bottom: 15px; }
+.tools-tabs { display: flex; gap: 8px; flex-wrap: wrap; }
+.tab-btn { padding: 8px 14px; background: rgba(0,0,0,0.3); border: 1px solid rgba(218,165,32,0.3); border-radius: 8px; color: #C9C4BA; cursor: pointer; }
+.tab-btn.active { background: rgba(218,165,32,0.2); border-color: #DAA520; color: #FFD700; }
+.panel { background: rgba(20,25,30,0.8); border-radius: 12px; padding: 20px; border: 1px solid rgba(218,165,32,0.2); }
+.panel-section { margin-bottom: 25px; }
+.panel-section h3 { color: #FFD700; font-size: 16px; margin-bottom: 10px; }
+.hint { color: #C9C4BA; font-size: 12px; line-height: 1.6; margin: 6px 0 12px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; margin-bottom: 12px; }
+.field { display: flex; flex-direction: column; gap: 4px; }
+.field label { color: #C9C4BA; font-size: 12px; }
+.field input, .field select { padding: 6px 8px; background: rgba(0,0,0,0.4); border: 1px solid rgba(218,165,32,0.3); border-radius: 6px; color: #E8E2D5; }
+.row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.row.between { justify-content: space-between; }
+.row label { color: #C9C4BA; font-size: 13px; }
+.num-sm { width: 80px; }
+.btn-primary, .btn-secondary, .btn-danger, .btn-small { padding: 8px 14px; border-radius: 6px; cursor: pointer; border: 1px solid rgba(218,165,32,0.4); }
+.btn-primary { background: rgba(218,165,32,0.25); color: #FFD700; }
+.btn-secondary { background: rgba(0,0,0,0.3); color: #C9C4BA; }
+.btn-danger { background: rgba(180,40,40,0.3); color: #FF9B9B; }
+.btn-small { padding: 4px 10px; font-size: 12px; background: rgba(0,0,0,0.3); color: #C9C4BA; }
+.btn-primary:disabled, .btn-small:disabled { opacity: 0.5; cursor: not-allowed; }
+.msg { margin-top: 10px; padding: 8px 12px; border-radius: 6px; font-size: 13px; }
+.msg.ok { background: rgba(40,160,80,0.2); color: #8FE3A8; }
+.msg.err { background: rgba(180,40,40,0.2); color: #FF9B9B; }
+.gm-perfect-section { border: 1px solid rgba(255,215,0,0.4); border-radius: 10px; padding: 15px; background: rgba(50,40,10,0.3); }
+.slot-list { display: flex; flex-direction: column; gap: 8px; }
+.slot-item { display: flex; justify-content: space-between; align-items: center; gap: 10px; background: rgba(0,0,0,0.3); padding: 8px 12px; border-radius: 6px; }
+.slot-name { color: #E8E2D5; font-size: 13px; }
+.slot-actions { display: flex; gap: 6px; }
+.hero-card { background: rgba(0,0,0,0.35); border: 1px solid rgba(218,165,32,0.2); border-radius: 8px; padding: 12px; margin-bottom: 14px; }
+.hero-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+.hero-head strong { color: #FFD700; }
+.hero-head .meta { color: #C9C4BA; font-size: 12px; flex: 1; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { display: inline-flex; align-items: center; gap: 4px; color: #C9C4BA; font-size: 12px; background: rgba(0,0,0,0.3); padding: 3px 8px; border-radius: 12px; }
+.upload-zone { border: 2px dashed rgba(218,165,32,0.4); border-radius: 8px; padding: 20px; text-align: center; color: #C9C4BA; cursor: pointer; margin-bottom: 12px; }
+.assets-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 12px; }
+.asset-item { background: rgba(0,0,0,0.3); border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 6px; align-items: center; }
+.asset-preview { width: 100%; height: 90px; object-fit: cover; border-radius: 4px; }
+.asset-audio { width: 100%; }
+.asset-name { color: #C9C4BA; font-size: 11px; word-break: break-all; }
+.panel-actions { display: flex; gap: 10px; flex-wrap: wrap; }
 </style>

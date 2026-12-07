@@ -30,6 +30,10 @@ const config = {
     fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/archive/**'] },
     port: 2025,
     allowedHosts: true,
+    // dev 全量 no-store：vite 默认给 ?t= 时间戳模块发 immutable 缓存，
+    // 重启 dev server 后浏览器（尤其内置 webview）会复用上一轮的旧模块图，
+    // 导致引用已删除模块的 SyntaxError。禁缓存后每次刷新必拿最新转换产物。
+    headers: { 'Cache-Control': 'no-store' },
     // 本地开发：把 /api 转发到 wrangler pages dev（Cloudflare Functions + 本地 D1）
     // 启动顺序：pnpm dev 之外另开一个终端跑 pnpm dev:api
     proxy: {
@@ -54,9 +58,10 @@ const config = {
     chunkSizeWarningLimit: 800,
     // pixi-fx 是 836KB 的动态 chunk（仅技能演出时 import('pixi.js') 才加载）。
     // 默认 vite 会把入口可解析的 chunk 全部 modulepreload，导致首屏白白下载 836KB。
-    // 这里从 preload 依赖中排除 pixi-fx，让它在首次演出时按需加载（usePixiFx 动态 import）。
+    // 这里从 preload 依赖中排除 pixi-fx 与 src/effects 的 fx-* 特效 chunk，
+    // 让它们在首次调用时才按需加载（动态 import）。
     modulePreload: {
-      resolveDependencies: (filename, deps) => deps.filter(d => !d.includes('pixi-fx'))
+      resolveDependencies: (filename, deps) => deps.filter(d => !d.includes('pixi-fx') && !d.includes('/fx-'))
     },
     // 素材/装备图标已压缩到 3-7KB（96x96），内联为 base64 避免每次渲染都发网络请求
     // 修复「素材图标加载延迟非常大」的问题：内联后图标随 JS bundle 一次性加载，0 网络请求
@@ -65,9 +70,22 @@ const config = {
       output: {
         manualChunks: id => {
           if (id.includes('node_modules')) {
+            // pixi-filters 必须先于 pixi.js 判断（pnpm 路径里含 pixi.js 字样）
+            if (id.includes('pixi-filters')) return 'fx-pixi-filters'
             // pixi.js 独立 chunk：仅在使用动态 import('pixi.js') 时才加载
             // 避免把 ~860KB PixiJS 塞进 vendor 拖慢首屏
             if (id.includes('pixi.js')) return 'pixi-fx'
+            // src/effects 特效库各自独立 chunk（fx-*），未被动态 import 触发前 0 加载
+            if (id.includes('node_modules/gsap')) return 'fx-gsap'
+            if (id.includes('party-js')) return 'fx-party'
+            if (id.includes('@tsparticles')) return 'fx-particles'
+            if (id.includes('node_modules/motion')) return 'fx-motion'
+            if (id.includes('proton-engine')) return 'fx-proton'
+            if (id.includes('node_modules/three')) return 'fx-three'
+            if (id.includes('gl-transitions')) return 'fx-transitions'
+            // pixelfx 不合并、也不进 vendor：返回 undefined 交给 Rollup 按动态 import
+            // 自动分包，每个特效独立小 chunk（2-8KB），用到哪个加载哪个
+            if (id.includes('pixelfx')) return
             if (id.includes('naive-ui')) return 'naive-ui'
             if (id.includes('vue')) return 'vue-vendor'
             if (id.includes('pinia')) return 'pinia-vendor'
@@ -180,6 +198,8 @@ export default defineConfig(({ mode }) => {
 
   return {
     ...config,
+    // The local playtest uses hash routing and has no API backend.
+    ...(isPlaytest ? { appType: 'mpa', preview: { proxy: {} } } : {}),
     build: { ...config.build, outDir },
     plugins: [...config.plugins, ...outputPlugins]
   }

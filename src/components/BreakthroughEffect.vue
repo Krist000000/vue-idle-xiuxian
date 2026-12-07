@@ -1,23 +1,14 @@
 <template>
   <Transition name="breakthrough">
     <div v-if="visible" class="breakthrough-overlay">
-      <div class="breakthrough-container">
-        <div class="particles">
-          <div v-for="i in 20" :key="i" class="particle" :style="getParticleStyle(i)"></div>
-        </div>
-        <div class="light-rays">
-          <div v-for="i in 8" :key="i" class="ray" :style="getRayStyle(i)"></div>
-        </div>
-        <div class="center-glow"></div>
+      <div class="breakthrough-container" ref="containerRef">
+        <!-- 开源特效核心视觉：pixelfx 圣光柱 + 符文法阵（代码绘制，境界色自动调色） -->
+        <canvas ref="pillarCanvas" class="bt-canvas"></canvas>
+        <canvas ref="circleCanvas" class="bt-canvas"></canvas>
         <div class="text-container">
           <div class="title">突破成功！</div>
-          <div class="realm-name" :style="{ color: realmColor }">{{ realmName }}</div>
+          <div class="realm-name" ref="realmNameRef" :style="{ color: realmColor }">{{ realmName }}</div>
           <div class="subtitle">恭喜道友踏入新境界</div>
-        </div>
-        <div class="aura-rings">
-          <div class="ring ring-1"></div>
-          <div class="ring ring-2"></div>
-          <div class="ring ring-3"></div>
         </div>
       </div>
     </div>
@@ -26,6 +17,8 @@
 
 <script setup>
   import { ref, watch, onUnmounted } from 'vue'
+  import { usePlayerStore } from '../stores/player'
+  import { atLeast } from '../effects/quality.js'
 
   const props = defineProps({
     visible: {
@@ -44,42 +37,92 @@
 
   const emit = defineEmits(['complete'])
 
-  const getParticleStyle = (index) => {
-    const angle = (index / 20) * 360
-    const delay = (index * 0.1) % 1
-    const distance = 150 + Math.random() * 100
-    const size = 4 + Math.random() * 8
-    return {
-      '--angle': `${angle}deg`,
-      '--distance': `${distance}px`,
-      '--delay': `${delay}s`,
-      '--size': `${size}px`,
-      '--color': ['#DAA520', '#FFD700', '#FFA500', '#8B4513'][Math.floor(Math.random() * 4)]
-    }
-  }
-
-  const getRayStyle = (index) => {
-    const angle = (index / 8) * 360
-    return {
-      '--angle': `${angle}deg`,
-      '--delay': `${(index * 0.15) % 1}s`
-    }
-  }
+  const playerStore = usePlayerStore()
+  const containerRef = ref(null)
+  const realmNameRef = ref(null)
+  const pillarCanvas = ref(null)
+  const circleCanvas = ref(null)
 
   let completeTimer = null
+  const fxTimers = []
+  const fxHandles = []
   watch(() => props.visible, (newVal) => {
     if (newVal) {
       completeTimer = setTimeout(() => {
         completeTimer = null
         emit('complete')
       }, 3000)
+      playEnhancedFx()
     }
   })
+
+  /**
+   * 突破演出（全开源库驱动，src/effects 懒加载）：
+   * - pixelfx 圣光柱 + 符文法阵（境界色调色板，核心视觉）
+   * - GSAP 弹性冲入 + 金光脉冲
+   * - tsParticles 境界色纸屑三波
+   * - party.js 境界名灵光
+   * 低画质 / 减弱动画偏好下只保留文字与基础过渡
+   */
+  async function playEnhancedFx() {
+    if (!atLeast(playerStore.fxQuality, 'medium')) return
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    try {
+      // 直连子模块（不走 effects 门面）：未用到的特效库不进构建产物
+      const [{ breakthrough }, { confetti }, { sparkles }, { playPixelFx }, { buildPalette }] = await Promise.all([
+        import('../effects/juice.js'),
+        import('../effects/celebration.js'),
+        import('../effects/party.js'),
+        import('../effects/pixelfx.js'),
+        import('../effects/skillFx.js'),
+      ])
+      if (!props.visible) return
+      const color = props.realmColor || '#DAA520'
+      const palette = buildPalette(color)
+
+      // 核心视觉：圣光柱自中心腾起 + 符文法阵旋转
+      if (pillarCanvas.value) {
+        playPixelFx(pillarCanvas.value, 'holy/holy-pillar', {
+          fitHeight: 380, x: '50%', y: '46%', once: true, palette,
+        }).then(h => fxHandles.push(h)).catch(() => {})
+      }
+      if (circleCanvas.value) {
+        fxTimers.push(setTimeout(() => {
+          if (!props.visible || !circleCanvas.value) return
+          playPixelFx(circleCanvas.value, 'arcane/rune-circle', {
+            fitHeight: 300, x: '50%', y: '62%', once: true, palette,
+          }).then(h => fxHandles.push(h)).catch(() => {})
+        }, 250))
+      }
+
+      if (containerRef.value) {
+        breakthrough(containerRef.value, { color }).catch(() => {})
+      }
+      const confettiPalette = [color, '#FFD700', '#FFF6D5']
+      confetti({ particleCount: 90, spread: 100, origin: { x: 0.5, y: 0.45 }, colors: confettiPalette, ticks: 200 }).catch(() => {})
+      fxTimers.push(setTimeout(() => {
+        if (!props.visible) return
+        confetti({ particleCount: 45, angle: 60, spread: 55, origin: { x: 0, y: 0.7 }, colors: confettiPalette, ticks: 160 }).catch(() => {})
+      }, 350))
+      fxTimers.push(setTimeout(() => {
+        if (!props.visible) return
+        confetti({ particleCount: 45, angle: 120, spread: 55, origin: { x: 1, y: 0.7 }, colors: confettiPalette, ticks: 160 }).catch(() => {})
+      }, 520))
+      fxTimers.push(setTimeout(() => {
+        if (!props.visible || !realmNameRef.value) return
+        sparkles(realmNameRef.value, { count: 14 }).catch(() => {})
+      }, 700))
+    } catch (e) { /* 强化层失败保留文字演出 */ }
+  }
 
   onUnmounted(() => {
     if (completeTimer) {
       clearTimeout(completeTimer)
       completeTimer = null
+    }
+    while (fxTimers.length) clearTimeout(fxTimers.pop())
+    while (fxHandles.length) {
+      try { fxHandles.pop().stop() } catch (_) {}
     }
   })
 </script>
@@ -108,132 +151,14 @@
     justify-content: center;
   }
 
-  .center-glow {
+  /* pixelfx 特效 canvas：定位/尺寸由 playPixelFx 运行时设置，置于文字之下 */
+  .bt-canvas {
     position: absolute;
-    width: 200px;
-    height: 200px;
-    border-radius: 50%;
-    background: radial-gradient(circle, rgba(218, 165, 32, 0.8) 0%, rgba(139, 69, 19, 0.4) 50%, transparent 70%);
-    animation: pulse 1s ease-in-out infinite;
-  }
-
-  @keyframes pulse {
-    0%, 100% {
-      transform: scale(1);
-      opacity: 0.8;
-    }
-    50% {
-      transform: scale(1.2);
-      opacity: 1;
-    }
-  }
-
-  .light-rays {
-    position: absolute;
-    width: 100%;
-    height: 100%;
-  }
-
-  .ray {
-    position: absolute;
-    top: 50%;
     left: 50%;
-    width: 4px;
-    height: 150px;
-    background: linear-gradient(to top, rgba(218, 165, 32, 0), rgba(218, 165, 32, 0.8));
-    transform-origin: bottom center;
-    transform: translate(-50%, -100%) rotate(var(--angle));
-    animation: rayPulse 1.5s ease-in-out infinite;
-    animation-delay: var(--delay);
-  }
-
-  @keyframes rayPulse {
-    0%, 100% {
-      opacity: 0;
-      height: 100px;
-    }
-    50% {
-      opacity: 1;
-      height: 200px;
-    }
-  }
-
-  .particles {
-    position: absolute;
-    width: 100%;
-    height: 100%;
-  }
-
-  .particle {
-    position: absolute;
     top: 50%;
-    left: 50%;
-    width: var(--size);
-    height: var(--size);
-    background: var(--color);
-    border-radius: 50%;
-    transform: translate(-50%, -50%);
-    animation: particleBurst 2s ease-out infinite;
-    animation-delay: var(--delay);
-  }
-
-  @keyframes particleBurst {
-    0% {
-      transform: translate(-50%, -50%) scale(1);
-      opacity: 1;
-    }
-    100% {
-      transform: translate(
-        calc(-50% + cos(var(--angle)) * var(--distance)),
-        calc(-50% + sin(var(--angle)) * var(--distance))
-      ) scale(0);
-      opacity: 0;
-    }
-  }
-
-  .aura-rings {
-    position: absolute;
-    width: 100%;
-    height: 100%;
-  }
-
-  .ring {
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    border-radius: 50%;
-    border: 2px solid rgba(218, 165, 32, 0.5);
-    transform: translate(-50%, -50%);
-    animation: ringExpand 2s ease-out infinite;
-  }
-
-  .ring-1 {
-    width: 100px;
-    height: 100px;
-    animation-delay: 0s;
-  }
-
-  .ring-2 {
-    width: 150px;
-    height: 150px;
-    animation-delay: 0.5s;
-  }
-
-  .ring-3 {
-    width: 200px;
-    height: 200px;
-    animation-delay: 1s;
-  }
-
-  @keyframes ringExpand {
-    0% {
-      transform: translate(-50%, -50%) scale(0.5);
-      opacity: 1;
-    }
-    100% {
-      transform: translate(-50%, -50%) scale(1.5);
-      opacity: 0;
-    }
+    width: 0;
+    height: 0;
+    z-index: 1;
   }
 
   .text-container {

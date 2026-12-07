@@ -36,6 +36,17 @@ import {
   BOSS_TICKET_SHOP_CONFIG, rollBossTicketShopItems } from '../plugins/shopConfig'
 import { getPhaseByLevel } from '../plugins/cultivationSystem'
 import { HEROES, ascendGoldenImmortal, breakthroughHero, createHeroRoster, gainHeroExperience, getHeroRealm, getHeroSigilSlots, heroSigils, normalizeHeroProgression, syncHeroSkills, syncHeroStats } from '../plugins/heroProgression'
+import { normalizeIntent, getIntentPresetLimit } from '../plugins/combatIntent'
+import { normalizeFormationState, FORMATION_MAP, addFormationBattle } from '../plugins/formations'
+import { normalizeComboState, getComboSlotCount, addComboPages, COMBO_MAP } from '../plugins/combos'
+import { normalizeOmenState, rollOmens, aggregateOmenReward, OMEN_MAP } from '../plugins/omens'
+import { normalizeEncounterState, ENCOUNTERS, ENCOUNTER_MAP, resolveEncounter, autoChooseOption } from '../plugins/encounters'
+import { normalizeTowerState, rollBlessingChoices, generateTowerFloor, towerFirstClearReward, TOWER_MAX_FLOOR, BLESSING_MAP } from '../plugins/tower'
+import { INSIGHT_MAP } from '../plugins/buildDepth.js'
+import { normalizeShadowDifficulty, SHADOW_DIFFICULTIES } from '../plugins/daoShadow.js'
+import { normalizeDaoFruitState, allocateDaoFruit, DAO_FRUIT_MAP } from '../plugins/daoFruit.js'
+import { canReincarnate, reincarnate, CYCLE_MAX } from '../plugins/reincarnation.js'
+import { normalizeSeasonState, addSeasonProgress, claimWeeklyTask, buySeasonShop, advanceSeasonWeek, claimTowerMilestones } from '../plugins/season.js'
 import { getHeroSkinLimit } from '../plugins/heroArt'
 import { getHeroBoss, heroBosses } from '../plugins/heroBosses'
 import { scoreHeroGear } from '../plugins/heroEquipment'
@@ -178,11 +189,12 @@ export const usePlayerStore = defineStore('player', {
     disablePullToRefresh: localStorage.getItem('disablePullToRefresh') !== 'false',
     // 击杀BOSS立绘突入动画开关，默认开启
     bossKillAnimation: localStorage.getItem('bossKillAnimation') !== 'false',
-    // 特效档位：'high'(全特效) | 'medium'(降频平衡) | 'low'(关闭装饰动画)
+    // 特效档位：'ultra'(极致) | 'high'(全特效) | 'medium'(降频平衡) | 'low'(关闭装饰动画)
     // 未设置时按屏幕宽度智能默认：移动端(<=768px)默认 medium，桌面默认 high
+    // 极致档不做自动默认，需用户在设置中手动开启
     fxQuality: (() => {
       const saved = localStorage.getItem('fxQuality')
-      if (saved === 'high' || saved === 'medium' || saved === 'low') return saved
+      if (saved === 'ultra' || saved === 'high' || saved === 'medium' || saved === 'low') return saved
       return (typeof window !== 'undefined' && window.innerWidth <= 768) ? 'medium' : 'high'
     })(),
     // 每个角色的击杀立绘设置：{ [memberId]: skinIndex }
@@ -454,6 +466,21 @@ export const usePlayerStore = defineStore('player', {
     // 宗门系统
     sectMembers: [],
     heroRosterVersion: 0,
+    // 深度玩法 P0：阵势 / 合击 / 战意预设（账号级）
+    formation: { active: 'none', mastery: {} },
+    comboState: { unlocked: [], equipped: [], pages: {} },
+    intentPresets: [],
+    // 深度玩法 P1：天命 / 机缘 / 心魔塔 / 残章 / 道影券
+    omens: normalizeOmenState(),
+    encounters: normalizeEncounterState(),
+    tower: normalizeTowerState(),
+    insightPages: 0,
+    daoShadowTickets: 0,
+    daoShadowDifficulty: 'shi',
+    // 深度玩法 P3：道果树 / 轮回道果 / 赛季
+    daoFruit: normalizeDaoFruitState(),
+    reincarnationFruit: 0,
+    season: normalizeSeasonState(),
     legacySectArchive: null,
     secondCycleUnlocked: false,
     teamMembers: [], // 当前出战队伍（最多3人）
@@ -555,14 +582,12 @@ export const usePlayerStore = defineStore('player', {
         htmlEl.classList.remove('disable-pull-refresh')
       }
     },
-    // 同步特效档位到 <html> 标签：CSS 通过 html.fx-low / html.fx-medium 控制动画降级
-    // high 不加 class（全特效，向后兼容）；medium 加 fx-medium；low 加 fx-low
+    // 同步特效档位到 <html> 标签：CSS 通过 html.fx-low / fx-medium / fx-high / fx-ultra 控制动画降级
     updateHtmlFxQuality(quality) {
       const htmlEl = document.documentElement
-      htmlEl.classList.remove('fx-low', 'fx-medium', 'fx-high')
-      if (quality === 'low') htmlEl.classList.add('fx-low')
-      else if (quality === 'medium') htmlEl.classList.add('fx-medium')
-      else htmlEl.classList.add('fx-high')
+      htmlEl.classList.remove('fx-low', 'fx-medium', 'fx-high', 'fx-ultra')
+      const valid = ['ultra', 'high', 'medium', 'low'].includes(quality) ? quality : 'high'
+      htmlEl.classList.add('fx-' + valid)
     },
     // 初始化玩家数据
     async initializePlayer() {
@@ -621,6 +646,7 @@ export const usePlayerStore = defineStore('player', {
                 if (!m) continue
                 if (HEROES.some(hero => hero.id === m.templateId)) {
                   m.heroProgression = normalizeHeroProgression(m.heroProgression)
+                  m.heroProgression.intent = normalizeIntent(m.heroProgression.intent)
                   syncHeroStats(m)
                   syncHeroSkills(m, m.heroProgression.unlockedRealm)
                   continue
@@ -645,6 +671,17 @@ export const usePlayerStore = defineStore('player', {
                 }
               }
             }
+            // 深度玩法 P0：账号级阵势/合击/战意预设规范化（旧存档补默认）
+            this.formation = normalizeFormationState(this.formation)
+            this.comboState = normalizeComboState(this.comboState)
+            if (!Array.isArray(this.intentPresets)) this.intentPresets = []
+            // 深度玩法 P1：天命/机缘/心魔塔规范化
+            this.omens = normalizeOmenState(this.omens)
+            this.encounters = normalizeEncounterState(this.encounters)
+            this.tower = normalizeTowerState(this.tower)
+            this.daoFruit = normalizeDaoFruitState(this.daoFruit)
+            this.season = normalizeSeasonState(this.season)
+            this.reincarnationFruit = Math.max(0, Math.floor(Number(this.reincarnationFruit) || 0))
             // 迁移：旧版灵草库存并入统一素材库（kind='herb'），随后移除遗留 herbs 键
             if (Array.isArray(this.$state.herbs)) {
               if (!Array.isArray(this.materials)) this.materials = []
@@ -732,6 +769,14 @@ export const usePlayerStore = defineStore('player', {
             if (Array.isArray(this.items)) this.items.forEach(migrateEquipmentFields)
             if (this.equippedArtifacts && typeof this.equippedArtifacts === 'object') {
               Object.values(this.equippedArtifacts).forEach(migrateEquipmentFields)
+            }
+            // M2-P0 迁移：宗门成员装备同样补齐技能绑定位（幂等，旧装默认未绑定）
+            if (Array.isArray(this.sectMembers)) {
+              for (const m of this.sectMembers) {
+                if (m?.equippedArtifacts && typeof m.equippedArtifacts === 'object') {
+                  Object.values(m.equippedArtifacts).forEach(eq => { if (eq) migrateEquipmentFields(eq) })
+                }
+              }
             }
             // M0-B 迁移：旧档补工艺货币库存
             if (!this.craftCurrencies || typeof this.craftCurrencies !== 'object') this.craftCurrencies = {}
@@ -821,7 +866,7 @@ export const usePlayerStore = defineStore('player', {
       this.bossKillAnimation = bkaSaved === null ? true : bkaSaved === 'true'
       // 初始化特效档位：未设置时按屏幕宽度智能默认，并同步到 <html>
       const fxqSaved = localStorage.getItem('fxQuality')
-      if (fxqSaved === 'high' || fxqSaved === 'medium' || fxqSaved === 'low') {
+      if (fxqSaved === 'ultra' || fxqSaved === 'high' || fxqSaved === 'medium' || fxqSaved === 'low') {
         this.fxQuality = fxqSaved
       } else {
         this.fxQuality = (window.innerWidth <= 768) ? 'medium' : 'high'
@@ -988,6 +1033,267 @@ export const usePlayerStore = defineStore('player', {
       this.queueSave()
       return { success: true, message: '已选择职业天赋' }
     },
+    // ===== 深度玩法 P2：本命分支 / 第二天赋 / 技能参悟 =====
+    setNatalBranch(memberId, branch) {
+      const progress = this.sectMembers.find(m => m.id === memberId)?.heroProgression
+      if (!progress || !['left', 'right', 'third'].includes(branch)) return { success: false, message: '分支无效' }
+      if (branch === 'third' && (progress.cycle || 1) < 2) return { success: false, message: '二转后解锁第三分支' }
+      progress.natalBranch = branch
+      this.queueSave()
+      return { success: true, message: '本命分支已定（首次免费，重置需轮回露）' }
+    },
+    setTalent2(memberId, id) {
+      const progress = this.sectMembers.find(m => m.id === memberId)?.heroProgression
+      if (!progress || progress.level < 45 || !['heng', 'ji'].includes(id)) return { success: false, message: '45级解锁第二天赋' }
+      progress.talent2 = id
+      this.queueSave()
+      return { success: true, message: id === 'heng' ? '已选「恒」：状态延长' : '已选「疾」：短冷却减一' }
+    },
+    setInsight(memberId, skillName, line) {
+      const progress = this.sectMembers.find(m => m.id === memberId)?.heroProgression
+      if (!progress || !INSIGHT_MAP[skillName] || !['a', 'b'].includes(line)) return { success: false, message: '参悟无效' }
+      if (progress.level < 19) return { success: false, message: '出窍境解锁技能参悟' }
+      if ((this.insightPages || 0) < 5 && progress.insights?.[skillName] !== line) return { success: false, message: '参悟残页不足（需5）' }
+      if (progress.insights?.[skillName] !== line) this.insightPages -= 5
+      progress.insights = { ...(progress.insights || {}), [skillName]: line }
+      this.queueSave()
+      return { success: true, message: `「${skillName}」已参悟${line === 'a' ? '甲' : '乙'}线` }
+    },
+    setShadowDifficulty(difficulty) {
+      this.daoShadowDifficulty = normalizeShadowDifficulty(difficulty)
+      this.queueSave()
+      return { success: true, message: `道影难度已设为${SHADOW_DIFFICULTIES[this.daoShadowDifficulty].name}` }
+    },
+    // ===== 深度玩法 P3：道果树 / 九转 / 赛季 =====
+    allocateDaoFruitNode(nodeId) {
+      const res = allocateDaoFruit(this.daoFruit, nodeId)
+      this.daoFruit = res.state
+      this.queueSave()
+      return { success: res.ok, message: res.reason }
+    },
+    reincarnateMember(memberId) {
+      const member = this.sectMembers.find(m => m.id === memberId)
+      const progress = member?.heroProgression
+      const check = canReincarnate(progress, this.reincarnationFruit)
+      if (!check.ok) return { success: false, message: check.reason }
+      const res = reincarnate(progress)
+      this.reincarnationFruit -= 1
+      member.heroProgression = normalizeHeroProgression(res.progress)
+      this.daoFruit = normalizeDaoFruitState(this.daoFruit)
+      this.daoFruit.points += res.daoFruitPoints
+      this.season = addSeasonProgress(this.season, 'buildActions', 1)
+      syncHeroSkills(member)
+      syncHeroStats(member)
+      this.queueSave()
+      return { success: true, message: `已${res.progress.cycle}转${res.title ? '·' + res.title : ''}，道果点+${res.daoFruitPoints}` }
+    },
+    trackSeason(track, amount = 1) {
+      this.season = addSeasonProgress(this.season, track, amount)
+    },
+    seasonClaimTask(taskId) {
+      const res = claimWeeklyTask(this.season, taskId)
+      this.season = res.state
+      this.queueSave()
+      return { success: res.ok, message: res.ok ? `天命印+${res.gain}` : res.reason }
+    },
+    seasonBuy(itemId) {
+      const res = buySeasonShop(this.season, itemId)
+      if (res.ok) {
+        this.season = res.state
+        const g = res.grant
+        if (g.comboPage) this.gainComboPages(this.comboState?.equipped?.[0] || 'frostfire', g.comboPage)
+        if (g.insightPage) this.insightPages = (this.insightPages || 0) + g.insightPage
+        if (g.reincarnationFruit) this.reincarnationFruit = (this.reincarnationFruit || 0) + g.reincarnationFruit
+        this.queueSave()
+        return { success: true, message: '兑换成功' }
+      }
+      this.season = res.state
+      return { success: false, message: res.reason }
+    },
+    seasonAdvanceWeek(weeklyOmens = []) {
+      this.season = advanceSeasonWeek(this.season, weeklyOmens)
+      this.queueSave()
+      return { success: true, message: `进入第${this.season.season}季第${this.season.week}周` }
+    },
+    seasonClaimMilestones(bestFloor) {
+      const res = claimTowerMilestones(this.season, bestFloor)
+      this.season = res.state
+      for (const m of res.grants) {
+        if (m.spiritStones) this.spiritStones = (this.spiritStones || 0) + m.spiritStones
+        if (m.phantomCrystals) this.phantomCrystals = (this.phantomCrystals || 0) + m.phantomCrystals
+        if (m.insightPage) this.insightPages = (this.insightPages || 0) + m.insightPage
+        if (m.omenMarks) this.season.omenMarks += m.omenMarks
+        if (m.comboPage) this.gainComboPages(this.comboState?.equipped?.[0] || 'frostfire', m.comboPage)
+        if (m.reincarnationFruit) this.reincarnationFruit = (this.reincarnationFruit || 0) + m.reincarnationFruit
+      }
+      this.queueSave()
+      return { success: true, message: `发放${res.grants.length}档里程碑奖励` }
+    },
+    // ===== 深度玩法 P0：阵势 / 战意 / 合击 =====
+    setFormation(id) {
+      if (id !== 'none' && !FORMATION_MAP[id]) return { success: false, message: '阵势不存在' }
+      const team = this.getTeamMembersDetail()
+      const maxRealm = Math.max(0, ...team.map(m => m.heroProgression?.unlockedRealm || 0))
+      if (id !== 'none' && FORMATION_MAP[id].unlockRealm > maxRealm) return { success: false, message: '境界不足，尚未解锁该阵势' }
+      this.formation = normalizeFormationState(this.formation)
+      this.formation.active = id
+      this.queueSave()
+      return { success: true, message: id === 'none' ? '已撤去阵势' : `已布下${FORMATION_MAP[id].name}` }
+    },
+    recordFormationBattle() {
+      this.formation = normalizeFormationState(this.formation)
+      const leveled = addFormationBattle(this.formation)
+      this.queueSave()
+      return leveled
+    },
+    setMemberIntent(memberId, intent) {
+      const member = this.sectMembers.find(m => m.id === memberId)
+      if (!member?.heroProgression) return { success: false, message: '角色不存在' }
+      member.heroProgression.intent = normalizeIntent(intent)
+      this.queueSave()
+      return { success: true, message: '战意已更新' }
+    },
+    saveIntentPreset(name, intent) {
+      const team = this.getTeamMembersDetail()
+      const maxRealm = Math.max(0, ...team.map(m => m.heroProgression?.unlockedRealm || 0))
+      const limit = getIntentPresetLimit(maxRealm)
+      if (limit <= 0) return { success: false, message: '出窍境解锁战意预设' }
+      if (!Array.isArray(this.intentPresets)) this.intentPresets = []
+      if (this.intentPresets.length >= limit) return { success: false, message: `预设已达上限（${limit} 套）` }
+      this.intentPresets.push({ name: String(name || `预设${this.intentPresets.length + 1}`).slice(0, 12), intent: normalizeIntent(intent) })
+      this.queueSave()
+      return { success: true, message: '预设已保存' }
+    },
+    applyIntentPreset(memberId, index) {
+      const preset = this.intentPresets?.[index]
+      if (!preset) return { success: false, message: '预设不存在' }
+      return this.setMemberIntent(memberId, preset.intent)
+    },
+    deleteIntentPreset(index) {
+      if (!Array.isArray(this.intentPresets) || !this.intentPresets[index]) return false
+      this.intentPresets.splice(index, 1)
+      this.queueSave()
+      return true
+    },
+    equipCombo(comboId) {
+      this.comboState = normalizeComboState(this.comboState)
+      if (!this.comboState.unlocked.includes(comboId)) return { success: false, message: '合击尚未解锁' }
+      const team = this.getTeamMembersDetail()
+      const cycle = Math.max(1, ...team.map(m => m.heroProgression?.cycle || 1))
+      const maxRealm = Math.max(0, ...team.map(m => m.heroProgression?.unlockedRealm || 0))
+      const slots = getComboSlotCount({ cycle, unlockedRealm: maxRealm })
+      const equipped = this.comboState.equipped
+      const index = equipped.indexOf(comboId)
+      if (index >= 0) { equipped.splice(index, 1); this.queueSave(); return { success: true, message: '已卸下合击' } }
+      if (equipped.length >= slots) return { success: false, message: `合击槽已满（${slots} 个）` }
+      equipped.push(comboId)
+      this.queueSave()
+      return { success: true, message: '已装配合击' }
+    },
+    gainComboPages(comboId, count = 1) {
+      this.comboState = normalizeComboState(this.comboState)
+      const unlocked = addComboPages(this.comboState, comboId, count)
+      this.queueSave()
+      return unlocked
+    },
+    // ===== 深度玩法 P1：天命 / 机缘 / 心魔塔 =====
+    rollOmensForRun(difficulty) {
+      this.omens = normalizeOmenState(this.omens)
+      const count = difficulty >= 5 ? 3 : difficulty >= 4 ? 2 : 1
+      this.omens.active = rollOmens(difficulty, count)
+      this.queueSave()
+      return this.omens.active
+    },
+    clearOmens() { this.omens = normalizeOmenState(this.omens); this.omens.active = []; this.queueSave() },
+    gainOmenMarks(n = 1) {
+      this.omens = normalizeOmenState(this.omens)
+      const room = Math.max(0, 60 - this.omens.weeklyMarks)
+      const gain = Math.min(room, Math.max(0, Math.floor(n)))
+      this.omens.marks += gain; this.omens.weeklyMarks += gain
+      this.queueSave(); return gain
+    },
+    getOmenReward() { return aggregateOmenReward(this.omens?.active || []) },
+    setEncounterStrategy(s) {
+      this.encounters = normalizeEncounterState(this.encounters)
+      if (['conservative', 'aggressive', 'random'].includes(s)) this.encounters.strategy = s
+      this.queueSave()
+    },
+    // 应用机缘结果到账号资源
+    applyEncounterGrants(grants = {}) {
+      if (grants.stone) this.spiritStones += Math.floor(grants.stone)
+      if (grants.exp) this.addCultivationToPool(Math.floor(grants.exp))
+      if (grants.crystal) this.phantomCrystals += Math.floor(grants.crystal)
+      if (grants.omenMark) this.gainOmenMarks(grants.omenMark)
+      if (grants.insightPage) this.insightPages = (this.insightPages || 0) + Math.floor(grants.insightPage)
+      if (grants.daoShadowTicket) this.daoShadowTickets = (this.daoShadowTickets || 0) + Math.floor(grants.daoShadowTicket)
+      if (grants.comboPage) { const ids = Object.keys(COMBO_MAP); this.gainComboPages(ids[Math.floor(Math.random() * ids.length)], grants.comboPage) }
+      if (grants.herb) { this.materials ||= []; for (let i = 0; i < grants.herb; i++) this.materials.push({ kind: 'herb', quality: 'common', source: 'encounter', id: `herb_${Date.now()}_${i}` }) }
+      if (grants.cost?.stone) this.spiritStones = Math.max(0, this.spiritStones - Math.floor(grants.cost.stone))
+      this.queueSave()
+    },
+    // 触发并自动结算一次机缘（托管）；map 为图序
+    runEncounter(map = 1) {
+      this.encounters = normalizeEncounterState(this.encounters)
+      const event = ENCOUNTERS[Math.floor(Math.random() * ENCOUNTERS.length)]
+      const team = this.getTeamMembersDetail()
+      const optIndex = autoChooseOption(event, this.encounters.strategy, team)
+      const result = resolveEncounter(event.id, optIndex, { map, members: team })
+      this.applyEncounterGrants(result.grants)
+      this.encounters.log.push({ name: event.name, option: event.options[optIndex]?.label, log: result.log, at: Date.now() })
+      this.encounters.log = this.encounters.log.slice(-50)
+      this.encounters.sinceLast = 0
+      this.queueSave()
+      return { event, optIndex, result }
+    },
+    startTowerRun() {
+      this.tower = normalizeTowerState(this.tower)
+      this.tower.blessings = []; this.tower.currentFloor = 1; this.tower.inRun = true
+      this.tower.weeklyEntries += 1
+      this.queueSave()
+      return this.tower
+    },
+    chooseTowerBlessing(id) {
+      this.tower = normalizeTowerState(this.tower)
+      if (!BLESSING_MAP[id]) return false
+      const existing = this.tower.blessings.find(b => b.id === id)
+      if (existing) existing.stacks += 1
+      else this.tower.blessings.push({ id, stacks: 1 })
+      this.queueSave(); return true
+    },
+    rollTowerBlessingChoices() { return rollBlessingChoices(this.tower.currentFloor) },
+    // 塔战斗胜利结算：首通奖励 + 推进层数
+    applyTowerWin() {
+      this.tower = normalizeTowerState(this.tower)
+      const floor = this.tower.currentFloor
+      const first = !this.tower.cleared.includes(floor)
+      let reward = {}
+      if (first) {
+        this.tower.cleared.push(floor)
+        reward = towerFirstClearReward(floor)
+        if (reward.insightPage) this.insightPages = (this.insightPages || 0) + reward.insightPage
+        if (reward.comboPage) { const ids = Object.keys(COMBO_MAP); this.gainComboPages(ids[Math.floor(Math.random() * ids.length)], reward.comboPage) }
+        if (reward.omenMark) this.gainOmenMarks(reward.omenMark)
+        if (reward.stone) this.spiritStones += reward.stone
+      }
+      this.tower.highestFloor = Math.max(this.tower.highestFloor, floor)
+      // P3：赛季周常（心魔塔层数）+ 里程碑按最佳层数发放
+      this.season = addSeasonProgress(this.season, 'towerFloors', 1)
+      const ms = claimTowerMilestones(this.season, this.tower.highestFloor)
+      this.season = ms.state
+      for (const m of ms.grants) {
+        if (m.spiritStones) this.spiritStones = (this.spiritStones || 0) + m.spiritStones
+        if (m.phantomCrystals) this.phantomCrystals = (this.phantomCrystals || 0) + m.phantomCrystals
+        if (m.insightPage) this.insightPages = (this.insightPages || 0) + m.insightPage
+        if (m.omenMarks) this.season.omenMarks += m.omenMarks
+        if (m.comboPage) this.gainComboPages(Object.keys(COMBO_MAP)[0], m.comboPage)
+        if (m.reincarnationFruit) this.reincarnationFruit = (this.reincarnationFruit || 0) + m.reincarnationFruit
+      }
+      if (floor >= TOWER_MAX_FLOOR) this.tower.inRun = false
+      else this.tower.currentFloor = floor + 1
+      this.queueSave()
+      return { first, reward, floor, nextFloor: this.tower.currentFloor, finished: floor >= TOWER_MAX_FLOOR }
+    },
+    abandonTower() { this.tower = normalizeTowerState(this.tower); this.tower.inRun = false; this.queueSave() },
     // 切换暗黑模式
     toggle() {
       this.isDarkMode = !this.isDarkMode
@@ -2130,6 +2436,15 @@ export const usePlayerStore = defineStore('player', {
         }
       }
       return true
+    },
+    // M2-P0：技能绑定——装备辅助纹只作用于被绑定技能；绑定免费、随时可换。
+    // skillId 须为穿戴者技能表中的主动技能（战斗聚合时校验，不符自动失效）；传 null 解绑。
+    bindEquipmentSkill(equipmentId, skillId) {
+      const eq = this._findEquipmentById(equipmentId)
+      if (!eq) return { success: false, message: '装备不存在' }
+      eq.boundSkillId = skillId || null
+      this.queueSave()
+      return { success: true, message: skillId ? '已绑定技能' : '已解除绑定' }
     },
     // 镶嵌灵纹到装备指定槽位
     socketRune(equipmentId, slotIdx, runeUid) {

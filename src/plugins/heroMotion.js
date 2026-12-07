@@ -7,9 +7,12 @@ export function getHeroMotionProfile(src) {
   const match = /^(.*\/heroes\/s1\/([a-z-]+)\/1-(arena|portrait))\.webp(?:\?.*)?$/.exec(src || '')
   if (!match) return null
   const [, base, heroId, variant] = match
-  // 申昭雪用分层旋转待机；其余四位主角沿用 6×4 待机序列帧，保证五人都有动态待机。
-  if (heroId === 'shen-zhaoxue') return { src: `${base}-layers.webp`, layers: shenLayers[variant], mode: 'layers' }
-  return { src: `${base}${IDLE_ATLAS[variant]}`, mode: 'sheet', columns: 6, rows: 4, frames: 24 }
+  if (variant === 'portrait') {
+    // 立绘 = AI 视频烘焙 48 帧（6×8），约 104ms/帧 ≈5s 舒缓循环；真实飘动已含在帧内，不再叠加程序化风场。
+    return { src: `${base}-idle-v8.webp`, mode: 'sheet', columns: 6, rows: 8, frames: 48, frameMs: 104, baked: true }
+  }
+  // arena = 战斗准备待机：小尺寸 24 帧（6×4）AI 视频烘焙，约 120ms/帧；真实微动已含在帧内，不叠加程序化风场。
+  return { src: `${base}-idle-v7.webp`, mode: 'sheet', columns: 6, rows: 4, frames: 24, frameMs: 120, baked: true }
 }
 
 // Attachment points in the original art. Angles are in radians; no layer scales.

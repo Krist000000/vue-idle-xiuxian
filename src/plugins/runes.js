@@ -40,14 +40,14 @@ export function getSocketsByRarity(rarity) {
   return SOCKETS_BY_RARITY[rarity] || 0
 }
 
-// 计算一件装备的相邻同元素共鸣列表
+// 计算一件装备的相邻同元素共鸣列表（仅属性灵纹参与；M2 辅助纹 kind==='support' 不触发共鸣）
 export function getRuneSynergy(eq) {
   const list = []
   const rs = eq.runes || []
   for (let i = 0; i < rs.length - 1; i++) {
     const a = rs[i]
     const b = rs[i + 1]
-    if (a && b && a.element === b.element) {
+    if (a && b && a.kind !== 'support' && b.kind !== 'support' && a.element === b.element) {
       const s = SYNERGY_BONUS[a.element]
       if (s) list.push({ ...s, element: a.element, pair: [i, i + 1] })
     }
@@ -56,9 +56,10 @@ export function getRuneSynergy(eq) {
 }
 
 // 汇总一件装备的灵纹词缀 + 共鸣加成（供 getEffectiveStats 应用 / 评分计入）
+// M2：辅助纹（kind==='support'）改技能行为、不产属性，不计入词缀与评分
 export function getRuneStats(eq) {
   const stats = []
-  ;(eq.runes || []).forEach(r => { if (r) stats.push({ stat: r.stat, value: r.value, valueType: r.valueType }) })
+  ;(eq.runes || []).forEach(r => { if (r && r.kind !== 'support') stats.push({ stat: r.stat, value: r.value, valueType: r.valueType }) })
   getRuneSynergy(eq).forEach(s => stats.push({ stat: s.stat, value: s.value * (eq.effectiveRuneScale ?? 1), valueType: s.valueType }))
   return stats
 }

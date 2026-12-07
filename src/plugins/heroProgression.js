@@ -1,6 +1,8 @@
 import { getEffectiveHeroEquipment } from './buildSystem.js'
 import { getHeroGearEffects } from './heroGear.js'
 import { advancedSkills, advancedEffectText } from './heroAdvancedSkills.js'
+import { aggregateSupports } from './supportRunes.js'
+import { SIGILS_EXT, BRANCH_NAMES, INSIGHT_MAP, TALENT2 } from './buildDepth.js'
 
 // 五主角的修炼轴独立于旧角色等级和账号境界。
 export const HERO_REALMS = [
@@ -66,11 +68,11 @@ const EARLY_SPIRIT_COSTS = {
 }
 
 export const natalBranches = {
-  'shen-zhaoxue': ['并霜', '归锋'],
-  'zhu-hongling': ['长明', '双芯'],
-  'wen-qingheng': ['深诊', '回露'],
-  'pei-zhenyue': ['厚垒', '护众'],
-  'xie-guanxing': ['守枢', '借法']
+  'shen-zhaoxue': ['并霜', '归锋', '藏剑'],
+  'zhu-hongling': ['长明', '双芯', '传灯'],
+  'wen-qingheng': ['深诊', '回露', '以身入药'],
+  'pei-zhenyue': ['厚垒', '护众', '山不过来'],
+  'xie-guanxing': ['守枢', '借法', '斗转星移']
 }
 
 const earlyPassives = {
@@ -89,6 +91,15 @@ const earlyDescriptions = [
   ['架阵，下一次队友主动命中后协击，造成 118% 攻击伤害。', '削弱敌人下一击：普通敌人 28%，首领 18%。', '让队友上次使用的主动技能冷却提前一轮。', '首个落枢多保留一轮。', '落枢连续由不同队友触发时缩短其冷却。', '封步对首领额外降低 5% 攻击。', '封步生效时延长已部署的落枢。', '定衡优先选择本战尚未受定衡影响的队友。', '落枢未触发到期时，其冷却提前一轮。']
 ]
 
+function normalizeInsights(value) {
+  const out = {}
+  if (!value || typeof value !== 'object') return out
+  for (const [skillName, line] of Object.entries(value)) {
+    if (INSIGHT_MAP[skillName] && ['a', 'b'].includes(line)) out[skillName] = line
+  }
+  return out
+}
+
 export function getHeroCombatLoadout(member) {
   if (!member.heroProgression) return null
   const skills = new Map(member.skills.map(skill => [skill.id, skill]))
@@ -100,6 +111,15 @@ export function getHeroCombatLoadout(member) {
     gear: getHeroGearEffects(member.templateId, pieces),
     sigils: member.heroProgression.sigils || [],
     talent: member.heroProgression.talent,
+    intent: member.heroProgression.intent || null,
+    // P2：参悟/第二天赋/终结被动（二转且已选分支）
+    insights: member.heroProgression.insights || {},
+    talent2: member.heroProgression.talent2 || null,
+    branchName: BRANCH_NAMES[member.templateId]?.[['left', 'right', 'third'].indexOf(member.heroProgression.natalBranch)] || null,
+    finisher: (member.heroProgression.cycle >= 2 && member.heroProgression.natalBranch)
+      ? (BRANCH_NAMES[member.templateId]?.[['left', 'right', 'third'].indexOf(member.heroProgression.natalBranch)] || null) : null,
+    // M2-P0：按技能聚合的辅助灵纹（绑定＋适用＋上限＋亲和在聚合内完成）
+    supports: aggregateSupports(member, pieces),
     actives: (member.equippedSkills || []).map(id => skills.get(id)).filter(skill => skill?.type === 'active'),
     passives: (member.equippedPassives || []).map(id => skills.get(id)).filter(skill => skill?.type === 'passive').map(skill => skill.name)
   }
@@ -182,10 +202,13 @@ export function normalizeHeroProgression(progress) {
     level,
     unlockedRealm: Math.floor((level - 1) / LEVELS_PER_REALM),
     experience: Math.min(getHeroLevelExperience(level), Math.max(0, Math.floor(Number(progress?.experience) || 0))),
-    cycle: progress?.cycle === 2 ? 2 : 1,
-    natalBranch: ['left', 'right'].includes(progress?.natalBranch) ? progress.natalBranch : null,
+    cycle: Math.max(1, Math.min(9, Math.floor(Number(progress?.cycle) || 1))),
+    natalBranch: ['left', 'right', 'third'].includes(progress?.natalBranch) ? progress.natalBranch : null,
     sigils: normalizeHeroSigils(progress?.sigils, level, progress?.cycle),
     talent: level >= 25 && ['origin', 'mastery'].includes(progress?.talent) ? progress.talent : null,
+    // P2：45级第二天赋（恒/疾）+ 技能参悟（每技能甲/乙线）
+    talent2: level >= 45 && ['heng', 'ji'].includes(progress?.talent2) ? progress.talent2 : null,
+    insights: normalizeInsights(progress?.insights),
     highestSkinRealm: progress?.cycle === 2 ? HERO_REALMS.length - 1 : Math.floor((level - 1) / LEVELS_PER_REALM)
   }
 }
@@ -194,11 +217,23 @@ export const heroSigils = {
   tempo: { name: '息轮', description: '每场首次主动技能冷却缩短一轮。' },
   force: { name: '穿云', description: '主动直击伤害提高 8%。' },
   aid: { name: '承露', description: '职业治疗和护盾额度提高 8%。' },
-  opening: { name: '先机', description: '每场开战自身获得 5% 最大气血护盾。' }
+  opening: { name: '先机', description: '每场开战自身获得 5% 最大气血护盾。' },
+  borrow: { name: '借势', description: '合击触发后自身冷却减一，每轮一次。' },
+  ember: { name: '余烬', description: '灼烧自然结束时追加一跳 12% 攻击，每轮一次。' },
+  coldedge: { name: '寒锋', description: '对防御被削弱目标直击加 10%。' },
+  rockheart: { name: '磐心', description: '自身护盾被击破时获得 15% 气血护盾，每场一次。' },
+  comrade: { name: '同袍', description: '对队友的治疗与护盾加 6%，对自身降 3%。' },
+  startrack: { name: '星轨', description: '星标记与协击阵同时存在时协击伤害加 20%。' },
+  bloodthirst: { name: '渴血', description: '直击吸血 5%。' },
+  return: { name: '归元', description: '普攻回灵由 8 点提高至 16 点。' }
 }
 
 export function getHeroSigilSlots(progress) {
-  return progress.cycle === 2 ? 3 : Number(progress.level >= 19) + Number(progress.level >= 31)
+  const cycle = progress.cycle || 1
+  if (cycle >= 4) return 5
+  if (cycle === 3) return 4
+  if (cycle === 2) return 3
+  return Number(progress.level >= 19) + Number(progress.level >= 31)
 }
 
 export function normalizeHeroSigils(sigils, level, cycle) {

@@ -1902,6 +1902,8 @@ defineOptions({ name: 'Inventory' })
     const all = playerStore.runes || []
     const aggMap = {}
     for (const r of all) {
+      // 辅助纹（M2-P0）只作用于主角绑定技能，玩家自身装备不可镶嵌
+      if (r.kind === 'support') continue
       const rid = r.id || r.name
       if (!aggMap[rid]) {
         aggMap[rid] = { ...r, count: 0, _uids: [] }

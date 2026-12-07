@@ -62,12 +62,13 @@ export function makeBattleBeats(events) {
 
 export function getBattleTiming(quality, tier, count, reduced = false, finished = false, featured = false) {
   const boss = tier === 'boss'
-  const regularBudget = { low: 650, medium: boss ? 1750 : 1550, high: boss ? 2550 : 1780 }[quality] || 1550
+  // ultra 在 high 基础上略放宽预算，让极致档的慢镜头特写有足够时间
+  const regularBudget = { low: 650, medium: boss ? 1750 : 1550, high: boss ? 2550 : 1780, ultra: boss ? 2850 : 1980 }[quality] || 1550
   const budget = finished ? Math.min(regularBudget, boss ? 1450 : 700) : regularBudget
-  const normalStep = { low: 155, medium: 295, high: 400 }[quality] || 295
+  const normalStep = { low: 155, medium: 295, high: 400, ultra: 430 }[quality] || 295
   const desired = quality === 'low' ? normalStep : normalStep + (boss ? 70 : tier === 'elite' ? 30 : 0)
   const featuredStep = featured && !reduced && quality !== 'low'
-    ? Math.min(quality === 'high' ? 1020 : 930, Math.floor(budget * .78)) : 0
+    ? Math.min(quality === 'high' ? 1020 : quality === 'ultra' ? 1180 : 930, Math.floor(budget * .78)) : 0
   const step = Math.max(1, Math.min(reduced ? 180 : desired, Math.floor((budget - featuredStep) / Math.max(1, count - Number(Boolean(featuredStep))))))
   const windup = reduced || quality === 'low' ? 0 : Math.min(145, Math.floor(step * .33))
   return { step: motionDuration(step), featuredStep: motionDuration(featuredStep), windup: motionDuration(windup) }

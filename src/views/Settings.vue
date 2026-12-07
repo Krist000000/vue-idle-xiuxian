@@ -116,10 +116,15 @@
           </p>
         </div>
 
-        <!-- 特效档位：高/中/低三档，控制战斗与仪表盘的 CSS 动画强度 -->
+        <!-- 特效档位：极致/高/中/低四档，控制战斗与仪表盘的动画强度 -->
         <div class="setting-row">
           <label class="setting-label">特效档位</label>
           <div class="setting-input-group fx-quality-group">
+            <button
+              class="btn"
+              :class="playerStore.fxQuality === 'ultra' ? 'btn-success' : 'btn-outline'"
+              @click="setFxQuality('ultra')"
+            >极致（全开）</button>
             <button
               class="btn"
               :class="playerStore.fxQuality === 'high' ? 'btn-success' : 'btn-outline'"
@@ -137,7 +142,7 @@
             >低（省电）</button>
           </div>
           <p class="setting-hint">
-            挂机时大量 CSS 动画持续运行会触发 GPU 合成，是移动端卡顿/发热的主因。高档开启全部粒子与光晕特效；中档降频状态脉冲并保留装饰粒子；低档关闭所有装饰性动画，仅保留状态边框与数值飘字，最大程度省电降温。移动端默认中档，桌面默认高档。
+            挂机时大量 CSS 动画持续运行会触发 GPU 合成，是移动端卡顿/发热的主因。极致档在高档基础上追加体积光、灵阵动画、慢镜头特写与全屏光效，仅建议桌面端手动开启；高档开启全部粒子与光晕特效；中档降频状态脉冲并保留装饰粒子；低档关闭所有装饰性动画，仅保留状态边框与数值飘字，最大程度省电降温。移动端默认中档，桌面默认高档。
           </p>
         </div>
 
@@ -820,7 +825,7 @@
     playerStore.saveData()
   }
 
-  // 特效档位切换：high(全特效)/medium(降频平衡)/low(关闭装饰动画)
+  // 特效档位切换：ultra(极致)/high(全特效)/medium(降频平衡)/low(关闭装饰动画)
   const setFxQuality = (quality) => {
     playerStore.fxQuality = quality
     localStorage.setItem('fxQuality', quality)

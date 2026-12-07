@@ -4,17 +4,16 @@
   <div
     class="td-arena"
     ref="arena"
-    :class="{ 'is-boss': encounter.enemy?.tier === 'boss', 'is-finished': encounter.inProgress === false, 'has-pack': enemyActors.length > 1 }"
+    :class="{ 'is-boss': encounter.enemy?.tier === 'boss', 'is-finished': encounter.inProgress === false, 'has-pack': enemyActors.length > 1, 'has-breath': breathOn, 'has-outline': outlineOn }"
     :style="{ '--enemy-accent': enemyAccent }"
   >
-    <!-- 远景：水墨山影 + 雾气 -->
-    <div class="td-sky" aria-hidden="true"></div>
-    <div class="td-mist m1" aria-hidden="true"></div>
-    <div class="td-mist m2" aria-hidden="true"></div>
-
-    <!-- 地面：椭圆演武台 + 中轴 -->
-    <div class="td-ground" aria-hidden="true"></div>
-    <div class="td-axis" aria-hidden="true"><span>战</span></div>
+    <!-- 场景层：水墨远山 + 体积光 + 石台阵纹 + 灵尘（纯代码绘制，按画质分档） -->
+    <BattleScene
+      :quality="quality"
+      :boss="encounter.enemy?.tier === 'boss'"
+      :accent="enemyAccent"
+      :ignite-key="sceneKey"
+    />
     <div class="formation-label" aria-hidden="true">
       <span class="formation-seal">陣</span>
       <span class="formation-heading">
@@ -27,11 +26,6 @@
       <path v-if="enemyActors.length > 1" class="enemy-formation-line" d="M 64 65 L 82 48 L 85 81 Z" />
     </svg>
 
-    <!-- 浮尘 -->
-    <div class="td-dust" aria-hidden="true">
-      <span v-for="n in 7" :key="n" :style="{ '--i': n }"></span>
-    </div>
-
     <!-- 我方三角阵型 -->
     <div
       v-for="(m, mi) in encounter.players"
@@ -39,12 +33,13 @@
       class="td-unit member"
       :data-battle-actor="m.memberId"
       :class="[unitPos(mi, encounter.players.length), unitState(m)]"
-      :style="unitPosition(mi, encounter.players.length)"
+      :style="memberStyle(mi, encounter.players.length)"
     >
       <div class="unit-scale">
         <div class="unit-inner">
           <div class="ally-nameplate">
             <span class="unit-name" :title="m.name">{{ m.name }}</span>
+            <span class="unit-hpbar"><i :style="{ transform: `scaleX(${hpPct(m) / 100})` }"></i></span>
             <span class="unit-hp">{{ formatNumber(Math.round(displayHp(m))) }}/{{ formatNumber(maxHp(m)) }}</span>
             <BattleResourceBars :actor-name="m.name" :max-hp="maxHp(m)" :resources="fx.resources?.[m.memberId]" />
             <span v-if="statusesOf(m).length" class="ally-status">
@@ -53,6 +48,10 @@
           </div>
 
            <div class="unit-art" :class="{ 'has-hero-motion': motionReady[m.memberId] === allySprites[m.memberId] }">
+            <template v-if="ghostOn(m)">
+              <img class="unit-ghost g2" :src="allySprites[m.memberId]" alt="" aria-hidden="true" />
+              <img class="unit-ghost g1" :src="allySprites[m.memberId]" alt="" aria-hidden="true" />
+            </template>
             <img
               v-if="allySprites[m.memberId] && !failed[allySprites[m.memberId]]"
               :key="allySprites[m.memberId]"
@@ -71,15 +70,26 @@
                :paused="motionPaused || displayHp(m) <= 0" :phase-offset="mi * 1.4" bottom
                :action="swordAction(m)"
                @ready="motionReady[m.memberId] = $event ? allySprites[m.memberId] : null" />
+            <BattleStatusFx v-if="statusFxOn" :statuses="statusKeys(m)" :quality="quality" />
             <div class="unit-hitflash"></div>
             <div v-if="fx.comboShadows.includes(m.memberId)" class="unit-combo-ghost" aria-hidden="true"></div>
           </div>
 
           <div class="unit-shadow" aria-hidden="true"></div>
+          <div v-if="auraOn" class="unit-aura-slot">
+            <BattleUnitAura
+              tone="ally"
+              :charging="isAttacking(m.memberId)"
+              :hurt="isHurt('member-' + m.memberId)"
+              :anim="ultra && !reducedMotion"
+              :dead="displayHp(m) <= 0"
+            />
+          </div>
           <div class="unit-ring">
             <BattleGroundRing
               :pct="hpPct(m)"
               :stroke="3.4"
+              :flow="flowOn"
             />
           </div>
 
@@ -88,18 +98,24 @@
     </div>
 
     <!-- 敌方巨影 -->
-    <div v-for="actor in enemyActors" :key="actor.id" class="td-unit enemy" :data-battle-actor="actor.id"
-      :class="[enemyState(actor), actor.entity.packRole, { 'is-boss': actor.entity.tier === 'boss' }]">
+    <div v-for="(actor, ai) in enemyActors" :key="actor.id" class="td-unit enemy" :data-battle-actor="actor.id"
+      :class="[enemyState(actor), actor.entity.packRole, { 'is-boss': actor.entity.tier === 'boss' }]"
+      :style="enemyStyle(ai)">
       <div class="unit-scale">
         <div class="unit-inner">
           <div class="unit-nameplate enemy-plate">
             <span class="enemy-tier" :class="'tier-' + actor.entity.tier">{{ actor.entity.tier === 'elite' ? '精英' : packLabels[actor.entity.packRole] || tierText }}</span>
             <span class="unit-name" :title="actor.entity.name">{{ actor.entity.name }}</span>
+            <span class="unit-hpbar enemy"><i :style="{ transform: `scaleX(${Math.max(0, Math.min(1, (actor.pct || 0) / 100))})` }"></i></span>
             <span class="unit-hp">{{ formatNumber(Math.round(actor.hp)) }}/{{ formatNumber(actor.max) }}</span>
             <BattleResourceBars :actor-name="actor.entity.name" :max-hp="actor.max" :resources="fx.resources?.[actor.id]" />
           </div>
 
           <div class="unit-art enemy-art">
+            <template v-if="ghostOnEnemy(actor)">
+              <img class="unit-ghost g2" :src="enemyCutouts[actor.id]" alt="" aria-hidden="true" />
+              <img class="unit-ghost g1" :src="enemyCutouts[actor.id]" alt="" aria-hidden="true" />
+            </template>
             <img
               v-if="enemyCutouts[actor.id] && !failed[enemyCutouts[actor.id]]"
               :key="enemyCutouts[actor.id]"
@@ -113,6 +129,7 @@
               <img v-if="isImage(actor.avatar)" :src="actor.avatar" :alt="actor.entity.name" decoding="async" />
               <span v-else class="enemy-emoji">{{ actor.entity.name[0] }}</span>
             </div>
+            <BattleStatusFx v-if="statusFxOn" :statuses="statusKeysOfEnemy(actor)" :quality="quality" />
             <div class="unit-hitflash"></div>
             <div v-if="fx.comboShadows.includes(actor.id)" class="unit-combo-ghost" aria-hidden="true"></div>
             <div v-if="statusList(actor.id).length" class="unit-status enemy-status">
@@ -121,11 +138,22 @@
           </div>
 
           <div class="unit-shadow" aria-hidden="true"></div>
+          <div v-if="auraOn" class="unit-aura-slot">
+            <BattleUnitAura
+              :tone="actor.entity.tier === 'boss' ? 'boss' : 'enemy'"
+              :accent="enemyAccent"
+              :charging="isAttacking(actor.id)"
+              :hurt="isHurt(actor.id)"
+              :anim="ultra && !reducedMotion"
+              :dead="actor.hp <= 0"
+            />
+          </div>
           <div class="unit-ring">
             <BattleGroundRing
               :pct="actor.pct"
               :stroke="4"
               :tier="actor.entity.tier || 'normal'"
+              :flow="flowOn"
             />
           </div>
 
@@ -139,14 +167,18 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import BattleGroundRing from './BattleGroundRing.vue'
+import BattleScene from './BattleScene.vue'
+import BattleStatusFx from './BattleStatusFx.vue'
+import BattleUnitAura from './BattleUnitAura.vue'
 import BattleResourceBars from './BattleResourceBars.vue'
 import HeroMotionLayer from './HeroMotionLayer.vue'
 import { getHeroMotionProfile } from '../plugins/heroMotion.js'
 import { measureMeleeStop, meleeKeyframes } from '../plugins/meleeMotion.js'
 import { isSwordMotionArt, swordAtlas } from '../plugins/swordMotion.js'
 import { formatNumber } from '../utils/formatNumber.js'
+import { atLeast } from '../effects/quality.js'
 import cutouts from '../data/battle-cutouts.json'
 
 const props = defineProps({
@@ -165,10 +197,58 @@ const props = defineProps({
 const failed = reactive({})
 const motionReady = reactive({})
 const arena = ref(null)
+// 场景法阵点亮：换一场战斗（或换敌人）重播一次
+const sceneKey = computed(() => {
+  const enemy = props.encounter?.enemy
+  return [enemy?.id ?? '', enemy?.name ?? '', props.encounter?.zoneName ?? '', props.encounter?.players?.length ?? 0].join('|')
+})
 const packLabels = { front: '前卫', flank: '侧袭', rear: '后阵' }
+
+// ===== 画质分档：单位层能力开关 =====
+const reducedMotion = typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+const ultra = computed(() => props.quality === 'ultra')
+const auraOn = computed(() => atLeast(props.quality, 'high'))
+const statusFxOn = computed(() => atLeast(props.quality, 'high'))
+const outlineOn = computed(() => atLeast(props.quality, 'high'))
+const flowOn = computed(() => atLeast(props.quality, 'high') && !reducedMotion)
+const breathOn = computed(() => atLeast(props.quality, 'medium') && !reducedMotion)
+
+function isAttacking(id) {
+  return props.fx?.activeAttacker === id || (props.frame?.phase === 'windup' && props.frame?.beat?.attackerId === id)
+}
+
+function isHurt(key) {
+  return props.fx?.activeDefender === key
+}
+
+// 受击三档：轻 / 重 / 暴击（暴击由当前 beat 判定，不必改上游）
+function hurtLevelOf(key) {
+  if (props.fx?.activeDefender !== key) return ''
+  if (props.frame?.beat?.isCrit) return 'crit'
+  return props.fx?.hurtLevel || 'mild'
+}
+
+function statusKeys(m) {
+  return statusesOf(m).map(s => s.key)
+}
+
+function statusKeysOfEnemy(actor) {
+  return statusList(actor.id).map(s => s.key)
+}
+
+// 攻击残影：仅极致档，且立绘没有动作层（否则静态残影会与动作帧对不上）
+function ghostOn(m) {
+  return ultra.value && !reducedMotion && isAttacking(m.memberId) && !!allySprites.value[m.memberId] && !failed[allySprites.value[m.memberId]] && !canAnimate(m)
+}
+
+function ghostOnEnemy(actor) {
+  const src = enemyCutouts.value[actor.id]
+  return ultra.value && !reducedMotion && isAttacking(actor.id) && !!src && !failed[src]
+}
+
 const meleeFrame = computed(() => {
   const frame = props.frame
-  return frame?.melee && frame.phase !== 'rest' && !props.motionPaused && props.quality !== 'low' ? frame : null
+  return frame?.melee && frame.phase !== 'rest' && !props.motionPaused && atLeast(props.quality, 'medium') ? frame : null
 })
 
 watch([arena, () => meleeFrame.value?.key], ([stage, key], _, cleanup) => {
@@ -224,6 +304,14 @@ function unitPosition(index, count) {
   } : undefined
 }
 
+function memberStyle(index, count) {
+  return { ...unitPosition(index, count), '--breath-delay': `${(index * -1.3).toFixed(1)}s` }
+}
+
+function enemyStyle(index) {
+  return { '--breath-delay': `${(index * -1.7 - 0.6).toFixed(1)}s` }
+}
+
 function displayHp(m) {
   const v = props.fx?.hp?.members?.[m.memberId]
   return v !== undefined && v !== null ? v : m.currentHealth
@@ -259,7 +347,7 @@ function canAnimate(member) {
   const id = member.memberId
   const src = allySprites.value[id]
   // Keep Shen's action sprites ready even when idle motion is turned off.
-  return props.quality !== 'low' && (props.dynamicPortrait || isSwordMotionArt(src)) && motionProfiles.value[id] &&
+  return atLeast(props.quality, 'medium') && (props.dynamicPortrait || isSwordMotionArt(src)) && motionProfiles.value[id] &&
     !failed[src]
 }
 
@@ -294,7 +382,8 @@ function unitState(m) {
   if (meleeFrame.value?.beat.attackerId === m.memberId) st.push('is-melee')
   if (props.fx?.activeAttacker === m.memberId) st.push('attacking')
   if (props.fx?.dodgeTarget === m.memberId) st.push('evading')
-  if (props.fx?.activeDefender === 'member-' + m.memberId) st.push('hurt', 'hurt-' + (props.fx?.hurtLevel || 'mild'))
+  const level = hurtLevelOf('member-' + m.memberId)
+  if (level) st.push('hurt', 'hurt-' + level)
   if (displayHp(m) <= 0) st.push('is-dead')
   return st
 }
@@ -303,10 +392,134 @@ function enemyState(actor) {
   const st = []
   if (props.fx?.activeAttacker === actor.id) st.push('attacking')
   if (props.fx?.dodgeTarget === actor.id) st.push('evading')
-  if (props.fx?.activeDefender === actor.id) st.push('hurt', 'hurt-' + (props.fx?.hurtLevel || 'mild'))
+  const level = hurtLevelOf(actor.id)
+  if (level) st.push('hurt', 'hurt-' + level)
   if (actor.hp <= 0) st.push('is-dead')
   return st
 }
+
+// ===== 单位级开源特效：死亡 / 入场 / 首领灵气（pixelfx，直连子模块动态 import）=====
+// 仅在高档及以上、非减弱动画、页面可见时触发；死亡/入场为一次性演出，首领灵气为极致档常驻循环。
+const fxOn = computed(() => atLeast(props.quality, 'high') && !reducedMotion)
+function escapeId(id) {
+  return typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(id) : String(id).replace(/["\\]/g, '\\$&')
+}
+function unitArtEl(id) {
+  return arena.value?.querySelector(`[data-battle-actor="${escapeId(id)}"] .unit-art`) || null
+}
+function artHeight(el) {
+  return el?.getBoundingClientRect().height || 90
+}
+
+// —— 死亡：怪物魂魄升天/爆裂，我方倒下魂魄离体 ——
+const lastEnemyHp = new Map()
+const lastMemberHp = new Map()
+function onEnemyDeath(actor) {
+  if (!fxOn.value || document.hidden) return
+  const el = unitArtEl(actor.id)
+  if (!el) return
+  const tier = actor.entity?.tier
+  import('../effects/unitFx.js').then(({ playUnitFx, pickDeathFx, deathColor }) => {
+    const h = artHeight(el)
+    playUnitFx(arena.value, el, pickDeathFx(tier), {
+      color: deathColor(tier),
+      fitHeight: tier === 'boss' ? Math.round(h * 1.5) : tier === 'elite' ? Math.round(h * 1.3) : Math.round(h * 1.25),
+      yFrac: tier === 'normal' || !tier ? 0.45 : 0.5,
+    })
+  }).catch(() => {})
+}
+function onMemberDown(m) {
+  if (!fxOn.value || document.hidden) return
+  const el = unitArtEl(m.memberId)
+  if (!el) return
+  import('../effects/unitFx.js').then(({ playUnitFx }) => {
+    playUnitFx(arena.value, el, 'spawn/soul-rise', { color: '#9FB6C4', fitHeight: Math.round(artHeight(el) * 1.2), yFrac: 0.45 })
+  }).catch(() => {})
+}
+watch(() => props.enemyActors.map(a => [a.id, a.hp]), rows => {
+  for (const [id, hp] of rows) {
+    const prev = lastEnemyHp.get(id)
+    lastEnemyHp.set(id, hp)
+    if (prev !== undefined && prev > 0 && hp <= 0) {
+      const actor = props.enemyActors.find(a => a.id === id)
+      if (actor) onEnemyDeath(actor)
+    }
+  }
+})
+watch(() => props.encounter?.players.map(m => [m.memberId, displayHp(m)]) || [], rows => {
+  for (const [id, hp] of rows) {
+    const prev = lastMemberHp.get(id)
+    lastMemberHp.set(id, hp)
+    if (prev !== undefined && prev > 0 && hp <= 0) {
+      const m = props.encounter.players.find(x => x.memberId === id)
+      if (m) onMemberDown(m)
+    }
+  }
+})
+
+// —— 入场：换一场战斗时敌方自阵中升起（错峰，避免齐刷刷）——
+let entranceTimers = []
+function clearEntrance() {
+  while (entranceTimers.length) clearTimeout(entranceTimers.pop())
+}
+function playEntrance() {
+  clearEntrance()
+  if (!fxOn.value || document.hidden) return
+  const actors = props.enemyActors
+  if (!actors?.length) return
+  import('../effects/unitFx.js').then(({ playUnitFx, ENTRANCE_FX }) => {
+    actors.forEach((actor, i) => {
+      entranceTimers.push(setTimeout(() => {
+        if (!fxOn.value || document.hidden || actor.hp <= 0) return
+        const el = unitArtEl(actor.id)
+        if (!el) return
+        playUnitFx(arena.value, el, ENTRANCE_FX, {
+          color: props.enemyAccent, fitHeight: Math.round(artHeight(el) * 1.15), yFrac: 0.92,
+        })
+      }, 120 + i * 160))
+    })
+  }).catch(() => {})
+}
+watch(sceneKey, () => {
+  lastEnemyHp.clear()
+  nextTick(playEntrance)
+})
+onMounted(() => nextTick(playEntrance))
+
+// —— 首领灵气：极致档常驻循环法阵/魂绕，强化首领压迫感 ——
+let bossAura = null
+function stopBossAura() {
+  try { bossAura?.handle?.stop?.() } catch (_) {}
+  try { bossAura?.canvas?.remove() } catch (_) {}
+  bossAura = null
+}
+const bossActor = computed(() => props.enemyActors.find(a => a.entity?.tier === 'boss') || null)
+watch([ultra, () => bossActor.value?.id, () => (bossActor.value?.hp ?? 0) > 0, () => props.enemyAccent], async () => {
+  stopBossAura()
+  const boss = bossActor.value
+  if (!ultra.value || reducedMotion || document.hidden || !boss || boss.hp <= 0) return
+  await nextTick()
+  const el = unitArtEl(boss.id)
+  if (!el || !arena.value) return
+  try {
+    const { playPixelFx } = await import('../effects/pixelfx.js')
+    const { buildPalette } = await import('../effects/skillFx.js')
+    if (!ultra.value || bossActor.value?.id !== boss.id) return
+    const canvas = document.createElement('canvas')
+    canvas.className = 'boss-aura-canvas'
+    el.appendChild(canvas)
+    const handle = await playPixelFx(canvas, 'shadow/soul-drain', {
+      fitHeight: Math.round(artHeight(el) * 0.9), x: '50%', y: '55%',
+      palette: buildPalette(props.enemyAccent),
+    })
+    bossAura = { handle, canvas }
+  } catch (_) { stopBossAura() }
+})
+
+onBeforeUnmount(() => {
+  clearEntrance()
+  stopBossAura()
+})
 </script>
 
 <style scoped>
@@ -369,113 +582,6 @@ function enemyState(actor) {
   stroke-width: 1px;
   stroke-dasharray: 3 5;
   vector-effect: non-scaling-stroke;
-}
-
-/* 远山：静态多层径向渐变，绘制一次，不参与动画 */
-.td-sky {
-  position: absolute;
-  inset: 0;
-  background:
-    radial-gradient(42% 30% at 10% 32%, rgba(126, 148, 158, 0.16), transparent 72%),
-    radial-gradient(36% 26% at 84% 26%, rgba(126, 148, 158, 0.13), transparent 72%),
-    radial-gradient(30% 22% at 62% 18%, rgba(126, 148, 158, 0.08), transparent 72%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.02), transparent 40%);
-  filter: blur(2px);
-  opacity: 0.9;
-  pointer-events: none;
-}
-
-.td-mist {
-  position: absolute;
-  width: 60%;
-  height: 26%;
-  border-radius: 50%;
-  background: radial-gradient(ellipse, rgba(180, 200, 210, 0.07), transparent 70%);
-  filter: blur(12px);
-  pointer-events: none;
-  animation: mistDrift 22s ease-in-out infinite alternate;
-}
-
-.td-mist.m1 {
-  left: -10%;
-  top: 40%;
-}
-
-.td-mist.m2 {
-  right: -12%;
-  top: 58%;
-  animation-duration: 28s;
-  animation-delay: -8s;
-}
-
-/* 椭圆地面 */
-.td-ground {
-  position: absolute;
-  left: 50%;
-  bottom: 3%;
-  width: 88%;
-  height: 64%;
-  transform: translateX(-50%);
-  border-radius: 50%;
-  border: 1px solid rgba(233, 207, 149, 0.1);
-  background:
-    radial-gradient(ellipse at 50% 42%, rgba(201, 168, 94, 0.12), rgba(28, 38, 46, 0.5) 46%, rgba(10, 14, 19, 0.16) 72%, transparent 78%);
-  box-shadow: inset 0 0 70px rgba(0, 0, 0, 0.62), 0 0 46px rgba(201, 168, 94, 0.05);
-  pointer-events: none;
-}
-
-.td-ground::before {
-  content: '';
-  position: absolute;
-  inset: 8%;
-  border-radius: 50%;
-  background:
-    repeating-radial-gradient(ellipse at 50% 50%, transparent 0 46px, rgba(233, 207, 149, 0.05) 46px 47px),
-    repeating-conic-gradient(from 0deg at 50% 50%, transparent 0 44deg, rgba(233, 207, 149, 0.04) 44deg 45deg);
-  mask-image: radial-gradient(ellipse at 50% 50%, #000 34%, transparent 74%);
-  opacity: 0.7;
-}
-
-/* 中轴 */
-.td-axis {
-  position: absolute;
-  left: 55%;
-  top: 6%;
-  bottom: 8%;
-  width: 1px;
-  background: linear-gradient(180deg, transparent, rgba(233, 207, 149, 0.18) 28%, rgba(233, 207, 149, 0.18) 72%, transparent);
-  pointer-events: none;
-}
-
-.td-axis span {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  font-family: 'Ma Shan Zheng', 'STKaiti', 'KaiTi', serif;
-  font-size: 30px;
-  color: rgba(233, 207, 149, 0.1);
-  letter-spacing: 0.1em;
-}
-
-/* 浮尘 */
-.td-dust {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-
-.td-dust span {
-  position: absolute;
-  left: calc(10% + (var(--i) * 11%));
-  bottom: 8%;
-  width: 3px;
-  height: 3px;
-  border-radius: 50%;
-  background: rgba(233, 207, 149, 0.5);
-  opacity: 0;
-  animation: dustFloat 9s linear infinite;
-  animation-delay: calc(var(--i) * -1.3s);
 }
 
 /* ============ 单位通用 ============ */
@@ -590,6 +696,13 @@ function enemyState(actor) {
   height: 100%;
   object-fit: contain;
   object-position: center bottom;
+}
+
+/* 首领灵气 canvas（极致档）：叠在立绘上，screen 混合提亮，不挡交互 */
+.boss-aura-canvas {
+  pointer-events: none;
+  opacity: 0.85;
+  mix-blend-mode: screen;
 }
 
 .member .unit-cutout {
@@ -1005,6 +1118,173 @@ function enemyState(actor) {
   50% { opacity: 0.9; scale: 1.04; }
 }
 
+@keyframes ghostTrail {
+  0% { opacity: 0.44; translate: 0 0; }
+  55% { opacity: 0.24; translate: calc(var(--ghost-x) * var(--ghost-dir, -1)) 0; }
+  100% { opacity: 0; translate: calc(var(--ghost-x) * var(--ghost-dir, -1)) 0; }
+}
+
+@keyframes unitBreath {
+  0%, 100% { translate: 0 0; scale: 1 1; }
+  50% { translate: 0 -2px; scale: 1.008 1.018; }
+}
+
+@keyframes unitHurtStrong {
+  0%, 100% { translate: 0 0; rotate: 0deg; }
+  20% { translate: -12px 3px; rotate: -1.5deg; }
+  45% { translate: 8px -2px; rotate: 1deg; }
+  70% { translate: -4px 1px; rotate: 0deg; }
+}
+
+@keyframes unitHurtCrit {
+  0% { translate: 0 0; rotate: 0deg; scale: 1; }
+  16% { translate: -20px 4px; rotate: -3deg; scale: 0.96; }
+  40% { translate: 12px -3px; rotate: 2deg; scale: 1.02; }
+  64% { translate: -6px 2px; rotate: -1deg; scale: 1; }
+  100% { translate: 0 0; rotate: 0deg; scale: 1; }
+}
+
+@keyframes hitFlashStrong {
+  0% { opacity: 0.95; }
+  100% { opacity: 0; }
+}
+
+@keyframes hitFlashCrit {
+  0% { opacity: 1; scale: 1.12; }
+  100% { opacity: 0; scale: 1; }
+}
+
+/* ============ 单位层：灵阵 / 残影 / 呼吸 / 轮廓光 / 三级受击 / 卷轴名牌 ============ */
+.unit-aura-slot {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  width: calc(var(--pedestal-w) * 1.28);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+/* 攻击残影（极致档） */
+.td-unit.member { --ghost-dir: -1; }
+.td-unit.enemy { --ghost-dir: 1; }
+
+.unit-ghost {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: center bottom;
+  pointer-events: none;
+  opacity: 0;
+  filter: blur(1.6px);
+}
+
+.td-unit.attacking .unit-ghost.g1 { animation: ghostTrail 0.42s ease-out; --ghost-x: -14px; }
+.td-unit.attacking .unit-ghost.g2 { animation: ghostTrail 0.42s ease-out 0.05s; --ghost-x: -28px; }
+
+/* 呼吸浮动（中档起） */
+.has-breath .unit-art {
+  animation: unitBreath 4.2s ease-in-out infinite;
+  animation-delay: var(--breath-delay, 0s);
+}
+
+.td-unit.is-dead .unit-art { animation: none; }
+
+/* 轮廓光（高档起） */
+.has-outline .unit-cutout {
+  filter: drop-shadow(0 0 9px rgba(233, 207, 149, 0.24)) drop-shadow(0 6px 10px rgba(0, 0, 0, 0.5));
+}
+
+.has-outline .td-unit.enemy .unit-cutout {
+  filter: drop-shadow(0 0 10px color-mix(in srgb, var(--enemy-accent) 40%, transparent)) drop-shadow(0 6px 10px rgba(0, 0, 0, 0.55));
+}
+
+/* 受击三级：轻 / 重 / 暴击 */
+.td-unit.hurt-strong .unit-art {
+  animation: unitHurtStrong calc(.38s * var(--motion-duration-scale, 1)) ease-out;
+}
+
+.td-unit.hurt-crit .unit-art {
+  animation: unitHurtCrit calc(.46s * var(--motion-duration-scale, 1)) ease-out;
+}
+
+.td-unit.hurt-strong .unit-hitflash {
+  animation: hitFlashStrong calc(.36s * var(--motion-duration-scale, 1)) ease-out;
+}
+
+.td-unit.hurt-crit .unit-hitflash {
+  animation: hitFlashCrit calc(.46s * var(--motion-duration-scale, 1)) ease-out;
+  inset: -12% -18%;
+}
+
+/* 名牌：墨色卷轴 + 血条 */
+.ally-nameplate {
+  padding: 3px 10px 4px;
+  border-radius: 4px;
+  border: 1px solid rgba(233, 207, 149, 0.2);
+  background: linear-gradient(180deg, rgba(13, 17, 22, 0.9), rgba(10, 13, 17, 0.68));
+  box-shadow: 0 6px 16px -10px rgba(0, 0, 0, 0.9), inset 0 1px 0 rgba(255, 236, 190, 0.07);
+}
+
+.unit-nameplate {
+  border-radius: 4px;
+  border-color: rgba(233, 207, 149, 0.24);
+  background: linear-gradient(180deg, rgba(14, 14, 16, 0.92), rgba(10, 10, 12, 0.72));
+}
+
+.enemy-plate {
+  border-radius: 4px;
+  border-color: color-mix(in srgb, var(--enemy-accent) 46%, transparent);
+}
+
+.ally-nameplate::before,
+.ally-nameplate::after,
+.unit-nameplate::before,
+.unit-nameplate::after {
+  content: '';
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 3px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, rgba(233, 207, 149, 0.6), rgba(233, 207, 149, 0.18));
+  pointer-events: none;
+}
+
+.ally-nameplate::before,
+.unit-nameplate::before { left: -2px; }
+
+.ally-nameplate::after,
+.unit-nameplate::after { right: -2px; }
+
+.enemy-plate::before,
+.enemy-plate::after {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--enemy-accent) 72%, transparent), color-mix(in srgb, var(--enemy-accent) 22%, transparent));
+}
+
+.unit-hpbar {
+  display: block;
+  width: var(--resource-width, clamp(52px, 21cqw, 104px));
+  max-width: 100%;
+  height: 3px;
+  margin: 1px auto 0;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.09);
+  overflow: hidden;
+}
+
+.unit-hpbar i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #5fbf95, #a8ecc8);
+  transform-origin: left center;
+  transition: transform 0.35s ease;
+}
+
+.unit-hpbar.enemy i { background: linear-gradient(90deg, #c9524a, #ffb199); }
+
 /* ============ 响应式 ============ */
 @container (max-width: 520px) {
   .formation-seal { width: 26px; font-size: 16px; }
@@ -1025,8 +1305,6 @@ function enemyState(actor) {
 }
 
 /* 特效降级：保留攻击与飘字 */
-:global(html.fx-low) .td-mist,
-:global(html.fx-low) .td-dust,
 :global(html.fx-low) .pet-assist-glow {
   display: none;
 }
@@ -1037,8 +1315,6 @@ function enemyState(actor) {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .td-mist,
-  .td-dust span,
   .pet-assist-glow,
   .td-slash,
   .td-unit:is(.attacking, .hurt) .unit-art {

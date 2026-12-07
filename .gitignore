@@ -48,3 +48,12 @@ ios/
 .tools/
 .atlas-check.mjs
 .frame-diff.mjs
+
+# 角色骨骼源素材：分层部件与帧序列，仅本地创作使用，代码不引用，不进仓库也不进构建
+public/heroes/s1/*/rig/
+
+# 设计草稿与本地调试页（仓库公开，草稿不入库；调试页只在本机开）
+design/
+hero-rig-preview.html
+melee-lab.html
+melee-integration-test.html

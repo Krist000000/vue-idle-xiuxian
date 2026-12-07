@@ -17,6 +17,38 @@ app.use(pinia)
 app.use(router)
 app.mount('#app')
 
+// 开发环境错误横幅：把未捕获异常/路由失败直接显示在页面上，便于无 DevTools 时定位（生产不生效）
+if (import.meta.env.DEV) {
+  const showErr = (label, detail) => {
+    try {
+      let box = document.getElementById('__dev_err_box')
+      if (!box) {
+        box = document.createElement('pre')
+        box.id = '__dev_err_box'
+        box.style.cssText = 'position:fixed;left:8px;right:8px;bottom:8px;max-height:38vh;overflow:auto;z-index:2147483647;margin:0;padding:10px 12px;background:rgba(120,10,10,.95);color:#ffe9e9;font:12px/1.5 ui-monospace,Consolas,monospace;border-radius:8px;white-space:pre-wrap;pointer-events:auto'
+        box.onclick = () => box.remove()
+        document.body.appendChild(box)
+      }
+      box.textContent += `[${label}] ${detail}\n`
+    } catch (e) { /* 横幅失败不影响游戏 */ }
+  }
+  window.addEventListener('error', (e) => showErr('ERROR', `${e.message || 'unknown'} @ ${String(e.filename || '').split('/').pop()}:${e.lineno || 0}`))
+  window.addEventListener('unhandledrejection', (e) => {
+    const r = e.reason
+    showErr('REJECT', r?.stack || r?.message || String(r))
+  })
+  router.onError((err, to) => showErr('ROUTE', `${to?.fullPath || '?'} ${err?.message || err}`))
+}
+
+// 开发环境测试工具：五角色满级完美存档注入器（动态 import，生产包零开销）
+// 控制台执行 await __injectPerfectSave() 注入并保存到槽位 4；{ slot: null } 只写主档
+if (import.meta.env.DEV) {
+  import('./utils/devPerfectSave').then(m => {
+    window.__injectPerfectSave = m.injectPerfectSave
+    console.info('[dev] 完美存档注入器已就绪：await __injectPerfectSave()（默认写入槽位4）')
+  }).catch(e => console.warn('[dev] 完美存档注入器加载失败:', e))
+}
+
 // 启动时立即同步「禁用下拉刷新」状态到 <html>（默认锁定，避免首屏未加载完时误触刷新丢档）
 // 必须在 mount 之后、player store initializePlayer 之前生效，所以从 localStorage 直接读取
 try {
@@ -25,13 +57,12 @@ try {
   if (disabled) document.documentElement.classList.add('disable-pull-refresh')
 } catch (e) { /* localStorage 不可用时静默兜底 */ }
 
-// 启动时立即同步特效档位到 <html>（CSS 通过 html.fx-low/medium 控制动画降级）
+// 启动时立即同步特效档位到 <html>（CSS 通过 html.fx-low/medium/high/ultra 控制动画降级）
 // 必须在 player store initializePlayer 之前生效，避免首屏闪过全特效再降级的抖动
 try {
   const fxq = localStorage.getItem('fxQuality')
-  const quality = (fxq === 'high' || fxq === 'medium' || fxq === 'low')
-    ? fxq
-    : (window.innerWidth <= 768 ? 'medium' : 'high')
+  const valid = ['ultra', 'high', 'medium', 'low'].includes(fxq)
+  const quality = valid ? fxq : (window.innerWidth <= 768 ? 'medium' : 'high')
   document.documentElement.classList.add('fx-' + quality)
 } catch (e) { /* localStorage 不可用时静默兜底，默认全特效 */ }
 

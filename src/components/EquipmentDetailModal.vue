@@ -100,6 +100,28 @@
           </div>
           <p v-else class="craft-hint">选择一种工艺货币开始打造；货币由挂机掉落与分解装备获得。</p>
         </div>
+        <!-- 技能绑定（M2-P0）：辅助纹只作用于被绑定技能 -->
+        <div v-if="heroMember && equipment.runes && equipment.runes.length > 0" class="rune-section bind-section">
+          <div class="simple-divider">技能绑定{{ boundSkillName ? '：' + boundSkillName : '（未绑定）' }}</div>
+          <p class="craft-hint">
+            辅助纹只改变被绑定技能的行为，不提供属性；绑定免费、随时可换。
+            {{ supportCap > 0 ? `当前每技能生效上限 ${supportCap} 枚（化神1/返虚2/合体3），同名只取一枚。` : '主角达化神后解锁首个辅助纹生效位。' }}
+          </p>
+          <div class="rune-picker-list">
+            <span
+              class="rune-chip"
+              :class="{ 'bind-chip-active': !equipment.boundSkillId }"
+              @click="bindSkill(null)"
+            >不绑定</span>
+            <span
+              v-for="s in boundSkillOptions"
+              :key="s.id"
+              class="rune-chip"
+              :class="{ 'bind-chip-active': equipment.boundSkillId === s.id }"
+              @click="bindSkill(s.id)"
+            >{{ s.name }}<em>{{ s.category === 'attack' ? '攻' : s.category === 'heal' ? '疗' : '盾' }}</em></span>
+          </div>
+        </div>
         <!-- 灵纹槽（M1） -->
         <div v-if="(equipment.runes && equipment.runes.length > 0)" class="rune-section">
           <div class="simple-divider">灵纹槽（{{ equipment.runes.filter(r=>r).length }}/{{ equipment.runes.length }}）</div>
@@ -112,7 +134,7 @@
               @click="onRuneSlotClick(idx)"
             >
               <template v-if="r">
-                <span class="rune-name">{{ r.name }}</span>
+                <span class="rune-name">{{ r.kind === 'support' ? '辅·' + r.name : r.name }}</span>
                 <span class="rune-desc">{{ runeStatDesc(r) }}</span>
                 <span class="rune-remove" title="卸下" @click.stop="unsocketRune(idx)">×</span>
               </template>
@@ -130,10 +152,11 @@
                 v-for="r in playerRunes"
                 :key="r.id || r.name"
                 class="rune-chip"
-                :class="['re-' + r.element, { 'rune-chip-disabled': r.count <= 0 }]"
-                @click="r.count > 0 && doSocketRune(r)"
+                :class="['re-' + r.element, { 'rune-chip-disabled': r.count <= 0 || !runeUsable(r) }]"
+                :title="r.kind === 'support' && !runeUsable(r) ? (boundSkill ? '不适用于当前绑定技能' : '请先绑定技能') : ''"
+                @click="r.count > 0 && runeUsable(r) && doSocketRune(r)"
               >
-                {{ r.name }}<em>{{ runeStatDesc(r) }}</em>
+                {{ r.kind === 'support' ? '辅·' + r.name : r.name }}<em>{{ runeStatDesc(r) }}</em>
                 <span class="rune-count">×{{ r.count }}</span>
               </span>
             </div>
@@ -225,6 +248,7 @@
   import { qualityTierLabel, qualityTierClass } from '../utils/affixQuality'
   import { craftCurrencies } from '../plugins/craftCurrency'
   import { getRuneSynergy, RUNE_ELEMENTS, getRuneStats } from '../plugins/runes'
+  import { supportApplies, getSupportCap } from '../plugins/supportRunes'
 
   const props = defineProps({
     // 装备对象（null 时弹窗不显示）
@@ -398,6 +422,8 @@
     const all = playerStore.runes || []
     const aggMap = {}
     for (const r of all) {
+      // 辅助纹只对主角装备有意义：玩家自身装备（无 heroMember）不显示
+      if (r.kind === 'support' && !heroMember.value) continue
       const rid = r.id || r.name
       if (!aggMap[rid]) {
         aggMap[rid] = { ...r, count: 0, _uids: [] }
@@ -407,6 +433,29 @@
     }
     return Object.values(aggMap).filter(r => r.count > 0)
   })
+  // ===== 技能绑定（M2-P0）=====
+  const boundSkillOptions = computed(() => {
+    const member = heroMember.value
+    if (!member || !props.equipment) return []
+    const equipped = new Set(member.equippedSkills || [])
+    return (member.skills || []).filter(s => s.type === 'active' && equipped.has(s.id))
+  })
+  const boundSkill = computed(() => {
+    const id = props.equipment?.boundSkillId
+    if (!id) return null
+    return boundSkillOptions.value.find(s => s.id === id) || null
+  })
+  const boundSkillName = computed(() => boundSkill.value?.name || '')
+  const supportCap = computed(() => heroMember.value ? getSupportCap(heroMember.value.heroProgression?.unlockedRealm) : 0)
+  const bindSkill = (skillId) => {
+    const res = playerStore.bindEquipmentSkill(props.equipment.id, skillId)
+    if (res.success) message.success(res.message); else message.error(res.message)
+  }
+  // 辅助纹可用性：须已绑定技能且标签匹配；属性纹恒可用
+  const runeUsable = (r) => {
+    if (r.kind !== 'support') return true
+    return Boolean(boundSkill.value && supportApplies(r, boundSkill.value))
+  }
   const runeSynergyList = computed(() => (props.equipment ? getRuneSynergy(props.equipment) : []))
   const onRuneSlotClick = (idx) => {
     const r = props.equipment?.runes?.[idx]
@@ -418,12 +467,14 @@
   }
   // 镶嵌：传入聚合后的符文对象，从中取一个可用 uid 进行镶嵌
   const doSocketRune = (runeAgg) => {
+    if (runeAgg.kind === 'support' && !boundSkill.value) { message.error('请先为该装备绑定一个技能'); return }
+    if (runeAgg.kind === 'support' && !supportApplies(runeAgg, boundSkill.value)) { message.error('该辅助纹不适用于当前绑定技能'); return }
     const uid = runeAgg && Array.isArray(runeAgg._uids) && runeAgg._uids[0]
     if (!uid) { message.error('该灵纹已用完'); return }
     const res = playerStore.socketRune(props.equipment.id, socketingSlot.value, uid)
     if (res.success) { message.success(res.message); socketingSlot.value = null } else message.error(res.message)
   }
-  const runeStatDesc = (r) => `${getStatName(r.stat)} ${r.valueType === 'percent' ? '+' + (r.value * 100).toFixed(1) + '%' : '+' + r.value}`
+  const runeStatDesc = (r) => r.kind === 'support' ? (r.desc || '辅助纹') : `${getStatName(r.stat)} ${r.valueType === 'percent' ? '+' + (r.value * 100).toFixed(1) + '%' : '+' + r.value}`
   const elementName = (el) => RUNE_ELEMENTS[el]?.name || el
   const synergyDesc = (s) => `${getStatName(s.stat)} ${s.valueType === 'percent' ? '+' + (s.value * 100).toFixed(0) + '%' : '+' + s.value}`
 
@@ -792,6 +843,8 @@
   .rune-chip .rune-count { margin-left: 6px; font-weight: bold; color: #FFD700; font-size: 11px; }
   .rune-chip-disabled { opacity: 0.4; cursor: not-allowed; }
   .rune-chip-disabled:hover { transform: none; }
+  .bind-chip-active { border-color: #FFD700; color: #FFD700; box-shadow: 0 0 6px rgba(255, 215, 0, 0.35); }
+  .bind-section .craft-hint { margin: 4px 0 8px; }
   .rune-hint { font-size: 12px; opacity: 0.6; margin: 4px 0; }
 
   .set-bonus-section {

@@ -99,6 +99,7 @@ import { HERO_REALMS } from '../plugins/heroProgression'
 import { usePlayerStore } from '../stores/player'
 import { useIdleSystem } from '../composables/useIdleSystem'
 import { getHeroMotionProfile } from '../plugins/heroMotion'
+import { atLeast } from '../effects/quality.js'
 import HeroMotionLayer from './HeroMotionLayer.vue'
 
 const props = defineProps({
@@ -158,7 +159,7 @@ const displaySrc = computed(() => {
 })
 // 动态视频仅原立绘（currentSkin===0）时播放
 const videoVisible = computed(() => currentSkin.value === 0 && shouldShowVideo.value)
-const motionProfile = computed(() => playerStore.dynamicPortrait && playerStore.fxQuality !== 'low' &&
+const motionProfile = computed(() => playerStore.dynamicPortrait && atLeast(playerStore.fxQuality, 'medium') &&
   !videoVisible.value ? getHeroMotionProfile(displaySrc.value) : null)
 
 // 静态图加载完成回调

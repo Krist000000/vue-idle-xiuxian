@@ -44,33 +44,25 @@
         @click="toggleSound">{{ soundEnabled ? '音效开' : '音效关' }}</button>
     </div>
 
-    <!-- 胜负全屏演出：胜利金光斜射+大字砸下，败北暗化 vignette+大字砸下 -->
-    <div
+    <!-- 胜负全屏演出 / 首领登场威压（共用组件，演武场亦可单独预览） -->
+    <BattleResultCinematic
       v-if="resultCinematic.show"
       :key="`rc-${resultCinematic.key}`"
-      class="result-cinematic"
-      :class="`result-cinematic-${resultCinematic.type}`"
-      aria-hidden="true"
-    >
-      <!-- 胜利：4 道金光斜射 -->
-      <template v-if="resultCinematic.type === 'victory'">
-        <div class="victory-ray r1"></div>
-        <div class="victory-ray r2"></div>
-        <div class="victory-ray r3"></div>
-        <div class="victory-ray r4"></div>
-      </template>
-      <!-- 大字砸下：胜利/败北 -->
-      <div class="result-cinematic-text" :class="resultCinematic.type">
-        {{ resultCinematic.type === 'victory' ? '胜  利' : '败  北' }}
-      </div>
-    </div>
+      mode="result"
+      :type="resultCinematic.type"
+      :ultra="isUltraQuality"
+    />
 
     <!-- 战斗舞台：俯视演武场（默认） / 圆徽对决 -->
     <div class="battle-field" ref="fieldRef" :class="[beatFrame && `style-${beatFrame.styleId}`, { 'has-pack': enemyActors.length > 1 }]"
       :style="{ '--beat-ms': `${beatFrame?.step || motionDuration(330)}ms` }">
-    <div v-if="entrance && isBossFight" :key="sceneKey" class="boss-entrance">
-      <span>首领现身</span><strong>{{ encounter.enemy.name }}</strong>
-    </div>
+    <BattleResultCinematic
+      v-if="entrance && isBossFight"
+      :key="`entrance-${sceneKey}`"
+      mode="entrance"
+      :name="encounter.enemy.name"
+      :tier-text="tierText"
+    />
     <TopDownStage
       v-if="battleView === 'arena'"
       :encounter="encounter"
@@ -304,6 +296,7 @@ import BattleRing from './BattleRing.vue'
 import BattleResourceBars from './BattleResourceBars.vue'
 import TopDownStage from './TopDownStage.vue'
 import BattleImpactLayer from './BattleImpactLayer.vue'
+import BattleResultCinematic from './BattleResultCinematic.vue'
 import { useBattleView } from '../composables/useBattleView.js'
 import { useBattleSound } from '../composables/useBattleSound.js'
 import { battleStyles, getBattleStyle, getBattleTiming, makeBattleBeats } from '../plugins/battlePresentation.js'
@@ -311,6 +304,7 @@ import { SWORD_IMPACT, SWORD_RECALL } from '../plugins/swordMotion.js'
 import { motionDuration } from '../plugins/motionSpeed.js'
 import { isMeleeBeat } from '../plugins/meleeMotion.js'
 import { BATTLE_SPIRIT_ATTACK, BATTLE_SPIRIT_ROUND, snapshotBattleResources } from '../plugins/battleResources.js'
+import { atLeast, normalizeFxQuality } from '../effects/quality.js'
 
 const props = defineProps({
   encounter: { type: Object, default: null },
@@ -325,6 +319,7 @@ const hasPetAssist = computed(() => !!playerStore.activePet)
 // 小怪战保持朴素，避免过分占用系统资源导致卡顿或设备过热
 // 判定依据：enemy.tier === 'boss'（手动 BOSS 挑战 / 挂机 BOSS 出现都会标记 tier='boss'）
 const isBossFight = computed(() => props.encounter?.enemy?.tier === 'boss')
+const isUltraQuality = computed(() => normalizeFxQuality(playerStore.fxQuality) === 'ultra')
 
 // 完整战斗日志累积源：挂机时跨所有遭遇，从挂机开始累积到当前（非当前回合）
 // 现已切换回旧版「实时战斗日志」系统（logs/displayLogs），保留时间戳与彩色分类
@@ -524,6 +519,7 @@ const enemyAccent = computed(() => {
 let playback = 0
 let waitTimer
 let releaseWait
+let meleeAbort
 const waitBeat = ms => new Promise(resolve => {
   releaseWait = resolve
   waitTimer = setTimeout(() => { releaseWait = null; resolve() }, ms)
@@ -534,6 +530,8 @@ function cancelPlayback() {
   clearTimeout(waitTimer)
   releaseWait?.()
   releaseWait = null
+  meleeAbort?.abort()
+  meleeAbort = null
   playing.value = false
   beatFrame.value = null
   spotlight.value = null
@@ -581,7 +579,7 @@ function applyImpact(beat) {
       mark(event.defenderId, '', '闪避', 'dodge')
     } else {
       const loss = event.hpLost ?? event.damage
-      if (loss > 0) mark(event.defenderId, event.isCrit ? '暴击' : event.kind === 'dot' ? '持续' : beat.isCombo ? '连击' : '', `−${formatNumber(loss)}`, event.isCrit ? 'crit' : event.kind === 'dot' ? 'dot' : 'hit')
+      if (loss > 0) mark(event.defenderId, event.isCrit ? '暴击' : event.kind === 'dot' ? '持续' : beat.isCombo ? '连击' : '', `−${formatNumber(loss)}`, event.isCrit ? 'crit' : event.kind === 'dot' ? 'dot' : beat.isCombo ? 'combo' : 'hit')
       if (event.shieldAbsorbed > 0) {
         mark(event.defenderId, '挡下', formatNumber(event.shieldAbsorbed), 'shield')
         shieldTargets.push(target(event.defenderId))
@@ -601,6 +599,76 @@ function applyImpact(beat) {
   return marks
 }
 
+// ===== 打击层特效（开源 pixelfx 代码特效 + GSAP 震屏，src/effects 懒加载）=====
+// high 画质 + 非减弱动画 + 页面可见时触发；普攻 1.1s / 暴击 2s 节流防挂机高频堆叠。
+// 技能命中的大演出由 SkillCinematic 负责，这里只补打击瞬间：impacts 命中特效 + 分级震屏 + 顿帧
+let hitStopTimer
+function playBeatImpactFx(beat, style) {
+  if (!atLeast(playerStore.fxQuality, 'high') || motionPreference.matches || document.hidden) return
+  const field = fieldRef.value
+  if (!field) return
+  // 直连子模块（不走 effects 门面）：未用到的特效库不进构建产物
+  import('../effects/impactFx.js').then(({ impactFxAllowed, impactHitStop, impactShakeLevel, playImpactFx }) => {
+    const fieldEl = fieldRef.value
+    if (!fieldEl) return
+    // 顿帧：暴击/重击瞬间冻结场内 CSS 动画（pixelfx 画布走 rAF 不受影响），制造命中停顿
+    const stop = impactHitStop(beat)
+    if (stop > 0) {
+      fieldEl.classList.add('is-hitstop')
+      clearTimeout(hitStopTimer)
+      hitStopTimer = setTimeout(() => fieldEl.classList.remove('is-hitstop'), stop)
+    }
+    const allowed = impactFxAllowed(beat)
+    if (!allowed) return
+    const level = impactShakeLevel(beat)
+    if (level) {
+      import('../effects/juice.js').then(j => {
+        if (fieldRef.value) j.shake(fieldRef.value, level).catch(() => {})
+      }).catch(() => {})
+    }
+    if (beat.kind === 'dot' || beat.kind === 'followup') return
+    const id = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(beat.defenderId) : beat.defenderId
+    const el = fieldEl.querySelector(`[data-battle-actor="${id}"]`)
+    if (el) playImpactFx(fieldEl, el, beat, { color: style?.color })
+  }).catch(() => {})
+}
+
+// 近战打击感编排：突进破风 → 出手刀光 → 命中（顿帧 + 闪白 + 击退 + 震屏 + 推镜）→ 余势。
+// high 档近战技能接管打击演出（替代 pixelfx 命中管线，避免双重震屏/顿帧）；失败回落 pixelfx。
+// 在前摇起点调用，prep 为距命中瞬间的毫秒数；动态 import 的耗时从 prep 里扣除。
+function playMeleeChoreoFx(frame, prep) {
+  const beat = frame.beat
+  const actor = props.encounter.players.find(p => p.memberId === beat.attackerId)
+  const heroId = actor?.heroCombat?.id
+  const t0 = performance.now()
+  meleeAbort?.abort()
+  const controller = new AbortController()
+  meleeAbort = controller
+  const fallback = () => {
+    if (controller.signal.aborted) return
+    setTimeout(() => {
+      if (!controller.signal.aborted) playBeatImpactFx(beat, frame.style)
+    }, Math.max(0, prep - (performance.now() - t0)))
+  }
+  import('../effects/meleeFx.js').then(({ playMeleeChoreo }) => {
+    const field = fieldRef.value
+    if (!field || controller.signal.aborted) return
+    const handled = playMeleeChoreo(field, beat, {
+      heroId,
+      prep: Math.max(0, prep - (performance.now() - t0)),
+      quality: playerStore.fxQuality,
+      reduced: motionPreference.matches,
+      signal: controller.signal,
+      onImpact: feel => {
+        field.classList.add('is-hitstop')
+        clearTimeout(hitStopTimer)
+        hitStopTimer = setTimeout(() => field.classList.remove('is-hitstop'), feel.hitstop)
+      },
+    })
+    if (!handled) fallback()
+  }).catch(fallback)
+}
+
 let previousPacket
 watch(() => props.encounter?.enemy, enemy => {
   cancelPlayback()
@@ -610,7 +678,15 @@ watch(() => props.encounter?.enemy, enemy => {
   clearTimeout(resultHideTimer)
   clearTimeout(entranceTimer)
   entrance.value = enemy?.tier === 'boss' && props.encounter?.inProgress && !props.encounter?.round && !document.hidden
-  if (entrance.value) entranceTimer = setTimeout(() => { entrance.value = false }, motionDuration(980))
+  if (entrance.value) {
+    entranceTimer = setTimeout(() => { entrance.value = false }, motionDuration(1300))
+    // 首领登场威压：战斗区整体震动（high 档以上）
+    if (atLeast(playerStore.fxQuality, 'high') && !motionPreference.matches) {
+      import('../effects/juice.js').then(j => {
+        if (fieldRef.value) j.shake(fieldRef.value, { intensity: 6, duration: 0.5 }).catch(() => {})
+      }).catch(() => {})
+    }
+  }
   resultCinematic.value.show = false
   displayedRound.value = props.encounter?.round || 0
   const actors = [...(props.encounter?.players || []), ...(props.encounter?.enemies || (enemy ? [enemy] : []))]
@@ -657,7 +733,7 @@ watch(() => props.encounter?.presentation, async (packet, prior) => {
     const key = ++eventSeq.value
     const move = beat === swordReturn && featuredStep ? 'sword-return' : null
     const beatStep = move ? featuredStep : step
-    const melee = !reduced && quality !== 'low' && isMeleeBeat(beat, actor?.heroCombat?.id)
+    const melee = !reduced && atLeast(quality, 'medium') && isMeleeBeat(beat, actor?.heroCombat?.id)
     const prep = move || melee ? Math.round(beatStep * SWORD_IMPACT) : windup
     const hasWindup = prep > 0 && ['hit', 'cast', 'shield', 'heal'].includes(beat.kind)
     const startedAt = performance.now()
@@ -670,13 +746,18 @@ watch(() => props.encounter?.presentation, async (packet, prior) => {
       }
       featured = true
     }
+    // 近战编排从前摇起点接管（突进/出手在命中前播出）；回锋大演出（move）保留原 SVG 刀光管线
+    const meleeChoreo = melee && !move && !beat.isDodged && hasWindup && atLeast(quality, 'high') && !document.hidden
     if (hasWindup) {
       activeAttacker.value = beat.attackerId
-      beatFrame.value = { ...frame, phase: 'windup', marks: [] }
+      beatFrame.value = { ...frame, phase: 'windup', marks: [], meleeFx: meleeChoreo }
+      if (meleeChoreo) playMeleeChoreoFx(frame, prep)
       await waitBeat(Math.max(0, startedAt + prep - performance.now()))
       if (token !== playback) return
     }
-    beatFrame.value = { ...frame, phase: 'impact', marks: applyImpact(beat) }
+    beatFrame.value = { ...frame, phase: 'impact', marks: applyImpact(beat), meleeFx: meleeChoreo }
+    // 打击瞬间：近战编排已接管则跳过；其余走 pixelfx impacts 命中特效 + 分级震屏 + 顿帧
+    if (!meleeChoreo) playBeatImpactFx(beat, style)
     playSound(beat, styleId, isBossFight.value)
     const recallAt = move ? Math.round(beatStep * SWORD_RECALL) : beatStep
     await waitBeat(Math.max(0, startedAt + recallAt - performance.now()))
@@ -866,82 +947,6 @@ onUnmounted(() => {
 }
 .result-badge.victory { background: rgba(34, 197, 94, 0.3); color: #4ade80; }
 .result-badge.defeat { background: rgba(239, 68, 68, 0.3); color: #f87171; }
-
-/* ===== 胜负全屏演出：覆盖整个战斗舞台，2s 自动隐藏 ===== */
-.result-cinematic {
-  position: absolute;
-  inset: 0;
-  z-index: 50;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  pointer-events: none;
-  overflow: hidden;
-}
-/* 胜利：金色光晕底色 + 4 道金光斜射 */
-.result-cinematic-victory {
-  background: radial-gradient(circle, rgba(255, 215, 0, 0.18) 0%, transparent 70%);
-  animation: rc-fade calc(1.8s * var(--motion-duration-scale)) ease-out forwards;
-}
-/* 败北：暗化 vignette（中心稍亮，四周暗角） */
-.result-cinematic-defeat {
-  background: radial-gradient(circle, rgba(0, 0, 0, 0.2) 30%, rgba(0, 0, 0, 0.85) 100%);
-  animation: rc-fade calc(1.8s * var(--motion-duration-scale)) ease-out forwards;
-}
-@keyframes rc-fade {
-  0% { opacity: 0; }
-  15% { opacity: 1; }
-  75% { opacity: 1; }
-  100% { opacity: 0; }
-}
-/* 胜利金光：4 道斜射光线从中心射出 */
-.victory-ray {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 6px;
-  height: 80vmin;
-  background: linear-gradient(to top, transparent, rgba(255, 215, 0, 0.9), transparent);
-  transform-origin: bottom center;
-  opacity: 0;
-  animation: rc-ray calc(1.5s * var(--motion-duration-scale)) ease-out forwards;
-}
-.r1 { transform: translate(-50%, -100%) rotate(45deg); animation-delay: 0s; }
-.r2 { transform: translate(-50%, -100%) rotate(135deg); animation-delay: 0.1s; }
-.r3 { transform: translate(-50%, -100%) rotate(225deg); animation-delay: 0.2s; }
-.r4 { transform: translate(-50%, -100%) rotate(315deg); animation-delay: 0.3s; }
-@keyframes rc-ray {
-  0% { opacity: 0; height: 20vmin; }
-  40% { opacity: 1; height: 90vmin; }
-  100% { opacity: 0; height: 110vmin; }
-}
-/* 大字砸下：从上方砸下 + 缩放过冲 + 发光 */
-.result-cinematic-text {
-  position: relative;
-  z-index: 10;
-  font-size: clamp(48px, 10vw, 96px);
-  font-weight: 900;
-  letter-spacing: 12px;
-  opacity: 0;
-  transform: translateY(-80px) scale(2);
-  animation: rc-text-drop calc(1.6s * var(--motion-duration-scale)) cubic-bezier(0.18, 0.89, 0.32, 1.28) forwards;
-}
-.result-cinematic-text.victory {
-  color: #FFD700;
-  text-shadow: 0 0 20px #FFD700, 0 0 40px #FFA500, 0 4px 8px rgba(0, 0, 0, 0.8);
-}
-.result-cinematic-text.defeat {
-  color: #DC2626;
-  text-shadow: 0 0 20px #DC2626, 0 0 40px #7F1D1D, 0 4px 8px rgba(0, 0, 0, 0.9);
-}
-@keyframes rc-text-drop {
-  0% { opacity: 0; transform: translateY(-80px) scale(2); filter: blur(8px); }
-  35% { opacity: 1; transform: translateY(0) scale(0.9); filter: blur(0); }
-  50% { transform: translateY(0) scale(1.1); }
-  65% { transform: translateY(0) scale(1); }
-  80% { opacity: 1; transform: translateY(0) scale(1); }
-  100% { opacity: 0; transform: translateY(-15px) scale(1); }
-}
 
 /* ===== 暴击刀光差异化：暴击时全屏斜劈白光 + 局部白闪 ===== */
 .crit-slash-layer {
@@ -2820,8 +2825,8 @@ html.fx-medium .crit-slash-line, html.fx-medium .crit-flash-radial { will-change
   border-radius: 50%;
 }
 
-/* 胜负大字：换用手写体，减弱廉价发光 */
-.result-cinematic-text {
+/* 胜负演出与首领登场样式已抽到 BattleResultCinematic.vue（BattleStage 与演武场共用） */
+.battle-stage :where(.result-cinematic-text) {
   font-family: 'Ma Shan Zheng', 'STKaiti', 'KaiTi', serif;
   letter-spacing: 0.2em;
   text-indent: 0.2em;
@@ -3306,6 +3311,9 @@ html.fx-medium .crit-slash-line, html.fx-medium .crit-flash-radial { will-change
   }
 }
 .battle-field { position: relative; isolation: isolate; container-type: inline-size; }
+/* 顿帧：暴击/重击瞬间冻结场内 CSS 动画（pixelfx 画布走 rAF 不受影响） */
+.battle-field.is-hitstop *, .battle-field.is-hitstop *::before, .battle-field.is-hitstop *::after { animation-play-state: paused !important; }
+@media (prefers-reduced-motion: reduce) { .battle-field.is-hitstop * { animation-play-state: running; } }
 .battle-stage { background: linear-gradient(155deg, #1d292c, #10181e 62%, #161d24); border-color: #bdac7952; }
 .battle-stage.tier-elite { border-color: #ca9d6595; }
 .sound-switch { flex: none; color: #b9cbc7; font-size: 10px; }
@@ -3326,16 +3334,6 @@ html.fx-medium .crit-slash-line, html.fx-medium .crit-flash-radial { will-change
 .action-source, .action-target, .battle-action-strip strong { white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .action-target { color: #a6b7b8; }
 .action-seal { flex: none; border: 1px solid currentColor; color: var(--action-color, #d8bb82); border-radius: 3px; padding: 1px 3px; }
-.boss-entrance {
-  position: absolute; inset: 8% 4% auto auto; z-index: 17; pointer-events: none;
-  display: grid; justify-items: end; padding: 5px 10px 5px 24px;
-  color: #ffdbb8; background: linear-gradient(90deg, transparent, #321a20eb);
-  border-right: 2px solid #ef9779; animation: boss-arrival calc(980ms * var(--motion-duration-scale)) ease-out both;
-}
-.boss-entrance span { font-size: 10px; letter-spacing: .24em; }
-.boss-entrance strong { font: bold clamp(15px, 3vw, 29px)/1.35 'STKaiti', 'KaiTi', serif; }
-@keyframes boss-arrival { 0% { opacity: 0; transform: translateX(14px); } 22%, 78% { opacity: 1; transform: none; } 100% { opacity: 0; transform: none; } }
-
 .battle-stage .battle-field .fighter.attacking .medallion,
 .battle-stage .battle-field :deep(.td-unit.attacking .unit-art) {
   animation: none;
@@ -3346,7 +3344,6 @@ html.fx-medium .crit-slash-line, html.fx-medium .crit-flash-radial { will-change
   animation: battle-evade min(var(--beat-ms), calc(250ms * var(--motion-duration-scale))) ease-out;
 }
 @keyframes battle-evade { 25% { translate: 0 -4px; opacity: .48; } 100% { translate: none; } }
-.quality-low :is(.boss-entrance, .result-cinematic *) { animation: none; opacity: 1; }
 .quality-low :deep(.td-dust) { display: none; }
 .quality-low .fighter.hurt *, .quality-low :deep(.td-unit.hurt .unit-art), .quality-low :deep(.td-unit.hurt .unit-hitflash),
 .battle-stage.quality-low .battle-field .fighter.evading .medallion, .battle-stage.quality-low .battle-field :deep(.td-unit.evading .unit-art) { animation: none; }
@@ -3364,7 +3361,7 @@ html.fx-medium .crit-slash-line, html.fx-medium .crit-flash-radial { will-change
   .battle-stage .enemy-info { max-width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .boss-entrance, .battle-stage .battle-field .fighter.attacking .medallion, .battle-stage .battle-field .fighter.evading .medallion,
+  .battle-stage .battle-field .fighter.attacking .medallion, .battle-stage .battle-field .fighter.evading .medallion,
   .battle-stage .battle-field :deep(.td-unit.attacking .unit-art), .battle-stage .battle-field :deep(.td-unit.evading .unit-art) { animation: none; opacity: 1; }
 }
 .boss-intent { display: flex; flex-wrap: wrap; gap: 5px 10px; align-items: baseline; padding: 6px 10px; font-size: 11px; color: #e5c5aa; background: #4a2e286e; border-left: 2px solid #d7a771; }
@@ -3391,4 +3388,137 @@ html.fx-medium .crit-slash-line, html.fx-medium .crit-flash-radial { will-change
   .battle-stage .has-pack .stage-arena { grid-template-columns: minmax(0,1fr) 12px minmax(0,44%); }
   .battle-stage .enemy-side.pack-formation { --enemy-medal: clamp(36px, 16cqw, 72px); }
 }
+
+/* =========================================================
+   第 6 步：界面框架换皮 —— 墨金卷轴 / 令牌
+   全部追加在末尾，只覆盖外观，不改布局与交互
+   ========================================================= */
+
+/* 顶栏：墨色卷轴条 + 上下鎏金线 + 两端轴头 */
+.battle-stage .stage-header {
+  position: relative;
+  padding: 6px 12px;
+  background: linear-gradient(90deg, transparent 0%, #121a1fe6 5%, #121a1fe6 95%, transparent 100%);
+  border-top: 1px solid #c9a85e55;
+  border-bottom: 1px solid #c9a85e55;
+  box-shadow: inset 0 1px 0 #fff3d412, inset 0 -1px 0 #fff3d412;
+}
+.battle-stage .stage-header::before,
+.battle-stage .stage-header::after {
+  content: ''; position: absolute; top: -3px; bottom: -3px; width: 5px; border-radius: 3px;
+  background: linear-gradient(180deg, #e9cf95, #8a6a2f 55%, #d8bb82); box-shadow: 0 0 6px #000a;
+}
+.battle-stage .stage-header::before { left: 0; }
+.battle-stage .stage-header::after { right: 0; }
+
+/* 回合牌 → 鎏金令牌（切角 + 内发光） */
+.battle-stage .round-chip {
+  border-radius: 3px;
+  padding: 4px 12px;
+  background: linear-gradient(180deg, #2a2118, #17130e);
+  border: 1px solid #c9a85e88;
+  box-shadow: inset 0 0 0 1px #00000080, inset 0 1px 0 #ffe7a833, 0 0 10px #c9a85e26;
+  color: #e6c887;
+  clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
+}
+.battle-stage .round-chip-num { font-size: 19px; color: #fff3d4; text-shadow: 0 0 8px #ffd70066; }
+
+.battle-stage .stage-zone { color: #a79a7c; letter-spacing: 0.16em; }
+.battle-stage .stage-dot { color: #c9a85e; opacity: 0.8; }
+.battle-stage .stage-enemy-name {
+  color: #f6ead0; font-family: 'STKaiti', 'KaiTi', serif; font-size: 13px; text-shadow: 0 1px 4px #000a;
+}
+
+/* 状态徽标 → 令牌 */
+.battle-stage .effect-badge,
+.battle-stage .stage-badges .result-badge {
+  border-radius: 3px; padding: 3px 12px; font-weight: 600;
+  border: 1px solid currentColor;
+  background: linear-gradient(180deg, #1b2328e6, #12181ce6);
+  box-shadow: 0 0 10px color-mix(in srgb, currentColor 35%, transparent);
+  clip-path: polygon(5px 0, 100% 0, 100% calc(100% - 5px), calc(100% - 5px) 100%, 0 100%, 0 5px);
+}
+
+/* 视角切换 / 音效 → 墨玉按钮组 */
+.battle-stage .view-switch { border-radius: 3px; background: #0d1317d9; border: 1px solid #c9a85e4d; }
+.battle-stage .view-switch-btn { border-radius: 2px; color: #9a927f; }
+.battle-stage .view-switch-btn.active {
+  background: linear-gradient(180deg, #c9a85e40, #c9a85e1f);
+  color: #fff3d4;
+  box-shadow: inset 0 0 0 1px #e9cf9555, 0 0 8px #c9a85e33;
+}
+.battle-stage .sound-switch { border: 1px solid #c9a85e33; border-radius: 3px; padding: 4px 7px; background: #0d131799; }
+
+/* 行动条 → 卷轴条（左右轴头 + 属性色墨痕 + 朱红方印） */
+.battle-stage .battle-action-strip {
+  position: relative;
+  min-height: 38px; padding: 5px 14px;
+  border: 0; border-radius: 0;
+  background:
+    linear-gradient(90deg, transparent, #141b20f2 5%, #141b20f2 95%, transparent),
+    linear-gradient(90deg, color-mix(in srgb, var(--action-color, #c9a85e) 22%, transparent), transparent 70%);
+  border-top: 1px solid color-mix(in srgb, var(--action-color, #c9a85e) 45%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--action-color, #c9a85e) 45%, transparent);
+  box-shadow: inset 0 0 18px color-mix(in srgb, var(--action-color, #c9a85e) 12%, transparent);
+}
+.battle-stage .battle-action-strip::before,
+.battle-stage .battle-action-strip::after {
+  content: ''; position: absolute; top: -3px; bottom: -3px; width: 5px; border-radius: 3px;
+  background: linear-gradient(180deg, #e9cf95, #8a6a2f 55%, #d8bb82); box-shadow: 0 0 6px #000a;
+}
+.battle-stage .battle-action-strip::before { left: 0; }
+.battle-stage .battle-action-strip::after { right: 0; }
+.battle-stage .action-seal {
+  display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0;
+  border: 0; border-radius: 3px;
+  background: linear-gradient(180deg, #b83a2e, #8a241c);
+  color: #fff3e0; font: 700 13px/1 'STKaiti', 'KaiTi', serif;
+  box-shadow: inset 0 0 0 1px #ffbfa833, 0 1px 4px #000a, 0 0 10px color-mix(in srgb, var(--action-color, #c9a85e) 30%, transparent);
+}
+.battle-stage .battle-action-strip strong {
+  font-size: 13px; letter-spacing: 0.06em;
+  text-shadow: 0 0 10px color-mix(in srgb, var(--action-color, #c9a85e) 55%, transparent);
+}
+.battle-stage .action-source { color: #b9b09b; }
+
+/* 实时战报 → 卷轴底 + 金色刻线 */
+.battle-stage .battle-log-zone {
+  margin-top: 12px; padding: 10px 12px 8px;
+  border-top: 1px solid #c9a85e4d;
+  background: linear-gradient(180deg, #0e1418b3, #0b1014d9);
+  box-shadow: inset 0 1px 0 #fff3d410;
+}
+.battle-stage .battle-log-title { color: #d8c08c; letter-spacing: 0.22em; }
+.battle-stage .battle-log-title::after {
+  content: ''; flex: 1; height: 1px; background: linear-gradient(90deg, #c9a85e66, transparent);
+}
+.battle-stage .view-full-log-btn { border-radius: 3px; border-color: #c9a85e55; background: #c9a85e14; color: #e6c887; }
+.battle-stage :where(.battle-log-item) {
+  padding: 4px 10px;
+  border-left: 2px solid #c9a85e55; border-radius: 0 3px 3px 0;
+  background: linear-gradient(90deg, #c9a85e14, transparent 70%);
+}
+.battle-stage .battle-log-avatar { box-shadow: 0 0 0 1px #c9a85e66; }
+
+/* 首领意图 → 朱红令牌（左侧"警"字印 + 脉动） */
+.battle-stage .boss-intent {
+  position: relative; align-items: center; gap: 6px 12px;
+  margin-top: 8px; padding: 7px 14px 7px 30px;
+  border: 0; border-radius: 0;
+  background: linear-gradient(90deg, #4a1d1cf2, #2a1414e6 70%, transparent);
+  border-top: 1px solid #ef977966; border-bottom: 1px solid #ef977966;
+  box-shadow: inset 0 0 22px #b3412e33;
+}
+.battle-stage .boss-intent.strike { background: linear-gradient(90deg, #5c1f1ff2, #2f1416e6 70%, transparent); }
+.battle-stage .boss-intent::before {
+  content: '警'; position: absolute; left: 6px; top: 50%; translate: 0 -50%;
+  display: grid; place-items: center; width: 18px; height: 18px; border-radius: 3px;
+  background: linear-gradient(180deg, #b83a2e, #8a241c); color: #fff3e0;
+  font: 700 11px/1 'STKaiti', 'KaiTi', serif;
+  animation: boss-intent-pulse 1.6s ease-in-out infinite;
+}
+.battle-stage .boss-intent span { letter-spacing: 0.18em; }
+.battle-stage .boss-intent strong { font-family: 'STKaiti', 'KaiTi', serif; font-size: 14px; letter-spacing: 0.06em; }
+@keyframes boss-intent-pulse { 0%, 100% { box-shadow: 0 0 6px #b3412e99; } 50% { box-shadow: 0 0 14px #ff8a6bcc; } }
+@media (prefers-reduced-motion: reduce) { .battle-stage .boss-intent::before { animation: none; } }
 </style>

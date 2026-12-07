@@ -1,0 +1,268 @@
+{
+  "_meta": {
+    "size": 256,
+    "cols": 8,
+    "format": "webp",
+    "generator": "scripts/gen-fx-sprites.mjs"
+  },
+  "hit": {
+    "src": "/fx/hit.webp",
+    "cols": 8,
+    "rows": 2,
+    "frames": 12,
+    "fps": 40,
+    "size": 256,
+    "w": 2048,
+    "h": 512
+  },
+  "crit": {
+    "src": "/fx/crit.webp",
+    "cols": 8,
+    "rows": 3,
+    "frames": 20,
+    "fps": 40,
+    "size": 256,
+    "w": 2048,
+    "h": 768
+  },
+  "slashArc": {
+    "src": "/fx/slashArc.webp",
+    "cols": 8,
+    "rows": 3,
+    "frames": 24,
+    "fps": 40,
+    "size": 256,
+    "w": 2048,
+    "h": 768
+  },
+  "impact": {
+    "src": "/fx/impact.webp",
+    "cols": 8,
+    "rows": 3,
+    "frames": 24,
+    "fps": 40,
+    "size": 256,
+    "w": 2048,
+    "h": 768
+  },
+  "lightning": {
+    "src": "/fx/lightning.webp",
+    "cols": 8,
+    "rows": 3,
+    "frames": 24,
+    "fps": 44,
+    "size": 256,
+    "w": 2048,
+    "h": 768
+  },
+  "flames": {
+    "src": "/fx/flames.webp",
+    "cols": 8,
+    "rows": 3,
+    "frames": 24,
+    "fps": 36,
+    "size": 256,
+    "w": 2048,
+    "h": 768
+  },
+  "crystal": {
+    "src": "/fx/crystal.webp",
+    "cols": 8,
+    "rows": 3,
+    "frames": 24,
+    "fps": 36,
+    "size": 256,
+    "w": 2048,
+    "h": 768
+  },
+  "vortex": {
+    "src": "/fx/vortex.webp",
+    "cols": 8,
+    "rows": 3,
+    "frames": 24,
+    "fps": 36,
+    "size": 256,
+    "w": 2048,
+    "h": 768
+  },
+  "star": {
+    "src": "/fx/star.webp",
+    "cols": 8,
+    "rows": 3,
+    "frames": 24,
+    "fps": 36,
+    "size": 256,
+    "w": 2048,
+    "h": 768
+  },
+  "hexagram": {
+    "src": "/fx/hexagram.webp",
+    "cols": 8,
+    "rows": 3,
+    "frames": 24,
+    "fps": 36,
+    "size": 256,
+    "w": 2048,
+    "h": 768
+  },
+  "tornado": {
+    "src": "/fx/tornado.webp",
+    "cols": 8,
+    "rows": 3,
+    "frames": 24,
+    "fps": 36,
+    "size": 256,
+    "w": 2048,
+    "h": 768
+  },
+  "spikes": {
+    "src": "/fx/spikes.webp",
+    "cols": 8,
+    "rows": 3,
+    "frames": 24,
+    "fps": 34,
+    "size": 256,
+    "w": 2048,
+    "h": 768
+  },
+  "waves": {
+    "src": "/fx/waves.webp",
+    "cols": 8,
+    "rows": 3,
+    "frames": 24,
+    "fps": 36,
+    "size": 256,
+    "w": 2048,
+    "h": 768
+  },
+  "cloud": {
+    "src": "/fx/cloud.webp",
+    "cols": 8,
+    "rows": 3,
+    "frames": 24,
+    "fps": 32,
+    "size": 256,
+    "w": 2048,
+    "h": 768
+  },
+  "vines": {
+    "src": "/fx/vines.webp",
+    "cols": 8,
+    "rows": 3,
+    "frames": 24,
+    "fps": 34,
+    "size": 256,
+    "w": 2048,
+    "h": 768
+  },
+  "slash": {
+    "src": "/fx/slash.webp",
+    "cols": 8,
+    "rows": 3,
+    "frames": 20,
+    "fps": 44,
+    "size": 256,
+    "w": 2048,
+    "h": 768
+  },
+  "slashHeavy": {
+    "src": "/fx/slashHeavy.webp",
+    "cols": 8,
+    "rows": 3,
+    "frames": 24,
+    "fps": 44,
+    "size": 256,
+    "w": 2048,
+    "h": 768
+  },
+  "thrust": {
+    "src": "/fx/thrust.webp",
+    "cols": 8,
+    "rows": 3,
+    "frames": 18,
+    "fps": 44,
+    "size": 256,
+    "w": 2048,
+    "h": 768
+  },
+  "swordMark": {
+    "src": "/fx/swordMark.webp",
+    "cols": 8,
+    "rows": 2,
+    "frames": 12,
+    "fps": 30,
+    "size": 256,
+    "w": 2048,
+    "h": 512
+  },
+  "frostShatter": {
+    "src": "/fx/frostShatter.webp",
+    "cols": 8,
+    "rows": 3,
+    "frames": 20,
+    "fps": 40,
+    "size": 256,
+    "w": 2048,
+    "h": 768
+  },
+  "sheath": {
+    "src": "/fx/sheath.webp",
+    "cols": 8,
+    "rows": 2,
+    "frames": 16,
+    "fps": 36,
+    "size": 256,
+    "w": 2048,
+    "h": 512
+  },
+  "dashWind": {
+    "src": "/fx/dashWind.webp",
+    "cols": 8,
+    "rows": 2,
+    "frames": 14,
+    "fps": 40,
+    "size": 256,
+    "w": 2048,
+    "h": 512
+  },
+  "skyRend": {
+    "src": "/fx/skyRend.webp",
+    "cols": 8,
+    "rows": 3,
+    "frames": 24,
+    "fps": 40,
+    "size": 256,
+    "w": 2048,
+    "h": 768
+  },
+  "groundCrack": {
+    "src": "/fx/groundCrack.webp",
+    "cols": 8,
+    "rows": 3,
+    "frames": 20,
+    "fps": 36,
+    "size": 256,
+    "w": 2048,
+    "h": 768
+  },
+  "guardClang": {
+    "src": "/fx/guardClang.webp",
+    "cols": 8,
+    "rows": 2,
+    "frames": 14,
+    "fps": 40,
+    "size": 256,
+    "w": 2048,
+    "h": 512
+  },
+  "heavySlam": {
+    "src": "/fx/heavySlam.webp",
+    "cols": 8,
+    "rows": 3,
+    "frames": 22,
+    "fps": 38,
+    "size": 256,
+    "w": 2048,
+    "h": 768
+  }
+}

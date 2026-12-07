@@ -35,6 +35,24 @@ const routes = [
     meta: { requiresGame: true }
   },
   {
+    path: '/deep-play',
+    name: 'DeepPlay',
+    component: () => import('../views/DeepPlay.vue'),
+    meta: { requiresGame: true }
+  },
+  {
+    path: '/tower',
+    name: 'Tower',
+    component: () => import('../views/Tower.vue'),
+    meta: { requiresGame: true }
+  },
+  {
+    path: '/long-term',
+    name: 'LongTerm',
+    component: () => import('../views/LongTerm.vue'),
+    meta: { requiresGame: true }
+  },
+  {
     path: '/guide',
     name: 'Guide',
     component: () => import('../views/Guide.vue'),
@@ -84,6 +102,13 @@ const routes = [
     path: '/gacha',
     name: 'Gacha',
     component: () => import('../views/Gacha.vue'),
+    meta: { requiresGame: true }
+  },
+  {
+    // 特效演武场：手动预览突破/技能/普攻全部动画（不进主菜单，直接访问 #/fx-lab）
+    path: '/fx-lab',
+    name: 'FxLab',
+    component: () => import('../views/FxLab.vue'),
     meta: { requiresGame: true }
   }
 ]

@@ -356,6 +356,36 @@
     showPetModal.value = true
   }
   const closePetModal = () => { showPetModal.value = false }
+
+  // ===== 开源召唤演出：高星人物/灵宠揭示时召唤阵升起 + 品质色纸屑（pixelfx / tsParticles）=====
+  // 直连子模块动态 import；低画质与减弱动画只保留原 CSS 卡片光效
+  const STAR_COLOR = { 4: '#C89BFF', 5: '#FFD700' }
+  function playSummonCelebration(color, big = false) {
+    if (playerStore.fxQuality === 'low' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    Promise.all([
+      import('../effects/celebration.js'),
+      import('../effects/pixelfx.js'),
+      import('../effects/skillFx.js'),
+    ]).then(([{ confetti }, { playPixelFx }, { buildPalette }]) => {
+      const palette = [color, '#FFD700', '#FFF6D5']
+      confetti({ particleCount: big ? 130 : 70, spread: 100, origin: { x: 0.5, y: 0.55 }, colors: palette, ticks: 210 }).catch(() => {})
+      const host = document.querySelector('.gacha-results')
+      if (!host) return
+      if (getComputedStyle(host).position === 'static') host.style.position = 'relative'
+      const canvas = document.createElement('canvas')
+      host.appendChild(canvas)
+      playPixelFx(canvas, 'spawn/summon-rise', {
+        fitHeight: big ? 210 : 170, x: '50%', y: '46%', once: true, palette: buildPalette(color),
+      }).then(h => h.done.finally(() => canvas.remove())).catch(() => canvas.remove())
+    }).catch(() => {})
+  }
+  function celebrateCharacter(item) {
+    if (item?.star >= 4) playSummonCelebration(STAR_COLOR[item.star] || '#FFD700', item.star >= 5)
+  }
+  function celebratePet(item) {
+    const r = item?.rarity
+    if (r === 'celestial' || r === 'divine') playSummonCelebration(petRarities[r]?.color || '#FFD700', r === 'divine')
+  }
   const onPetSkinChange = ({ pet, skin }) => {
     if (!pet) return
     playerStore.setPetCurrentSkin(pet.id, skin)
@@ -493,10 +523,12 @@
     if (result.category === 'character' && result.item.star >= 4) {
       selectedCharacter.value = result.item
       showCharModal.value = true
+      celebrateCharacter(result.item)
     }
     // 抽到 celestial/divine 灵宠自动弹出立绘
     if (result.category === 'pet' && (result.item.rarity === 'celestial' || result.item.rarity === 'divine')) {
       openPetModal(result.item)
+      celebratePet(result.item)
     }
     playerStore.queueSave()
     playerStore.saveToCurrentSlot().catch(err => console.error('抽奖后自动存档失败:', err))
@@ -568,6 +600,7 @@
     if (bestChar) {
       selectedCharacter.value = bestChar.item
       showCharModal.value = true
+      celebrateCharacter(bestChar.item)
     }
     // 十连中抽到 celestial/divine 灵宠自动弹出立绘（取最高品质）
     const rarityOrder = { divine: 5, celestial: 4, mystic: 3, spiritual: 2, mortal: 1 }
@@ -576,6 +609,7 @@
       .sort((a, b) => (rarityOrder[b.item.rarity] || 0) - (rarityOrder[a.item.rarity] || 0))[0]
     if (bestPet) {
       openPetModal(bestPet.item)
+      celebratePet(bestPet.item)
     }
     playerStore.queueSave()
     playerStore.saveToCurrentSlot().catch(err => console.error('抽奖后自动存档失败:', err))

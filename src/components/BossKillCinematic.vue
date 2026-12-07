@@ -75,6 +75,7 @@ import { usePlayerStore } from '../stores/player'
 import { getCharacterAvatar, getCharacterSkinUrl, getSkinCount } from '../plugins/characters'
 import { getHeroArt, getHeroSkinLimit, isHero } from '../plugins/heroArt'
 import { getPetAvatar, getPetSkinUrl, getPetSkinCount, getUnlockedSkinCount, getPetTemplateId } from '../plugins/pets'
+import { atLeast } from '../effects/quality.js'
 
 const { bossKillEvent, teamMemberStates, characterBossIntro } = useIdleSystem()
 const playerStore = usePlayerStore()
@@ -321,7 +322,7 @@ function scheduleAutoHide() {
       petPortraitUrl.value = null
     }
     hideTimerId = null
-  }, window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 1400 : playerStore.fxQuality === 'low' ? 1600 : 10000)
+  }, window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 1400 : !atLeast(playerStore.fxQuality, 'medium') ? 1600 : 10000)
 }
 
 // 记录已演出过的批次：同批次连挑仅第 0 场演出立绘，避免 N 次全屏动画叠加卡顿
@@ -467,15 +468,33 @@ watch(bossKillEvent, (evt) => {
   show.value = true
   scheduleAutoHide()
   schedulePetPortrait()
+  playKillCelebration()
   console.log('[BossKillCinematic] 立绘已设置，show=true', { url: url.slice(0, 50), killerName: killerName.value, bossName: bossName.value })
 }, { deep: true })
+
+// ===== 开源庆祝层：斩杀瞬间金色纸屑 + 灵光（tsParticles / party.js，直连子模块）=====
+// 高档及以上、非减弱动画才播；失败静默，不影响纯 CSS 立绘演出
+function playKillCelebration() {
+  if (!atLeast(playerStore.fxQuality, 'high') || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  Promise.all([
+    import('../effects/celebration.js'),
+    import('../effects/party.js'),
+  ]).then(([{ confetti }, { sparkles }]) => {
+    const gold = ['#FFD700', '#FFA000', '#FFF6D5', '#FF6A3D']
+    confetti({ particleCount: 110, spread: 120, origin: { x: 0.5, y: 0.5 }, colors: gold, ticks: 220 }).catch(() => {})
+    setTimeout(() => confetti({ particleCount: 50, angle: 60, spread: 60, origin: { x: 0, y: 0.65 }, colors: gold, ticks: 170 }).catch(() => {}), 220)
+    setTimeout(() => confetti({ particleCount: 50, angle: 120, spread: 60, origin: { x: 1, y: 0.65 }, colors: gold, ticks: 170 }).catch(() => {}), 360)
+    const anchor = document.querySelector('.boss-kill-cinematic .kill-glow')
+    if (anchor) sparkles(anchor, { count: 16 }).catch(() => {})
+  }).catch(() => {})
+}
 
 // ===== 灵宠立绘：人物立绘弹出 1s 后从另一侧弹出 =====
 // 触发概率：每次人物立绘播放时，仅 30% 概率同时播放该出战人物的灵宠立绘
 // （避免每次击杀都强制弹出灵宠，节奏过于喧宾夺主；30% 让灵宠出现保持新鲜感）
 const PET_PORTRAIT_CHANCE = 0.3
 function schedulePetPortrait() {
-  if (playerStore.fxQuality !== 'high' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  if (!atLeast(playerStore.fxQuality, 'high') || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
   const pet = playerStore.activePet
   if (!pet) return
   // 30% 概率才播放灵宠立绘；未命中则本次不弹出灵宠

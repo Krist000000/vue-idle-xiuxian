@@ -9,6 +9,7 @@ import { getAffixesForSlot, setBonuses, rarityConfig, calculateEquipmentScore, g
 import { buildHeroCombatStats } from '../plugins/heroEquipment'
 import { craftCurrencies, pickCraftCurrency, CRAFT_DROP_CHANCE_BY_ZONE } from '../plugins/craftCurrency'
 import { getSocketsByRarity, getRandomRune } from '../plugins/runes'
+import { getRandomSupportRune } from '../plugins/supportRunes'
 import { equipmentNameParts } from '../plugins/gacha'
 import { BOSS_MATERIALS, getBossEncounterChance, ZONE_BOSSES, getBossMaterialByBossId, BOSS_TICKETS, getBossTicketByBossId, CHARACTER_BOSS_TICKETS } from '../plugins/cultivationSystem'
 import { getCharacterAvatar, getCharacterThumbnail, getCharacterSkinUrl, getSkinCount, characterList as _charList, starConfig as _starCfg, getEffectiveBaseStats, getCharacterDefeatedUrl } from '../plugins/characters'
@@ -16,7 +17,15 @@ import { getHeroArt } from '../plugins/heroArt'
 import { getHeroCombatLoadout } from '../plugins/heroProgression'
 import { heroGear } from '../plugins/heroGear'
 import { getHeroBoss, heroBosses } from '../plugins/heroBosses'
+import { buildMirror, shadowBonusDrop, SHADOW_DIFFICULTIES, normalizeShadowDifficulty } from '../plugins/daoShadow.js'
+import { getBossPhaseConfig, initBossPhaseState, getTowerBossPhase } from '../plugins/bossPhases.js'
+import { aggregateDaoFruitMods } from '../plugins/daoFruit.js'
+import { reincarnationModifier } from '../plugins/reincarnation.js'
 import { createHeroCombat } from '../plugins/heroCombat'
+import { applyFormationToEntity, formationMasteryBonus } from '../plugins/formations'
+import { rollEliteAffix, applyEliteToEntity } from '../plugins/elites'
+import { aggregateOmenEnemy, aggregateOmenTeam } from '../plugins/omens'
+import { resolveTowerBattle, generateTowerFloor, aggregateBlessings } from '../plugins/tower'
 import { battleImpact, battleSupport, recordBattleEvent } from '../plugins/battlePresentation'
 import { getCombatShield, initBattleSpirit, snapshotBattleResources } from '../plugins/battleResources.js'
 import { motionDuration } from '../plugins/motionSpeed.js'
@@ -1122,6 +1131,7 @@ function generateEquipment(rarity, effectiveZone, options = {}) {
     requiredLevel: getEquipmentRequiredLevel(effectiveZone.id, effectiveZone.difficulty, enhanceLevel),
     sockets,       // M1 新增：灵纹槽数（按品质 0~3）
     runes: new Array(sockets).fill(null), // M1 新增：灵纹镶嵌位（与槽数等长，null 表示空槽）
+    boundSkillId: null, // M2-P0 新增：技能绑定位（null＝未绑定，辅助纹不生效）
     stats: {
       attack,
       health,
@@ -1283,6 +1293,10 @@ function createBossEnemy(bossData, effectiveZone) {
   enemy.tier = 'boss'
   enemy.bossId = bossData.id
   enemy.bossData = bossData
+  // P3：八秘境BOSS阶段脚本（按秘境序号映射）
+  const ZONE_PHASE_INDEX = { forest_edge: 0, misty_valley: 1, phoenix_cave: 2, dragon_abyss: 3, ghost_wasteland: 4, ice_palace: 5, immortal_ruins: 6, chaos_realm: 7 }
+  const phaseIdx = ZONE_PHASE_INDEX[effectiveZone.id]
+  if (phaseIdx != null) initBossPhaseState(enemy, getBossPhaseConfig(phaseIdx))
   return enemy
 }
 
@@ -1519,6 +1533,22 @@ function createCharacterBossEnemy(character, effectiveZone, difficultyKey) {
     enemy.avatar = getHeroArt(art, 'card')
     enemy.portrait = getHeroArt(art, 'portrait')
     enemy.arena = getHeroArt(art, 'arena')
+    // 道影镜像：使用玩家未选分支 + 两枚随机刻印，按难度放大面板
+    const s = store()
+    const playerMember = s.sectMembers?.find(m => m.templateId === character.id)
+    const mirror = buildMirror(character.id, playerMember?.heroProgression)
+    const difficulty = normalizeShadowDifficulty(s.daoShadowDifficulty)
+    const diffDef = SHADOW_DIFFICULTIES[difficulty]
+    enemy.mirror = mirror
+    enemy.mirrorDifficulty = difficulty
+    enemy.name = `${character.name}·道影（${mirror.branch || '随机'}）`
+    enemy.bossData.traits = ['道影镜像', `分支·${mirror.branch || '随机'}`, diffDef.name]
+    if (diffDef.statMult !== 1) {
+      enemy.stats.health = Math.floor(enemy.stats.health * diffDef.statMult)
+      enemy.stats.maxHealth = enemy.stats.health
+      enemy.currentHealth = enemy.stats.health
+      enemy.stats.damage = Math.floor(enemy.stats.damage * diffDef.statMult)
+    }
     return enemy
   }
   // 登场立绘：优先 skin5（专属 BOSS 立绘），skin5 不存在时用该角色最高编号皮肤作为 BOSS 形态
@@ -1745,7 +1775,44 @@ function generateZoneEnemy(effectiveZone, encounterCount, difficultyKey = 'xiong
     enemy.tier = elite ? 'elite' : 'normal'
     return enemy
   })
-  return { mainEnemy: enemies[0], enemies, hasBoss: false, isElite }
+  // 深度玩法 P0：按难度概率为前排敌人附加精英词缀（机制检定）
+  if (!isElite) {
+    const affix = rollEliteAffix(effectiveZone.difficulty)
+    if (affix) {
+      applyEliteToEntity(enemies[0], affix)
+      enemies[0].tier = 'elite'
+      enemies[0].name = `${enemies[0].eliteName}·${enemies[0].name}`
+    }
+  }
+  // 深度玩法 P1：天命敌方词条（属性级 + 标记，动态机制由战斗引擎读取 omenMods）
+  const omenEnemy = aggregateOmenEnemy(store().omens?.active || [])
+  if (Object.keys(omenEnemy).length) {
+    for (const e of enemies) {
+      e.omenMods = omenEnemy
+      if (omenEnemy.defenseMult) e.stats.defense = Math.floor(e.stats.defense * omenEnemy.defenseMult)
+      if (omenEnemy.speedMult) e.stats.speed = Math.floor(e.stats.speed * omenEnemy.speedMult)
+      if (omenEnemy.openingShieldPct) e.openingShieldPct = (e.openingShieldPct || 0) + omenEnemy.openingShieldPct
+      if (omenEnemy.statMult) { e.stats.maxHealth = Math.floor(e.stats.maxHealth * omenEnemy.statMult); e.currentHealth = e.stats.maxHealth; e.stats.damage = Math.floor(e.stats.damage * omenEnemy.statMult) }
+      if (omenEnemy.bossHpMult && e.isBoss) { e.stats.maxHealth = Math.floor(e.stats.maxHealth * omenEnemy.bossHpMult); e.currentHealth = e.stats.maxHealth }
+      if (omenEnemy.bossAtkMult && e.isBoss) e.stats.damage = Math.floor(e.stats.damage * omenEnemy.bossAtkMult)
+    }
+  }
+  // 深度玩法 P3：轮回·N转修饰档（3转起，敌人属性×(1+0.5N)、掉落×(1+0.3N)）
+  const s3 = store()
+  const maxCycle = Math.max(1, ...(s3.sectMembers || []).map(m => m.heroProgression?.cycle || 1))
+  const reincMod = reincarnationModifier(maxCycle)
+  let reincDropMult = 1
+  if (reincMod) {
+    reincDropMult = reincMod.dropMult
+    for (const e of enemies) {
+      e.stats.maxHealth = Math.floor(e.stats.maxHealth * reincMod.enemyMult)
+      e.currentHealth = e.stats.maxHealth
+      e.stats.damage = Math.floor(e.stats.damage * reincMod.enemyMult)
+      e.stats.defense = Math.floor(e.stats.defense * reincMod.enemyMult)
+      e.reincarnationTier = reincMod.name
+    }
+  }
+  return { mainEnemy: enemies[0], enemies, hasBoss: false, isElite, reincDropMult }
 }
 
 function grantBossMaterialDrops(enemy, zoneId) {
@@ -1940,6 +2007,19 @@ function grantCharacterBossDrops(enemy, effectiveZone) {
     }
     for (let i = 0; i < amount; i++) s.gainMaterial(ticketItem)
     drops.push({ ...ticketItem, type: 'boss_ticket', amount })
+  }
+  // 道影镜像难度额外掉落：劫→悟道残章 / 灭→合击残页
+  if (enemy.mirrorDifficulty && enemy.mirrorDifficulty !== 'shi') {
+    const bonus = shadowBonusDrop(enemy.mirrorDifficulty)
+    if (bonus.insightPage) {
+      s.insightPages = (s.insightPages || 0) + bonus.insightPage
+      drops.push({ type: 'insight_page', name: '悟道残章', amount: bonus.insightPage })
+    }
+    if (bonus.comboPage) {
+      const comboId = s.comboState?.equipped?.[0] || 'frostfire'
+      s.gainComboPages(comboId, bonus.comboPage)
+      drops.push({ type: 'combo_page', name: '合击残页', amount: bonus.comboPage })
+    }
   }
   return drops
 }
@@ -2846,6 +2926,19 @@ function grantReward(effectiveZone, isIdleMode = false, isBoss = false) {
     }
   }
 
+  // 辅助纹掉落（M2-P0）：任一主角达化神后开放，与首个辅助槽解锁同节奏；Boss 概率更高
+  const supportUnlocked = (s.sectMembers || []).some(m => m.heroProgression && m.heroProgression.unlockedRealm >= 2)
+  if (supportUnlocked) {
+    const supportChance = isBoss ? 0.18 : (craftZoneIdx >= 3 ? 0.015 + craftZoneIdx * 0.002 : 0)
+    if (Math.random() < supportChance) {
+      const supportRune = getRandomSupportRune(craftZoneIdx)
+      if (supportRune) {
+        if (typeof s.gainRune === 'function') s.gainRune(supportRune)
+        rewards.push({ type: 'rune', amount: 1, name: '辅助纹·' + supportRune.name, rarity: supportRune.rarity, rune: supportRune, support: true })
+      }
+    }
+  }
+
   // 通关灭世难度：一次性解锁该秘境所有未解锁丹方
   // 修复「通关迷雾谷灭世后只解锁培元丹，其他 5 个丹方未解锁」的问题
   // 之前逻辑：15% 概率触发 + 随机选 1 个解锁，导致通关多次仍可能只解锁 1 个
@@ -3284,6 +3377,36 @@ function createMemberCombatEntity(member) {
   entity.role = member.role || 'vanguard'
   entity.portrait = getHeroArt(member, 'card')
   entity.arenaSprite = getHeroArt(member, 'arena')
+  // 深度玩法 P0：装配账号级阵势与合击（仅五主角生效）
+  if (member.heroProgression) {
+    const s = store()
+    entity.comboState = s.comboState
+    const formationId = s.formation?.active || 'none'
+    applyFormationToEntity(entity, formationId, formationMasteryBonus(s.formation, formationId))
+    // 深度玩法 P1：天命我方词条
+    const omenTeam = aggregateOmenTeam(s.omens?.active || [])
+    if (Object.keys(omenTeam).length) {
+      entity.omenMods = omenTeam
+      if (omenTeam.atkMult) entity.stats.damage = Math.floor(entity.stats.damage * omenTeam.atkMult)
+      if (omenTeam.speedMult) entity.stats.speed = Math.floor(entity.stats.speed * omenTeam.speedMult)
+      if (omenTeam.healTakenMult != null) entity.healTakenMult = (entity.healTakenMult ?? 1) * omenTeam.healTakenMult
+      if (omenTeam.noHeal) entity.noHeal = true
+      if (omenTeam.shieldCapMult != null) entity.shieldCapMult = omenTeam.shieldCapMult
+      if (omenTeam.spiritRegenDelta) entity.spiritRegenDelta = (entity.spiritRegenDelta || 0) + omenTeam.spiritRegenDelta
+      if (omenTeam.firstCdAdd) entity.firstCdAdd = omenTeam.firstCdAdd
+    }
+    // 深度玩法 P3：道果树全队永久加成
+    const fruit = aggregateDaoFruitMods(s.daoFruit?.nodes || [])
+    if (fruit.attackMult) entity.stats.damage = Math.floor(entity.stats.damage * fruit.attackMult)
+    if (fruit.healthMult) { entity.stats.maxHealth = Math.floor(entity.stats.maxHealth * fruit.healthMult); entity.stats.health = entity.stats.maxHealth; entity.currentHealth = entity.stats.maxHealth }
+    if (fruit.defenseMult) entity.stats.defense = Math.floor(entity.stats.defense * fruit.defenseMult)
+    if (fruit.critRateAdd) entity.stats.critRate = Math.min(0.95, (entity.stats.critRate || 0) + fruit.critRateAdd)
+    if (fruit.critDamageAdd) entity.stats.critDamageBoost = (entity.stats.critDamageBoost || 0.5) + fruit.critDamageAdd
+    if (fruit.finalReduceAdd) entity.stats.finalDamageReduce = Math.min(0.95, (entity.stats.finalDamageReduce || 0) + fruit.finalReduceAdd)
+    if (fruit.spiritRegenAdd) entity.spiritRegenDelta = (entity.spiritRegenDelta || 0) + fruit.spiritRegenAdd
+    if (fruit.shieldCapAdd) entity.shieldCapMult = (entity.shieldCapMult ?? 1) + fruit.shieldCapAdd
+    entity.daoFruitMods = fruit
+  }
   return entity
 }
 
@@ -3599,6 +3722,8 @@ async function executeRound(effectiveZone, { animate = true } = {}) {
     },
     shield: events ? (source, target, amount, skillName) => recordSupport('shield', source, target, amount, skillName) : undefined,
     impact: recordImpact,
+    combo: () => { const s = store(); if (typeof s.trackSeason === 'function') s.trackSeason('comboTriggers', 1) },
+    phase: (enemy, phase) => { roundLog.push(`⚠️ ${enemy.name}进入阶段「${phase.name}」（${enemy.bossPhase?.config?.hint || ''}）`) },
     startCast: events ? () => { castStart = events.length } : undefined,
     cast: (player, skill, support, target) => {
       if (support) roundLog.push(`✨ ${player.name}施展「${skill.name}」`)
@@ -4247,13 +4372,28 @@ async function runIdleEncounter() {
       if (victory) {
         rewards = grantReward(effectiveZone, true, isBossEncounter)
         s.dungeonTotalKills++; s.explorationCount++
+        // 深度玩法 P0：每场胜利累计当前阵势熟练度
+        if (s.heroRosterVersion) s.recordFormationBattle()
+        // 深度玩法 P3：赛季周常进度（挂机场次 / 道影胜利）
+        if (typeof s.trackSeason === 'function') {
+          s.trackSeason('idleBattles', 1)
+          if (isBossEncounter && enemies.some(e => e.mirrorDifficulty)) s.trackSeason('shadowWins', 1)
+        }
+        // 深度玩法 P1：机缘触发（每10场）+ 天命奖励倍率
+        s.encounters = s.encounters || { sinceLast: 0 }
+        s.encounters.sinceLast = (s.encounters.sinceLast || 0) + 1
+        if (s.encounters.sinceLast >= 10 && !isBossEncounter && typeof s.runEncounter === 'function') s.runEncounter(Math.max(1, effectiveZone.difficulty))
+        const omenReward = s.getOmenReward ? s.getOmenReward() : {}
+        if (omenReward.omenMark) s.gainOmenMarks(omenReward.omenMark)
+        const omenStoneMult = 1 + (omenReward.stone || 0)
+        const omenExpMult = 1 + (omenReward.exp || 0)
         const recoverRatio = Math.max(0.3, 0.8 - effectiveZone.difficulty * 0.06)
-        const recovered = Math.max(1, Math.round(diff.spiritCost * recoverRatio))
+        const recovered = Math.max(1, Math.round(diff.spiritCost * recoverRatio * omenStoneMult))
         s.spiritStones += recovered
         runStats.value.spiritStones += recovered
         // dungeon 胜利恢复修为：直接走 s.cultivate()，修为获取（expGain）由 cultivate 内部统一加成。
         // 原 cultivationRate（修炼速度）已废弃改用 expGain，避免双重相乘导致膨胀。
-        const cultBonus = Math.round(5 * effectiveZone.difficulty * (1 + recoverRatio * 0.5))
+        const cultBonus = Math.round(5 * effectiveZone.difficulty * (1 + recoverRatio * 0.5) * omenExpMult)
         s.cultivate(cultBonus)
         runStats.value.cultivation += cultBonus
         // 奇遇系统：每 10 次探索有较高概率触发一次事件（events.js）
@@ -5028,4 +5168,18 @@ export function useIdleSystem() {
 
 // 模块级命名导出 initIdle：App.vue 通过 `const { initIdle } = await import('./composables/useIdleSystem')` 动态加载
 // initIdle 定义在上方（模块作用域），此处仅补充导出声明
-export { initIdle, generateEquipment, generateZoneEnemy, createBossEnemy, createCharacterBossEnemy, createMemberCombatEntity }
+export { initIdle, generateEquipment, generateZoneEnemy, createBossEnemy, createCharacterBossEnemy, createMemberCombatEntity, climbTower }
+
+// 深度玩法 P1：心魔塔爬层（同步解算一层，胜利自动结算首通奖励并推进）
+function climbTower() {
+  const s = store()
+  if (!s.tower?.inRun) return { error: '未开始心魔塔挑战' }
+  const team = s.getTeamMembersDetail().filter(m => m.heroProgression)
+  if (!team.length) return { error: '需五主角出战' }
+  const players = team.map(createMemberCombatEntity)
+  const floorCfg = generateTowerFloor(s.tower.currentFloor)
+  const mods = aggregateBlessings(s.tower.blessings)
+  const battle = resolveTowerBattle(players, floorCfg, mods, { createHeroCombat, CombatEntity, CombatManager })
+  const settlement = battle.win ? s.applyTowerWin() : null
+  return { ...battle, floor: floorCfg.floor, isBoss: floorCfg.isBoss, settlement }
+}

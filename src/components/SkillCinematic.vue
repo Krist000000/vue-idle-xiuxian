@@ -1,9 +1,13 @@
 <template>
   <!-- 技能释放特写演出：嵌入 BattleStage 内，按技能类型分方位（攻击/debuff靠敌方，治疗/buff靠我方） -->
-  <!-- PixiJS canvas：独立于 .skill-cinematic 的 v-if，保证预热时 canvas 已存在 -->
-  <canvas ref="pixiCanvasRef" class="pixi-fx-canvas"></canvas>
+  <!-- pixelfx 开源代码特效 canvas：独立于 .skill-cinematic 的 v-if，定位/尺寸由播放运行时设置 -->
+  <canvas ref="pixelCanvasRef" class="pixel-fx-canvas"></canvas>
   <div v-if="show" class="skill-cinematic" :class="[sideClass, { 'in-battle': liveSpotlight }]" aria-hidden="true">
       <template v-if="!liveSpotlight">
+      <!-- 极致档专属：暗场压暗 + 体积光 + 速度线 -->
+      <div v-if="isUltra" :key="`dim-${animKey}`" class="cinematic-dim"></div>
+      <div v-if="isUltra" :key="`rays-${animKey}`" class="cinematic-rays" :style="{ '--ray-color': skillColor }"></div>
+      <div v-if="isUltra" :key="`lines-${animKey}`" class="cinematic-speedlines"></div>
       <!-- 全屏属性色光闪 -->
       <div :key="`flash-${animKey}`" class="skill-flash" :style="{ background: flashBg }"></div>
       <!-- 中心光晕 -->
@@ -11,21 +15,21 @@
 
       <!-- 专属图形特效：按技能属性系渲染不同图形，纯 transform/opacity 走 GPU 合成层 -->
       <!-- 暗系：旋转黑洞漩涡（PixiJS 序列帧优先，回退 CSS） -->
-      <div v-if="skillFx === 'vortex' && !usePixiFxFlag" :key="`fx-${animKey}`" class="fx-vortex">
+      <div v-if="skillFx === 'vortex' && !usePixelFxFlag" :key="`fx-${animKey}`" class="fx-vortex">
         <div class="vortex-ring r1" :style="{ borderColor: skillColor, '--c': skillColor }"></div>
         <div class="vortex-ring r2" :style="{ borderColor: skillColor }"></div>
         <div class="vortex-ring r3" :style="{ borderColor: skillColor }"></div>
         <div class="vortex-core" :style="{ background: glowBg }"></div>
       </div>
       <!-- 火系：腾起火焰粒子 -->
-      <!-- PixiJS 序列帧优先（WebGL 可用时）：usePixiFxFlag=true 时不渲染此 CSS 分支 -->
+      <!-- CSS 图形兜底（pixelfx 加载/播放失败时）：usePixelFxFlag=true 时不渲染此分支 -->
       <!-- CSS fallback：WebGL 不可用或 PixiJS 初始化失败时仍走原 CSS 火焰粒子 -->
-      <div v-else-if="skillFx === 'flames' && !usePixiFxFlag" :key="`fx-${animKey}`" class="fx-flames">
+      <div v-else-if="skillFx === 'flames' && !usePixelFxFlag" :key="`fx-${animKey}`" class="fx-flames">
         <div v-for="i in 7" :key="i" class="flame-particle"
           :style="{ '--c': skillColor, left: `${15 + i * 10}%`, animationDelay: `${i * 0.08}s` }"></div>
       </div>
       <!-- 雷系：Z字闪电链 -->
-      <div v-else-if="skillFx === 'lightning' && !usePixiFxFlag" :key="`fx-${animKey}`" class="fx-lightning">
+      <div v-else-if="skillFx === 'lightning' && !usePixelFxFlag" :key="`fx-${animKey}`" class="fx-lightning">
         <svg class="lightning-svg" viewBox="0 0 100 100" preserveAspectRatio="none">
           <polyline :stroke="skillColor" points="50,0 40,30 60,35 45,65 55,70 50,100" />
           <polyline class="bolt2" :stroke="skillColor" points="30,5 20,35 40,40 25,70 35,75 30,100" />
@@ -33,7 +37,7 @@
         </svg>
       </div>
       <!-- 冰系：六角冰晶 -->
-      <div v-else-if="skillFx === 'crystal' && !usePixiFxFlag" :key="`fx-${animKey}`" class="fx-crystal">
+      <div v-else-if="skillFx === 'crystal' && !usePixelFxFlag" :key="`fx-${animKey}`" class="fx-crystal">
         <div class="crystal-shape" :style="{ borderColor: skillColor }">
           <div class="crystal-arm a1" :style="{ background: skillColor }"></div>
           <div class="crystal-arm a2" :style="{ background: skillColor }"></div>
@@ -42,42 +46,42 @@
         <div class="crystal-shape small" :style="{ borderColor: skillColor }"></div>
       </div>
       <!-- 毒系：冒泡毒气云 -->
-      <div v-else-if="skillFx === 'cloud' && !usePixiFxFlag" :key="`fx-${animKey}`" class="fx-cloud">
+      <div v-else-if="skillFx === 'cloud' && !usePixelFxFlag" :key="`fx-${animKey}`" class="fx-cloud">
         <div v-for="i in 6" :key="i" class="cloud-bubble"
           :style="{ '--c': skillColor, left: `${10 + i * 14}%`, animationDelay: `${i * 0.12}s` }"></div>
       </div>
       <!-- 木系：向上生长的藤蔓 -->
-      <div v-else-if="skillFx === 'vines' && !usePixiFxFlag" :key="`fx-${animKey}`" class="fx-vines">
+      <div v-else-if="skillFx === 'vines' && !usePixelFxFlag" :key="`fx-${animKey}`" class="fx-vines">
         <div v-for="i in 5" :key="i" class="vine" :style="{ '--c': skillColor, left: `${15 + i * 16}%`, animationDelay: `${i * 0.1}s` }">
           <div class="vine-leaf" :style="{ background: skillColor }"></div>
         </div>
       </div>
       <!-- 剑系：交叉剑光斜劈 -->
-      <div v-else-if="skillFx === 'slash' && !usePixiFxFlag" :key="`fx-${animKey}`" class="fx-slash">
+      <div v-else-if="skillFx === 'slash' && !usePixelFxFlag" :key="`fx-${animKey}`" class="fx-slash">
         <div class="slash-line s1" :style="`--c:${skillColor}`"></div>
         <div class="slash-line s2" :style="`--c:${skillColor}`"></div>
         <div class="slash-line s3" :style="`--c:${skillColor}`"></div>
       </div>
       <!-- 土系：升起岩石尖刺 -->
-      <div v-else-if="skillFx === 'spikes' && !usePixiFxFlag" :key="`fx-${animKey}`" class="fx-spikes">
+      <div v-else-if="skillFx === 'spikes' && !usePixelFxFlag" :key="`fx-${animKey}`" class="fx-spikes">
         <div v-for="i in 7" :key="i" class="spike"
           :style="{ '--c': skillColor, left: `${8 + i * 12}%`, animationDelay: `${i * 0.07}s` }"></div>
       </div>
       <!-- 风系：旋转龙卷风圈 -->
-      <div v-else-if="skillFx === 'tornado' && !usePixiFxFlag" :key="`fx-${animKey}`" class="fx-tornado">
+      <div v-else-if="skillFx === 'tornado' && !usePixelFxFlag" :key="`fx-${animKey}`" class="fx-tornado">
         <div class="tornado-ring r1" :style="{ borderColor: skillColor }"></div>
         <div class="tornado-ring r2" :style="{ borderColor: skillColor }"></div>
         <div class="tornado-ring r3" :style="{ borderColor: skillColor }"></div>
         <div class="tornado-ring r4" :style="{ borderColor: skillColor }"></div>
       </div>
       <!-- 水系：横向波纹 -->
-      <div v-else-if="skillFx === 'waves' && !usePixiFxFlag" :key="`fx-${animKey}`" class="fx-waves">
+      <div v-else-if="skillFx === 'waves' && !usePixelFxFlag" :key="`fx-${animKey}`" class="fx-waves">
         <div class="wave-line w1" :style="{ borderColor: skillColor }"></div>
         <div class="wave-line w2" :style="{ borderColor: skillColor }"></div>
         <div class="wave-line w3" :style="{ borderColor: skillColor }"></div>
       </div>
       <!-- 光系：八芒星放射 -->
-      <div v-else-if="skillFx === 'star' && !usePixiFxFlag" :key="`fx-${animKey}`" class="fx-star" :style="{ '--c': skillColor }">
+      <div v-else-if="skillFx === 'star' && !usePixelFxFlag" :key="`fx-${animKey}`" class="fx-star" :style="{ '--c': skillColor }">
         <div class="star-rays">
           <div v-for="i in 8" :key="i" class="star-ray"
             :style="{ '--rot': `${(i - 1) * 45}deg`, background: `linear-gradient(to top, transparent, ${skillColor})`, animationDelay: `${(i - 1) * 0.05}s` }"></div>
@@ -85,14 +89,14 @@
         <div class="star-core" :style="{ background: glowBg }"></div>
       </div>
       <!-- 战系：向下冲击拳印 -->
-      <div v-else-if="skillFx === 'impact' && !usePixiFxFlag" :key="`fx-${animKey}`" class="fx-impact">
+      <div v-else-if="skillFx === 'impact' && !usePixelFxFlag" :key="`fx-${animKey}`" class="fx-impact">
         <div class="impact-diamond d1" :style="{ borderColor: skillColor }"></div>
         <div class="impact-diamond d2" :style="{ borderColor: skillColor }"></div>
         <div class="impact-diamond d3" :style="{ borderColor: skillColor }"></div>
         <div class="impact-core" :style="{ background: skillColor }"></div>
       </div>
       <!-- 阵法系：符箓六芒星阵（双三角反向旋转 + 外圈符文 + 中心脉冲） -->
-      <div v-else-if="skillFx === 'hexagram' && !usePixiFxFlag" :key="`fx-${animKey}`" class="fx-hexagram">
+      <div v-else-if="skillFx === 'hexagram' && !usePixelFxFlag" :key="`fx-${animKey}`" class="fx-hexagram">
         <div class="hex-outer-ring" :style="{ borderColor: skillColor }"></div>
         <div class="hex-rune-ring" :style="{ borderColor: skillColor }"></div>
         <div class="hex-tri-up" :style="{ '--tri-color': skillColor }"></div>
@@ -109,7 +113,7 @@
       <div
         :key="`banner-${animKey}`"
         class="skill-banner"
-        :class="'type-' + skillType"
+        :class="['type-' + skillType, { 'is-ultra': isUltra }]"
         :style="{ '--skill-color': skillColor }"
       >
         <div
@@ -130,67 +134,30 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, onUnmounted } from 'vue'
 import { useIdleSystem } from '../composables/useIdleSystem'
-import { usePixiFx } from '../composables/usePixiFx'
-import { generateFxFramesByType } from '../composables/generateFxFrames'
 import { usePlayerStore } from '../stores/player'
 import { getCharacterAvatar } from '../plugins/characters'
+import { atLeast, normalizeFxQuality } from '../effects/quality.js'
 
 const { skillCastEvent } = useIdleSystem()
-const props = defineProps({ event: Object, embedded: Boolean })
+const props = defineProps({ event: Object, embedded: Boolean, lab: Boolean })
 const playerStore = usePlayerStore()
 const liveSpotlight = ref(false)
+// 演出档位：ultra=暗场+体积光+慢镜头；high=全量；medium=去震屏灵光；low=仅横幅
+const isUltra = computed(() => normalizeFxQuality(playerStore.fxQuality) === 'ultra')
 
-// PixiJS 序列帧播放器（单例）
-const fx = usePixiFx()
-// PixiJS canvas ref：模板提供，传给 fx.ensureReady(canvas)
-// 独立于 v-if="show"，保证预热时 canvas 已存在
-const pixiCanvasRef = ref(null)
-// 当前演出是否走 PixiJS 路径。true=隐藏 CSS 分支；false=回退 CSS
-// 初始为 false（不阻塞首屏），演出触发时按需置 true
-const usePixiFxFlag = ref(false)
-// 序列帧缓存：按 fx 类型缓存（只生成一次，后续复用）
-// 已支持类型由 generateFxFramesByType 决定，未知类型返回 null → 回退 CSS
-const fxFramesCache = new Map()
-// 预热状态：true=PixiJS Application 已就绪，可直接 play
-let pixiReady = false
-
-/**
- * 获取指定 fx 类型的序列帧（懒生成 + 缓存）
- * @param {string} fxType
- * @returns {string[]|null}  dataURL 数组；null=该类型未实现 PixiJS 序列帧，回退 CSS
- */
-function getFxFrames(fxType) {
-  if (!fxFramesCache.has(fxType)) {
-    const frames = generateFxFramesByType(fxType)
-    if (frames) fxFramesCache.set(fxType, frames)
-    else return null
+// pixelfx 开源代码特效 canvas（2D 绘制，无 WebGL 依赖，高/中画质通用）
+const pixelCanvasRef = ref(null)
+// 当前演出是否走 pixelfx 路径。true=隐藏 CSS 图形分支；false=回退 CSS
+const usePixelFxFlag = ref(false)
+let currentPixelHandle = null
+function stopPixelHandle() {
+  if (currentPixelHandle) {
+    try { currentPixelHandle.stop() } catch (_) {}
+    currentPixelHandle = null
   }
-  return fxFramesCache.get(fxType)
 }
-
-// 组件挂载后空闲时预热 PixiJS（避免首次演出卡顿）
-function warmupPixi() {
-  if (playerStore.fxQuality !== 'high' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return Promise.resolve(false)
-  if (pixiReady) return Promise.resolve(true)
-  if (!pixiCanvasRef.value) {
-    nextTick(() => warmupPixi())
-    return Promise.resolve(false)
-  }
-  return fx.ensureReady(pixiCanvasRef.value).then(ready => {
-    if (!ready) return false
-    pixiReady = true
-    return true
-  }).catch(() => false)
-}
-
-onMounted(() => {
-  if (props.embedded) return
-  // 延迟到 idle，不阻塞渲染
-  const scheduleIdle = window.requestIdleCallback || ((cb) => setTimeout(cb, 1500))
-  scheduleIdle(() => warmupPixi())
-})
 
 const show = ref(false)
 const skillName = ref('')
@@ -227,6 +194,30 @@ const skillTypeLabel = computed(() => SKILL_TYPE_LABEL[skillType.value] || '技 
 function resolveSide(type) {
   if (['skill_attack', 'debuff', 'control'].includes(type)) return 'right'
   return 'left'
+}
+
+/**
+ * 技能命中强化层（开源库：GSAP 震动 + party.js 灵光）
+ * 仅在 pixelfx 核心视觉播放成功后触发；失败静默，不影响原演出
+ */
+async function playSkillImpact() {
+  try {
+    const host = pixelCanvasRef.value?.parentElement
+    if (!host) return
+    const [{ shake }, { sparkles }] = await Promise.all([
+      import('../effects/juice.js'),
+      import('../effects/party.js'),
+    ])
+    const pct = fxSide.value === 'left' ? 0.23 : fxSide.value === 'right' ? 0.85 : 0.5
+    const heavy = isUltra.value
+    shake(host, heavy ? { intensity: 8, duration: 0.45 } : { intensity: 5, duration: 0.35 }).catch(() => {})
+    // 锚点灵光：临时 1px 定位元素供 party.js 取坐标，播完即移除
+    const anchor = document.createElement('div')
+    anchor.style.cssText = `position:absolute;left:${pct * 100}%;top:50%;width:1px;height:1px;pointer-events:none;`
+    host.appendChild(anchor)
+    sparkles(anchor, { count: heavy ? 22 : 12 }).catch(() => {})
+    setTimeout(() => anchor.remove(), 1600)
+  } catch (e) { /* 强化层失败不影响主演出 */ }
 }
 
 // 技能名拆字数组保留给旧版演出扩展使用
@@ -302,12 +293,12 @@ watch(() => props.event || skillCastEvent.value, async (evt) => {
   }
   if (!evt.ts || !evt.isBoss || document.hidden) return
   liveSpotlight.value = evt === props.event
-  // 全局节流：4 秒内只接受 1 次事件，彻底避免任何形式的演出堆叠
-  if (evt.ts - lastGlobalCastTs < GLOBAL_SKILL_THROTTLE_MS) return
+  // 全局节流：4 秒内只接受 1 次事件，彻底避免任何形式的演出堆叠（lab 演武场免节流）
+  if (!props.lab && evt.ts - lastGlobalCastTs < GLOBAL_SKILL_THROTTLE_MS) return
   // 同技能冷却：5 秒内同名同角色不重复（避免每回合都弹同一个技能）
   const skillKey = `${evt.casterName}-${evt.skillName}`
   const prevTs = skillCooldownMap.get(skillKey) || 0
-  if (evt.ts - prevTs < SAME_SKILL_COOLDOWN_MS) return
+  if (!props.lab && evt.ts - prevTs < SAME_SKILL_COOLDOWN_MS) return
 
   lastGlobalCastTs = evt.ts
   lastCastTs = evt.ts
@@ -320,9 +311,8 @@ watch(() => props.event || skillCastEvent.value, async (evt) => {
     }
   }
 
-  // 关键：新事件到来时先停止上一次未播完的 PixiJS 序列帧
-  // 原实现未 stop，多次 play 叠加在 canvas 上 → GPU 负载暴涨卡顿
-  try { fx.stop() } catch (e) { /* fx 可能未初始化，忽略 */ }
+  // 关键：新事件到来时先停止上一次未播完的 pixelfx 特效
+  stopPixelHandle()
 
   skillName.value = evt.skillName || ''
   casterName.value = evt.casterName || ''
@@ -343,97 +333,70 @@ watch(() => props.event || skillCastEvent.value, async (evt) => {
   fxSide.value = resolveSide(skillType.value)
   animKey.value++
   show.value = true
-  scheduleAutoHide(liveSpotlight.value ? 920 : 3000)
+  // 极致档延长演出并放慢特效（慢镜头）
+  scheduleAutoHide(liveSpotlight.value ? 920 : isUltra.value ? 3400 : 3000)
   if (liveSpotlight.value) {
-    usePixiFxFlag.value = false
+    usePixelFxFlag.value = false
     return
   }
 
-  // PixiJS 序列帧播放（通用）：按 skillFx 类型查找已实现的序列帧
-  // 已实现 13 系全部走 WebGL，未知类型 generateFxFramesByType 返回 null → 回退 CSS
-  // 关键修复：演出时机紧凑，必须用预热好的资源零延迟播放
+  // pixelfx 开源代码特效（核心视觉）：13 系映射 + 属性色自动调色板
+  // 2D canvas 绘制，无 WebGL 依赖，高/中画质通用；低画质与减弱动画只留横幅
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  const frames = playerStore.fxQuality === 'high' && !reduced ? getFxFrames(c.fx) : null
-  if (frames) {
-    if (pixiReady) {
-      // 预热已完成：直接播放
-      try {
-        const ok = await fx.play({
-          frames,
-          fps: 24,
-          tint: c.color,
-          scale: 0.82,
-          loop: false,
-          side: fxSide.value
-        })
-        usePixiFxFlag.value = ok  // true=隐藏 CSS 分支，false=回退 CSS
-      } catch (e) {
-        console.warn('[SkillCinematic] PixiJS play failed, fallback to CSS:', e)
-        usePixiFxFlag.value = false
-      }
-    } else {
-      // 预热未完成：尝试立即同步预热（不等 idle），最多等 500ms
-      // 500ms 内初始化成功 → 走 WebGL；超时 → 回退 CSS
-      usePixiFxFlag.value = false  // 先显示 CSS 分支（不空白）
-      const ready = await Promise.race([
-        warmupPixi(),
-        new Promise(resolve => setTimeout(() => resolve(false), 500))
-      ])
-      if (ready) {
-        // WebGL 就绪：切到 PixiJS（CSS 分支会被 usePixiFxFlag=true 隐藏）
-        try {
-          const ok = await fx.play({
-            frames,
-            fps: 24,
-            tint: c.color,
-            scale: 0.82,
-            loop: false,
-            side: fxSide.value
-          })
-          usePixiFxFlag.value = ok
-        } catch (e) {
-          usePixiFxFlag.value = false
+  usePixelFxFlag.value = false
+  if (atLeast(playerStore.fxQuality, 'medium') && !reduced && pixelCanvasRef.value) {
+    try {
+      const { playSkillPixelFx } = await import('../effects/skillFx.js')
+      const stageH = pixelCanvasRef.value.parentElement?.clientHeight || 380
+      const pct = fxSide.value === 'left' ? '23%' : fxSide.value === 'right' ? '85%' : '50%'
+      const handle = await playSkillPixelFx(pixelCanvasRef.value, c.fx, c.color, {
+        fitHeight: Math.min(260, Math.round(stageH * 0.6)),
+        x: pct, y: '50%', once: true,
+        timeScale: isUltra.value ? 0.62 : 1,
+      })
+      currentPixelHandle = handle
+      usePixelFxFlag.value = true
+      if (atLeast(playerStore.fxQuality, 'high')) playSkillImpact()
+      handle.done.finally(() => {
+        if (currentPixelHandle === handle) {
+          usePixelFxFlag.value = false
+          currentPixelHandle = null
         }
-      }
-      // 否则保持 CSS fallback
+      })
+    } catch (e) {
+      // pixelfx 加载/播放失败：回退 CSS 图形特效
+      usePixelFxFlag.value = false
     }
-  } else {
-    // 未实现 PixiJS 序列帧的 fx 类型：立即停止任何残留的 PixiJS 播放，走 CSS
-    usePixiFxFlag.value = false
-    fx.stop()
   }
 })
 // 浅 watch：事件对象是顶层整体赋值，无需 deep 递归比较，降低 watch 开销
 
-// 兜底隐藏触发时：show 变为 false 后，同步停止 PixiJS 播放
-// 通过 watch show 而非直接改 scheduleAutoHide，保证所有隐藏路径都覆盖
+// 兜底隐藏触发时：show 变为 false 后，同步停止 pixelfx 播放
 watch(show, (v) => {
-  if (!v && usePixiFxFlag.value) {
-    usePixiFxFlag.value = false
-    fx.stop()
+  if (!v && usePixelFxFlag.value) {
+    usePixelFxFlag.value = false
+    stopPixelHandle()
   }
 })
 
 onUnmounted(() => {
   if (hideTimerId) { clearTimeout(hideTimerId); hideTimerId = null }
-  // 组件卸载：彻底停止 PixiJS 播放（Application 保留为单例供下次使用，避免重建开销）
-  usePixiFxFlag.value = false
-  fx.stop()
+  usePixelFxFlag.value = false
+  stopPixelHandle()
 })
 </script>
 
 <style scoped>
-/* PixiJS WebGL canvas：嵌入 BattleStage 内，absolute 覆盖战斗窗口
-   z-index 40 低于 .skill-cinematic(41)，特效在文字/光晕之下
-   position/inset 由 CSS 控制，usePixiFx.ensureReady 只设 opacity/transition */
-.pixi-fx-canvas {
+/* pixelfx 开源代码特效 canvas：absolute 覆盖战斗窗口，定位/尺寸由 playPixelFx 运行时设置
+   z-index 40 低于 .skill-cinematic(41)，特效在文字/光晕之下 */
+.pixel-fx-canvas {
   position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
+  left: 50%;
+  top: 50%;
+  width: 0;
+  height: 0;
   pointer-events: none;
   z-index: 40;
-  opacity: 0;
 }
 
 /* 技能演出容器：嵌入 BattleStage，absolute 覆盖战斗窗口
@@ -455,6 +418,43 @@ onUnmounted(() => {
    BattleStage 布局：team-side max-width 46% 靠左，头像在 team-side 内居中，
    实际头像中心约在 23% 处，特效锚点对齐到此位置贴近队员头像 */
 .skill-cinematic.fx-side-left { --fx-x: 23%; }
+
+/* ============ 极致档专属层：暗场 + 体积光 + 速度线 ============ */
+.cinematic-dim {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at var(--fx-x, 50%) 50%, transparent 0%, rgba(4, 6, 10, 0.55) 36%, rgba(3, 4, 8, 0.9) 100%);
+  animation: cinematic-dim-in 3.4s ease-out both;
+  will-change: opacity;
+}
+@keyframes cinematic-dim-in { 0% { opacity: 0; } 8%, 78% { opacity: 1; } 100% { opacity: 0; } }
+.cinematic-rays {
+  position: absolute;
+  left: var(--fx-x, 50%);
+  top: 50%;
+  width: 130vmax;
+  height: 130vmax;
+  translate: -50% -50%;
+  background: repeating-conic-gradient(from 0deg, transparent 0 5.6deg, color-mix(in srgb, var(--ray-color, #daa520) 30%, transparent) 5.6deg 6.8deg, transparent 6.8deg 13deg);
+  -webkit-mask-image: radial-gradient(circle, #000 0%, transparent 60%);
+  mask-image: radial-gradient(circle, #000 0%, transparent 60%);
+  mix-blend-mode: screen;
+  opacity: 0;
+  animation: cinematic-rays 3.4s ease-out both;
+  will-change: opacity, transform;
+}
+@keyframes cinematic-rays { 0% { opacity: 0; rotate: 0deg; } 12% { opacity: 0.85; } 80% { opacity: 0.55; } 100% { opacity: 0; rotate: 42deg; } }
+.cinematic-speedlines {
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(90deg, transparent 0 3.2%, rgba(255, 255, 255, 0.07) 3.2% 3.5%, transparent 3.5% 7%);
+  -webkit-mask-image: radial-gradient(circle at var(--fx-x, 50%) 50%, transparent 28%, #000 78%);
+  mask-image: radial-gradient(circle at var(--fx-x, 50%) 50%, transparent 28%, #000 78%);
+  opacity: 0;
+  animation: cinematic-speed 3.4s ease-out both;
+  will-change: opacity, transform;
+}
+@keyframes cinematic-speed { 0% { opacity: 0; scale: 1.22; } 15% { opacity: 1; scale: 1; } 100% { opacity: 0; scale: 1.08; } }
 
 /* 全屏属性色光闪：0.4s 闪一下 */
 .skill-flash {
@@ -1173,6 +1173,10 @@ onUnmounted(() => {
   opacity: 0;
   animation: banner-kicker-in 0.5s ease-out 0.26s forwards;
 }
+
+.skill-banner.is-ultra { width: min(54%, 540px); animation-duration: 3.4s; }
+.skill-banner.is-ultra .banner-portrait { animation-duration: 3.7s; }
+.skill-banner.is-ultra .banner-name { font-size: clamp(34px, 4.2vw, 58px); }
 
 @media (max-width: 640px) {
   .skill-banner {

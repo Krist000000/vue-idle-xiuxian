@@ -1,24 +1,30 @@
 <template>
   <div v-if="frame && points" class="impact-layer" aria-hidden="true"
     :class="[quality, { reduced: frame.reduced }]" :style="{ '--ink': frame.style.color }">
-    <svg v-if="decorated && frame.phase === 'windup' && points.from && !frame.move" :key="`trail-${frame.key}`" class="impact-trails">
-      <path v-for="target in points.targets" :key="target.id" :d="trail(points.from, target.point)" class="travel-trail" />
+    <svg v-if="decorated && frame.phase === 'windup' && points.from && !frame.move && !frame.meleeFx" :key="`trail-${frame.key}`" class="impact-trails">
+      <g v-for="target in points.targets" :key="target.id">
+        <path class="travel-wash" :d="trail(points.from, target.point)" />
+        <path class="travel-trail" :d="trail(points.from, target.point)" pathLength="100" />
+      </g>
     </svg>
     <svg v-if="swordActive" ref="swordSvg" class="impact-trails sword-slash" opacity="0">
       <path class="sword-ribbon" :d="swordShape.ribbon" />
       <path class="sword-edge" :d="swordShape.edge" pathLength="1" stroke-dasharray="1 1" />
     </svg>
-    <template v-if="decorated && frame.phase === 'impact' && (!frame.sword || frame.beat.isDodged)">
+    <template v-if="decorated && frame.phase === 'impact' && (!frame.sword || frame.beat.isDodged) && !frame.meleeFx">
       <div v-for="target in points.targets" :key="`impact-${frame.key}-${target.id}`"
          class="impact-glyph" :class="[frame.styleId, frame.beat.kind, { critical: frame.beat.isCrit && !frame.beat.isDodged, heavy: frame.beat.emphasis === 'heavy' && !frame.beat.isDodged, avoided: frame.beat.isDodged, combo: frame.beat.isCombo && !frame.beat.isDodged, finishing: frame.beat.defenderHP === 0 && frame.beat.defenderId === 'enemy' }]"
         :style="position(target.point)">
         <span class="glyph-ring"></span><span class="glyph-stroke"></span>
-        <span v-if="quality === 'high' && !frame.beat.isDodged" class="glyph-sparks"></span>
+        <span v-if="atLeast(quality, 'high') && !frame.beat.isDodged" class="glyph-sparks"></span>
       </div>
     </template>
     <div v-for="mark in points.marks" :key="`${frame.key}-${mark.index}`" class="impact-number" :class="mark.tone"
       :style="{ ...position(mark.point), '--offset': `${mark.stack * 24}px` }">
       <small v-if="mark.lead">{{ mark.lead }}</small>{{ mark.value }}
+    </div>
+    <div v-if="combo > 1" :key="`combo-${frame.key}-${combo}`" class="combo-badge" :style="comboStyle">
+      <b>{{ combo }}</b><small>连击</small>
     </div>
   </div>
 </template>
@@ -27,10 +33,11 @@
 import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { isSwordMotionArt, sampleSwordSlash, swordProgress } from '../plugins/swordMotion.js'
 import { measureMeleeStop } from '../plugins/meleeMotion.js'
+import { atLeast } from '../effects/quality.js'
 
 const props = defineProps({ frame: Object, field: Object, view: String, quality: String })
 const points = shallowRef(null)
-const decorated = computed(() => props.quality !== 'low' && !props.frame?.reduced)
+const decorated = computed(() => atLeast(props.quality, 'medium') && !props.frame?.reduced)
 const position = point => ({ left: `${point.x}px`, top: `${point.y}px` })
 const trail = (from, to) => `M ${from.x} ${from.y} Q ${(from.x + to.x) / 2} ${Math.min(from.y, to.y) - 32} ${to.x} ${to.y}`
 const swordSvg = ref(null)
@@ -83,7 +90,7 @@ function measure() {
       : { x: x + Math.min(12, rect.width * .15), y }
     actors.set(unit.dataset.battleActor, { x, y, release })
   }
-  const locate = id => actors.get(String(id))
+  const locate = id => actors.get(String(id)) || actors.get(`member-${id}`)
   const stacks = new Map()
   const marks = frame.marks.flatMap((mark, index) => {
     const point = locate(mark.id)
@@ -108,6 +115,23 @@ function measure() {
 }
 
 watch(() => [props.frame, props.view], measure, { flush: 'post', immediate: true })
+
+// 连击角标：连续 combo beat 累加，1.8s 无新连击归零
+const combo = ref(0)
+let comboTimer
+watch(() => [props.frame?.key, props.frame?.phase], () => {
+  const beat = props.frame?.beat
+  if (props.frame?.phase !== 'impact' || !beat?.isCombo || beat.isDodged) return
+  combo.value += 1
+  clearTimeout(comboTimer)
+  comboTimer = setTimeout(() => { combo.value = 0 }, 1800)
+})
+const comboStyle = computed(() => {
+  const from = points.value?.from
+  if (!from) return { right: '7%', top: '15%' }
+  return { left: `${from.x}px`, top: `${Math.max(30, from.y - 82)}px` }
+})
+onUnmounted(() => { clearTimeout(comboTimer); observer?.disconnect() })
 let observer
 watch(() => props.field, field => {
   observer?.disconnect()
@@ -117,13 +141,16 @@ watch(() => props.field, field => {
     observer.observe(field)
   }
 }, { flush: 'post', immediate: true })
-onUnmounted(() => observer?.disconnect())
 </script>
 
 <style scoped>
 .impact-layer { position: absolute; inset: 0; z-index: 16; pointer-events: none; overflow: hidden; }
 .impact-trails { width: 100%; height: 100%; overflow: visible; }
-.travel-trail { fill: none; stroke: var(--ink); stroke-linecap: round; stroke-width: 2; stroke-dasharray: 9 6; opacity: .6; }
+/* 墨迹拖尾：底层淡墨晕染 + 表层飞白笔触，笔锋由细到粗并沿路径流动 */
+.travel-wash { fill: none; stroke: var(--ink); stroke-linecap: round; stroke-width: 12; opacity: 0; filter: blur(3px); animation: ink-wash calc(340ms * var(--motion-duration-scale, 1)) ease-out both; }
+.travel-trail { fill: none; stroke: var(--ink); stroke-linecap: round; stroke-width: 4; stroke-dasharray: 22 3 12 2.5 30 4; opacity: 0; filter: drop-shadow(0 0 5px color-mix(in srgb, var(--ink) 60%, transparent)); animation: ink-trail calc(340ms * var(--motion-duration-scale, 1)) cubic-bezier(.2, .7, .2, 1) both; }
+@keyframes ink-trail { 0% { opacity: 0; stroke-dashoffset: 30; stroke-width: 1.5; } 25% { opacity: .92; } 100% { opacity: 0; stroke-dashoffset: -50; stroke-width: 5.5; } }
+@keyframes ink-wash { 0% { opacity: 0; } 30% { opacity: .22; } 100% { opacity: 0; } }
 .sword-ribbon { fill: var(--ink); }
 .sword-edge { fill: none; stroke: #e0f8ff; stroke-width: 2.6; }
 .impact-glyph { position: absolute; width: clamp(36px, 12%, 112px); aspect-ratio: 1; translate: -50% -50%; animation: seal-burst calc(310ms * var(--motion-duration-scale, 1)) ease-out both; color: var(--ink); }
@@ -152,12 +179,20 @@ onUnmounted(() => observer?.disconnect())
 .impact-number { position: absolute; translate: -50% calc(-50% - var(--offset)); display: flex; align-items: baseline; gap: 4px; color: #fff3db; white-space: nowrap; font: 800 clamp(15px, 3.4vw, 29px)/1.05 system-ui, sans-serif; font-variant-numeric: tabular-nums; text-shadow: 0 2px 3px #080c12, 0 0 8px #080c12, 1px 1px #080c12, -1px -1px #080c12; animation: number-rise 320ms ease-out both; }
 .impact-number small { font-size: .53em; letter-spacing: .06em; }
 .impact-number { animation-duration: calc(320ms * var(--motion-duration-scale, 1)); }
-.impact-number.crit { color: #ffcc78; font-size: clamp(21px, 4.2vw, 38px); }
+.impact-number.crit { color: #ffcc78; font-size: clamp(21px, 4.2vw, 38px); -webkit-text-stroke: 1px #7a3b12; text-shadow: 0 2px 3px #080c12, 0 0 12px #ff9d3c80, 0 0 2px #080c12; animation-name: number-pop; }
+.impact-number.combo { color: #ffe9b0; text-shadow: 0 2px 3px #080c12, 0 0 9px #ffb34766, 1px 1px #080c12; }
+.impact-number.crit small, .impact-number.combo small { padding: 1px 5px; border-radius: 3px; background: #7a3b12b0; color: #ffe9c2; }
+.impact-number.dot { font-size: .84em; opacity: .92; }
 .impact-number.heal { color: #9ef0b9; }
 .impact-number.shield { color: #a9d9ff; }
 .impact-number.dot { color: #ffab7e; }
-.impact-number.dodge { color: #cbd7e8; }
-.low .impact-number, .reduced .impact-number { animation: none; }
+.impact-number.dodge { color: #cbd7e8; font-style: italic; }
+.combo-badge { position: absolute; translate: -50% -50%; display: flex; align-items: baseline; gap: 3px; color: #ffe9b0; font: 900 clamp(17px, 3.4vw, 32px)/1 system-ui, sans-serif; white-space: nowrap; text-shadow: 0 2px 4px #080c12, 0 0 12px #ff9d3c90; animation: combo-pop calc(260ms * var(--motion-duration-scale, 1)) cubic-bezier(.2, 1.6, .4, 1) both; }
+.combo-badge b { font-size: 1.35em; color: #ffb347; -webkit-text-stroke: 1px #6b2f0e; }
+.combo-badge small { font-size: .5em; letter-spacing: .14em; }
+@keyframes combo-pop { 0% { transform: scale(1.7); opacity: 0; } 60% { opacity: 1; } 100% { transform: scale(1); opacity: 1; } }
+@keyframes number-pop { 0% { transform: translateY(2px) scale(1.5); } 42% { transform: translateY(-4px) scale(.96); } 100% { transform: translateY(-10px) scale(1); } }
+.low .impact-number, .reduced .impact-number, .low .combo-badge, .reduced .combo-badge { animation: none; }
 @keyframes seal-burst { 0% { opacity: .9; transform: scale(.45); } 35% { opacity: .85; } 100% { opacity: .12; transform: scale(1.18); } }
 @keyframes number-rise { from { transform: translateY(3px) scale(.93); } to { transform: translateY(-8px); } }
 @media (prefers-reduced-motion: reduce) { .impact-trails, .impact-glyph { display: none; } .impact-number { animation: none; } }

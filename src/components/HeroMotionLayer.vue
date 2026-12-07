@@ -57,13 +57,13 @@ function draw(time) {
   const profile = props.idleProfile
   const sheet = !props.action && profile?.mode === 'sheet'
   const index = props.action ? swordFrameAt(swordProgress(props.action, time))
-    : sheet ? Math.floor((idleElapsed + props.phaseOffset * 1000) / 180) % (profile.frames || 24)
+    : sheet ? Math.floor((idleElapsed + props.phaseOffset * 1000) / (profile.frameMs || 180)) % (profile.frames || 24)
     : Math.floor((idleElapsed + props.phaseOffset * 1000) / idleFrameMs)
   const seconds = (idleElapsed + props.phaseOffset * 1000) / 1000
   // 序列帧待机叠加四层动作：整体风摆（以脚底为轴）、左右剪切、呼吸缩放，
   // 以及按身高分配权重的条带风场（发根钉住、长发与衣摆依次加大）。
   // 风动需要逐帧重绘，限到 30fps 控制开销。
-  const pose = sheet ? {
+  const pose = sheet && !profile.baked ? {
     rotate: 0.012 * Math.sin(seconds * 2 * Math.PI / 5.4),
     shear: 0.008 * Math.sin(seconds * 2 * Math.PI / 6.8 + 1.1),
     scale: 1 + 0.010 * Math.sin(seconds * 2 * Math.PI / 4.2),

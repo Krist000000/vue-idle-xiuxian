@@ -207,6 +207,15 @@
               </div>
             </teleport>
           </div>
+        <!-- GM 快捷入口：GM 模式开启后全局悬浮，开始界面/游戏内任何页面都保证可见可点 -->
+        <teleport to="body">
+          <button
+            v-if="playerStore.isGMMode && !isPlaytest"
+            class="gm-float-btn"
+            title="进入 GM 工具"
+            @click="router.push('/gm-tools')"
+          >GM</button>
+        </teleport>
       </n-dialog-provider>
     </n-message-provider>
   </n-config-provider>
@@ -529,7 +538,7 @@ const BreakthroughEffect = defineAsyncComponent(() => import('./components/Break
   const filteredMenuItems = computed(() => {
     return menuItems.value.filter(item => {
       if (item.key === '') return isNewPlayer.value
-      if (item.key === 'gm') return playerStore.isGMMode
+      if (item.key === 'gm') return playerStore.isGMMode && !isPlaytest
       return true
     })
   })
@@ -568,12 +577,17 @@ const BreakthroughEffect = defineAsyncComponent(() => import('./components/Break
       ...(isNewPlayer.value ? [{ label: '欢迎', key: '', icon: HomeOutlined }] : []),
       { label: '宗门', key: 'cultivation', icon: BookOutlined },
       { label: '探索', key: 'exploration', icon: CompassOutlined },
+      { label: '演武', key: 'deep-play', icon: FireOutlined },
+      { label: '心魔塔', key: 'tower', icon: StarOutlined },
+      { label: '长生', key: 'long-term', icon: StarOutlined },
       { label: '八卦炉', key: 'alchemy', icon: FireOutlined },
       { label: '背包', key: 'inventory', icon: ShoppingOutlined },
       { label: '仙缘祈福', key: 'gacha', icon: StarOutlined },
       { label: '攻略', key: 'guide', icon: FileTextOutlined },
       { label: '设置', key: 'settings', icon: SettingOutlined },
-      ...(!isPlaytest && playerStore.isGMMode ? [{ label: 'GM', key: 'gm', icon: SmileOutlined }] : [])
+      // GM 项恒定加入列表，是否显示交由 filteredMenuItems 按 isGMMode 响应式过滤，
+      // 避免依赖 getMenuItems 重建时机导致开关后菜单不刷新
+      { label: 'GM', key: 'gm', icon: SmileOutlined }
     ]
   }
 
@@ -714,6 +728,25 @@ const BreakthroughEffect = defineAsyncComponent(() => import('./components/Break
 </script>
 
 <style>
+  /* GM 全局悬浮入口：开启 GM 模式后任何页面可见，点击直达 GM 工具 */
+  .gm-float-btn {
+    position: fixed;
+    right: 14px;
+    bottom: 150px;
+    z-index: 9999;
+    width: 52px;
+    height: 52px;
+    border-radius: 50%;
+    border: 2px solid #DAA520;
+    background: radial-gradient(circle at 35% 30%, #6b4e12, #2a1f08);
+    color: #FFD700;
+    font-weight: 700;
+    font-size: 15px;
+    letter-spacing: 1px;
+    cursor: pointer;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5), 0 0 12px rgba(218, 165, 32, 0.4);
+  }
+  .gm-float-btn:hover { transform: scale(1.06); }
   .loading-screen {
     position: fixed;
     top: 0;

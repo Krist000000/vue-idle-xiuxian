@@ -16,6 +16,17 @@
       stroke-dasharray="1.2 3.4"
       stroke-linecap="round"
     />
+    <!-- 掉血残影：比血量慢一拍收拢，刚掉的血以浅色留痕（画在血量弧之下） -->
+    <path
+      v-show="ghost > 0"
+      class="ring-ghost"
+      :d="trackPath"
+      fill="none"
+      :stroke-width="stroke"
+      pathLength="100"
+      :stroke-dasharray="`${ghost} 100`"
+      stroke-linecap="round"
+    />
     <path
       v-show="clamped > 0"
       class="ring-hp"
@@ -27,6 +38,10 @@
       :stroke-dasharray="`${clamped} 100`"
       stroke-linecap="round"
     />
+    <!-- 流动光点：沿血环轨道循环（仅高/极致档） -->
+    <circle v-if="flow && clamped > 0" class="ring-dot" r="2.1" cx="0" cy="0">
+      <animateMotion :dur="`${dotDuration}s`" repeatCount="indefinite" :path="trackPath" />
+    </circle>
     <ellipse
       class="ring-inner"
       :cx="W / 2"
@@ -43,12 +58,13 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 const props = defineProps({
   pct: { type: Number, default: 100 },
   stroke: { type: Number, default: 3.4 },
-  tier: { type: String, default: 'normal' }
+  tier: { type: String, default: 'normal' },
+  flow: { type: Boolean, default: false }
 })
 
 const W = 120
@@ -65,6 +81,11 @@ const color = computed(() => {
   if (clamped.value > 30) return '#e3c07a'
   return '#d97066'
 })
+
+// 残影：跟随血量但用更长的过渡，掉血时形成一段浅色尾巴
+const ghost = ref(clamped.value)
+watch(clamped, (now) => { ghost.value = now })
+const dotDuration = computed(() => (props.tier === 'boss' ? 5.2 : 6.4))
 </script>
 
 <style scoped>
@@ -82,6 +103,16 @@ const color = computed(() => {
 
 .ring-hp {
   transition: stroke-dasharray 0.35s ease, stroke 0.3s ease;
+}
+
+.ring-ghost {
+  stroke: rgba(255, 226, 208, 0.62);
+  transition: stroke-dasharray 1.1s cubic-bezier(0.2, 0.6, 0.2, 1) 0.12s;
+}
+
+.ring-dot {
+  fill: #fff6dc;
+  filter: drop-shadow(0 0 2.4px rgba(255, 244, 214, 0.9));
 }
 
 .ground-ring.tier-boss .ring-track {
@@ -104,8 +135,9 @@ const color = computed(() => {
 
 @media (prefers-reduced-motion: reduce) {
   .ground-ring.is-low { animation: none; }
-  .ring-hp { transition: none; }
+  .ring-hp, .ring-ghost { transition: none; }
 }
 
 :global(html.fx-low) .ground-ring.is-low { animation: none; }
+:global(html.fx-low) .ring-ghost { display: none; }
 </style>
