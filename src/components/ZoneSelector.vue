@@ -247,6 +247,10 @@
         >
           开始挂机（{{ selectedDuration }}分钟 · 约 {{ idleEncounterEstimate }} 场 · {{ idleStoneEstimate }} 灵石）
         </button>
+        <div v-if="!isIdling" class="idle-prep-row">
+          <button type="button" class="btn btn-small idle-prep-btn" @click="showChainEditor = true">📜 连招编排</button>
+        </div>
+        <SkillChainEditor v-if="showChainEditor" @close="showChainEditor = false" />
         <!-- 开始挂机前丹药选择弹窗 -->
         <div v-if="showPillSelectModal" class="modal-overlay" @click.self="showPillSelectModal = false">
           <div class="modal-content glass-card pill-select-modal">
@@ -1167,6 +1171,7 @@ import { characterSchools, getCharacterAvatar, getCharacterThumbnail } from '../
 import { getStatName, formatStatValue } from '../plugins/stats'
 import { formatNumber } from '../utils/formatNumber.js'
 import CharacterPortraitModal from './CharacterPortraitModal.vue'
+import SkillChainEditor from './SkillChainEditor.vue'
 import { calculateEquipmentScore, formatEquipmentScore } from '../plugins/buildSystem'
 import { qualityTierLabel, qualityTierClass } from '../utils/affixQuality'
 import { getPillsByZone, pillRecipes } from '../plugins/pills'
@@ -1275,6 +1280,8 @@ const dropMult = computed(() => pillMultText('dropRate'))
 
 // ===== 开始挂机前丹药选择弹窗 =====
 const showPillSelectModal = ref(false)
+// ===== 连招编排弹窗（强敌自动触发的技能序列） =====
+const showChainEditor = ref(false)
 // 可选丹药列表：从 ownedPills 筛选全局 buff 类丹药
 const availableIdlePills = computed(() => {
   const owned = playerStore.ownedPills || {}
@@ -2436,6 +2443,9 @@ onUnmounted(() => {
   gap: 6px;
   margin-bottom: 8px;
 }
+.idle-prep-row { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.idle-prep-btn { border: 1px solid rgba(216, 180, 90, 0.45); color: #d8b45a; background: rgba(216, 180, 90, 0.08); }
+.idle-prep-btn:hover { background: rgba(216, 180, 90, 0.16); }
 .idle-card {
   padding: 8px 4px;
   text-align: center;

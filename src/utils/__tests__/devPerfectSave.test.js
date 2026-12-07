@@ -44,7 +44,7 @@ describe('injectPerfectSave 五角色满级完美存档', () => {
       expect(m.heroProgression.sigils).toHaveLength(2)
       expect(m.level).toBe(60)
       expect(m.baseStats.attack).toBeGreaterThan(1000)
-      expect(m.equippedSkills).toHaveLength(3)
+      expect(m.equippedSkills).toHaveLength(5)
       expect(m.equippedPassives).toHaveLength(4)
     }
     expect(store.level).toBe(getRealmLength())

@@ -349,12 +349,14 @@
         <div class="attr-block" v-if="detailMember && detailMember.skills && detailMember.skills.length">
           <h4 class="sub-title">技能 <span v-if="detailMember.skillSchoolName">{{ detailMember.skillSchoolIcon }} {{ detailMember.skillSchoolName }}</span></h4>
 
-          <!-- 技能装备槽（3 槽位，垂直排列避免溢出） -->
+          <!-- 技能装备槽（5 槽位，垂直排列避免溢出） -->
           <div class="skill-equip-section" v-if="getActiveSkillsForEquip(detailMember).length > 0">
-            <h5 class="equip-sub-title">技能装备槽</h5>
+            <h5 class="equip-sub-title">技能装备槽
+              <button type="button" class="btn-chain-entry" @click="openChainEditor(detailMember)">📜 编排连招</button>
+            </h5>
             <div class="skill-equip-slots">
               <div
-                v-for="slotIdx in 3"
+                v-for="slotIdx in SKILL_SLOT_COUNT"
                 :key="'slot-' + slotIdx"
                 class="skill-equip-slot"
                 :class="{ filled: !!getEquippedSkillAtSlot(detailMember, slotIdx - 1) }"
@@ -488,7 +490,7 @@
               </div>
               <div class="picker-slots">
                 <button
-                  v-for="slotIdx in 3"
+                  v-for="slotIdx in SKILL_SLOT_COUNT"
                   :key="'pick-' + slotIdx"
                   class="picker-slot-btn"
                   @click="confirmEquipToSlot(slotIdx - 1)"
@@ -569,6 +571,7 @@
     <!-- 立绘查看器：复用抽卡时的角色立绘大图弹窗效果 -->
     <CharacterPortraitModal v-if="showPortrait" :character="portraitCharacter" @close="closePortrait" />
     <SwordPractice v-if="showSwordPractice" @close="showSwordPractice = false" />
+    <SkillChainEditor v-if="showChainEditor" :focus-member-id="chainFocusMember" @close="showChainEditor = false" />
     <PetPortraitModal v-if="showPetPortrait" :pet="portraitPet" @close="closePetPortrait" @update-skin="onPetSkinChange" />
 
     <!-- 装备详情弹窗（宗门页长按装备触发，sect 模式：强化按钮替代出售/分解） -->
@@ -683,6 +686,7 @@ import { usePlayerStore, computePetMultiplier } from '../stores/player'
 import { ref, computed, watch, reactive } from 'vue'
 import { useDialog, useMessage } from 'naive-ui'
 import { HERO_REALMS, getHeroRealm, getHeroSigilSlots, heroSigils, natalBranches } from '../plugins/heroProgression'
+import { SKILL_SLOT_COUNT } from '../plugins/skillSlots'
 import { getHeroEquipmentBonuses, getHeroFinalStats } from '../plugins/heroEquipment'
 import { characterSchools, characterTalents, starConfig, getCharacterAvatar, getCharacterThumbnail, characterList, getEffectiveBaseStats, getEffortCap } from '../plugins/characters'
 import { getExclusiveMultiplier } from '../plugins/exclusiveEquipment'
@@ -695,6 +699,7 @@ import { calculateEquipmentScore, formatEquipmentScore } from '../plugins/buildS
 import { getAllResonanceEffects, getResonanceDesc, getResonanceBuildMultiplier } from '../plugins/schoolResonance'
 import CharacterPortraitModal from '../components/CharacterPortraitModal.vue'
 import SwordPractice from '../components/SwordPractice.vue'
+import SkillChainEditor from '../components/SkillChainEditor.vue'
 import PetPortraitModal from '../components/PetPortraitModal.vue'
 import PetDetailModal from '../components/PetDetailModal.vue'
 import EquipmentDetailModal from '../components/EquipmentDetailModal.vue'
@@ -1224,6 +1229,13 @@ const closePetDetail = () => {
 // 立绘查看器：复用抽卡角色立绘大图弹窗
 const showPortrait = ref(false)
 const showSwordPractice = ref(false)
+// 连招编排弹窗（从人物详情技能槽进入，聚焦该成员）
+const showChainEditor = ref(false)
+const chainFocusMember = ref(null)
+function openChainEditor(member) {
+  chainFocusMember.value = member?.id ?? null
+  showChainEditor.value = true
+}
 const portraitCharacter = ref(null)
 
 const openPortrait = () => {
@@ -1434,7 +1446,7 @@ const tryManualBreakthrough = () => {
   else message.error(r.message)
 }
 
-// ============ 技能装备系统（3 槽位 + 弹窗选择） ============
+// ============ 技能装备系统（5 槽位 + 弹窗选择） ============
 // 槽位选择弹窗状态
 const skillSlotPicker = reactive({
   show: false,
@@ -2795,6 +2807,18 @@ html.fx-medium .progress-glow { animation: none; }
   color: #d4c5f9;
   font-weight: bold;
 }
+.btn-chain-entry {
+  margin-left: 8px;
+  border: 1px solid rgba(216, 180, 90, 0.5);
+  background: rgba(216, 180, 90, 0.08);
+  color: #d8b45a;
+  border-radius: 8px;
+  padding: 2px 10px;
+  font-size: 12px;
+  cursor: pointer;
+  vertical-align: middle;
+}
+.btn-chain-entry:hover { background: rgba(216, 180, 90, 0.18); }
 
 .skill-equip-slots {
   display: flex;

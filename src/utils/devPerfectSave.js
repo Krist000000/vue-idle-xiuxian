@@ -16,6 +16,7 @@
 
 import { usePlayerStore } from '../stores/player'
 import { createHeroRoster, syncHeroStats, syncHeroSkills, getHeroLevelExperience, HERO_REALMS } from '../plugins/heroProgression'
+import { SKILL_SLOT_COUNT } from '../plugins/skillSlots'
 import { heroGear } from '../plugins/heroGear'
 import { getRealmName, getRealmLength } from '../plugins/realm'
 import { getEquipmentDropLevel, getEquipmentRequiredLevel, affixPool, rarityConfig } from '../plugins/buildSystem'
@@ -164,8 +165,8 @@ export function maxHero(member, index) {
   member.breakThrough = 5
   syncHeroStats(member)
   syncHeroSkills(member, -1)
-  // 毕业技能配置：3 个最高阶主动 + 4 个最高阶被动
-  member.equippedSkills = member.skills.filter(s => s.type === 'active').slice(-3).map(s => s.id)
+  // 毕业技能配置：SKILL_SLOT_COUNT 个最高阶主动 + 4 个最高阶被动
+  member.equippedSkills = member.skills.filter(s => s.type === 'active').slice(-SKILL_SLOT_COUNT).map(s => s.id)
   member.equippedPassives = member.skills.filter(s => s.type === 'passive').slice(-4).map(s => s.id)
   // 毕业装备：本命 4 件套 + 本命法宝 + 其余部位神品
   const set = heroGear.find(s => s.hero === member.templateId)

@@ -1,4 +1,5 @@
 {
+  "大木桩": { "thumbnail": "dummy.svg", "full": "dummy.svg" },
   "野猪精": { "thumbnail": "zone_forest_boar_portrait_thumb.webp", "full": "zone_forest_boar_portrait.webp" },
   "山匪": { "thumbnail": "zone_forest_bandit_portrait_thumb.webp", "full": "zone_forest_bandit_portrait.webp" },
   "野狼": { "thumbnail": "zone_forest_wolf_portrait_thumb.webp", "full": "zone_forest_wolf_portrait.webp" },

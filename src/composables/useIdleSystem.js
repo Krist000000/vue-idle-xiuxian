@@ -15,6 +15,9 @@ import { BOSS_MATERIALS, getBossEncounterChance, ZONE_BOSSES, getBossMaterialByB
 import { getCharacterAvatar, getCharacterThumbnail, getCharacterSkinUrl, getSkinCount, characterList as _charList, starConfig as _starCfg, getEffectiveBaseStats, getCharacterDefeatedUrl } from '../plugins/characters'
 import { getHeroArt } from '../plugins/heroArt'
 import { getHeroCombatLoadout } from '../plugins/heroProgression'
+import { SKILL_SLOT_COUNT } from '../plugins/skillSlots'
+import { isStrongEnemyEncounter, chainToIntent } from '../plugins/skillChain'
+import { createDummyEnemy } from '../plugins/dummyPractice'
 import { heroGear } from '../plugins/heroGear'
 import { getHeroBoss, heroBosses } from '../plugins/heroBosses'
 import { buildMirror, shadowBonusDrop, SHADOW_DIFFICULTIES, normalizeShadowDifficulty } from '../plugins/daoShadow.js'
@@ -3410,6 +3413,39 @@ function createMemberCombatEntity(member) {
   return entity
 }
 
+// 大木桩演武：构建独立演武 encounter（满血队伍 + 无限血木桩），不触碰挂机 currentEncounter。
+// 调用方（DummyPractice.vue）负责快照/恢复 teamMemberStates，避免演武满血覆盖挂机残血。
+function prepareDummyPractice() {
+  const s = store()
+  const team = s.getTeamMembersDetail()
+  teamMemberStates.value = team.map(member => buildTeamMemberState(member, s))
+  const enemy = createDummyEnemy()
+  const players = []
+  for (const ms of teamMemberStates.value) {
+    const member = s.sectMembers.find(m => m.id === ms.memberId)
+    if (!member) continue
+    const entity = createMemberCombatEntity(member)
+    entity.memberId = ms.memberId
+    entity.role = member.role || 'vanguard'
+    entity.avatar = getCharacterThumbnail(member)
+    players.push(entity)
+  }
+  return {
+    enemy,
+    enemies: [enemy],
+    zoneName: '演武场',
+    players,
+    round: 0,
+    inProgress: true,
+    combatLog: [],
+    combatStats: {},
+    manager: null,
+    enemyData: { mainEnemy: enemy, enemies: [enemy], hasBoss: false, isElite: false },
+    forcedActions: {},
+    isDummyPractice: true
+  }
+}
+
 // 职业AI行为选择（基于角色真实技能）
 // 核心原则：所有已装备的主动技能都通过轮询机制依次释放，避免「只放第一个技能」的 bug
 // 紧急优先级只在极端情况介入（如 HP<30% 紧急自救、有阵亡队友需复活），且也走轮询队列中匹配的下一个技能
@@ -3640,13 +3676,31 @@ function buildActionFromSkill(skill, memberState, teamStates, enemy, getSkillEff
 }
 
 // 执行一回合战斗（用于挂机遭遇）
-async function executeRound(effectiveZone, { animate = true } = {}) {
-  const encounter = currentEncounter.value
+async function executeRound(effectiveZone, { animate = true, encounter: encounterOverride = null } = {}) {
+  // encounterOverride：大木桩演武等独立战斗场景传入自己的 encounter，不占用挂机 currentEncounter
+  const encounter = encounterOverride || currentEncounter.value
   if (!encounter.inProgress) return { finished: false }
 
   const players = encounter.players
   const enemies = encounter.enemies || [encounter.enemy]
   encounter.round++
+  // 连招编排：强敌遭遇首回合注入玩家编排的技能序列（可不编排；详见 plugins/skillChain.js）
+  //   旧版成员 → 写入 AI 轮询队列按序施放；五主角 → 转为优先序战意（覆盖本场战意预设）
+  if (encounter.round === 1 && isStrongEnemyEncounter(encounter)) {
+    const chains = store().skillChains || {}
+    for (const p of players) {
+      const raw = chains[p.memberId]
+      if (!Array.isArray(raw) || !raw.length) continue
+      if (p.heroCombat) {
+        const order = raw.filter(id => p.heroCombat.actives.some(sk => sk.id === id))
+        if (order.length) p.heroCombat.intent = chainToIntent(order)
+      } else {
+        const ms = teamMemberStates.value.find(m => m.memberId === p.memberId)
+        const order = ms ? raw.filter(id => ms.skills.some(sk => sk.id === id && sk.type === 'active')) : []
+        if (ms && order.length) ms._skillRotation = [...order]
+      }
+    }
+  }
   const boss = enemies.length === 1 && enemies[0]?.tier === 'boss' ? enemies[0] : null
   if (boss) boss.bossIntent = encounter.nextBossIntent || bossIntent(encounter.round, boss)
   const roundLog = []
@@ -3755,10 +3809,28 @@ async function executeRound(effectiveZone, { animate = true } = {}) {
   }
   for (const p of players) {
     if (!enemy || p.currentHealth <= 0) continue
-    if (p.heroCombat) { attackingPlayers.push(p); continue }
+    // 大木桩演武：强制动作表（'skip'=本轮不行动；'attack'=普攻；技能ID=强制施放该技能）
+    const forced = encounter.forcedActions?.[p.memberId]
+    if (forced === 'skip') continue
+    if (p.heroCombat) {
+      if (typeof forced === 'string' && forced !== 'attack') p._forceSkillId = forced
+      else delete p._forceSkillId
+      attackingPlayers.push(p); continue
+    }
     const memberState = teamMemberStates.value.find(ms => ms.memberId === p.memberId)
     if (!memberState) continue
-    const action = chooseMemberAction(memberState, teamMemberStates.value, enemy)
+    let action
+    if (forced === 'attack') {
+      action = { type: 'attack' }
+    } else if (typeof forced === 'string') {
+      const forcedSkill = memberState.skills.find(sk => sk.id === forced && sk.type === 'active')
+      const effectValue = (skill, key, fallback) => (skill?.effect?.[key] !== undefined ? skill.effect[key] : fallback)
+      action = forcedSkill
+        ? buildActionFromSkill(forcedSkill, memberState, teamMemberStates.value, enemy, effectValue)
+        : chooseMemberAction(memberState, teamMemberStates.value, enemy)
+    } else {
+      action = chooseMemberAction(memberState, teamMemberStates.value, enemy)
+    }
 
     if (action.type === 'attack') {
       attackingPlayers.push(p)
@@ -4773,17 +4845,17 @@ function buildTeamMemberState(member, s) {
       memberSkills.push(...btSkills)
     }
     member.skills = memberSkills
-    // 重置 equippedSkills，自动装备前3个主动技能
+    // 重置 equippedSkills，自动装备前 SKILL_SLOT_COUNT 个主动技能
     const activeSkills = memberSkills.filter(s => s.type === 'active')
-    member.equippedSkills = activeSkills.slice(0, 3).map(s => s.id)
+    member.equippedSkills = activeSkills.slice(0, SKILL_SLOT_COUNT).map(s => s.id)
   }
   // 防御性去重：清理老存档遗留的重复技能
   memberSkills = deduplicateSkills(memberSkills)
   member.skills = memberSkills
 
-  // 老存档迁移：初始化 equippedSkills，默认装备前 3 个主动技能
+  // 老存档迁移：初始化 equippedSkills，默认装备前 SKILL_SLOT_COUNT 个主动技能
   if (!Array.isArray(member.equippedSkills)) {
-    const initialActives = memberSkills.filter(s => s.type === 'active').slice(0, 3)
+    const initialActives = memberSkills.filter(s => s.type === 'active').slice(0, SKILL_SLOT_COUNT)
     member.equippedSkills = initialActives.map(s => s.id)
   }
   // 过滤 equippedSkills 中无效的 ID（已不存在的技能），保留 null 占位以维持槽位结构
@@ -5158,6 +5230,7 @@ export function useIdleSystem() {
     stopIdle,
     initIdle,
     executeRound,
+    prepareDummyPractice,
     grantReward,
     showTreasureFlash,
     hideTreasureFlash,

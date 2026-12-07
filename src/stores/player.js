@@ -37,6 +37,8 @@ import {
 import { getPhaseByLevel } from '../plugins/cultivationSystem'
 import { HEROES, ascendGoldenImmortal, breakthroughHero, createHeroRoster, gainHeroExperience, getHeroRealm, getHeroSigilSlots, heroSigils, normalizeHeroProgression, syncHeroSkills, syncHeroStats } from '../plugins/heroProgression'
 import { normalizeIntent, getIntentPresetLimit } from '../plugins/combatIntent'
+import { SKILL_SLOT_COUNT } from '../plugins/skillSlots'
+import { normalizeSkillChain } from '../plugins/skillChain'
 import { normalizeFormationState, FORMATION_MAP, addFormationBattle } from '../plugins/formations'
 import { normalizeComboState, getComboSlotCount, addComboPages, COMBO_MAP } from '../plugins/combos'
 import { normalizeOmenState, rollOmens, aggregateOmenReward, OMEN_MAP } from '../plugins/omens'
@@ -470,6 +472,8 @@ export const usePlayerStore = defineStore('player', {
     formation: { active: 'none', mastery: {} },
     comboState: { unlocked: [], equipped: [], pages: {} },
     intentPresets: [],
+    // 连招编排：memberId → 有序技能 ID 列表（仅已装备主动技能，强敌战首回合注入）
+    skillChains: {},
     // 深度玩法 P1：天命 / 机缘 / 心魔塔 / 残章 / 道影券
     omens: normalizeOmenState(),
     encounters: normalizeEncounterState(),
@@ -665,9 +669,9 @@ export const usePlayerStore = defineStore('player', {
                     newSkills.push(...btSkills)
                   }
                   m.skills = deduplicateSkills(newSkills)
-                  // 重置 equippedSkills，自动装备前3个主动技能
+                  // 重置 equippedSkills，自动装备前 SKILL_SLOT_COUNT 个主动技能
                   const activeSkills = m.skills.filter(s => s.type === 'active')
-                  m.equippedSkills = activeSkills.slice(0, 3).map(s => s.id)
+                  m.equippedSkills = activeSkills.slice(0, SKILL_SLOT_COUNT).map(s => s.id)
                 }
               }
             }
@@ -675,6 +679,17 @@ export const usePlayerStore = defineStore('player', {
             this.formation = normalizeFormationState(this.formation)
             this.comboState = normalizeComboState(this.comboState)
             if (!Array.isArray(this.intentPresets)) this.intentPresets = []
+            // 连招编排规范化：旧存档补默认，剔除已卸下/不存在的技能 ID
+            if (!this.skillChains || typeof this.skillChains !== 'object') this.skillChains = {}
+            for (const m of this.sectMembers) {
+              if (!m || !this.skillChains[m.id]) continue
+              const equippedActiveIds = (m.skills || [])
+                .filter(sk => sk && sk.type === 'active' && (m.equippedSkills || []).includes(sk.id))
+                .map(sk => sk.id)
+              const chain = normalizeSkillChain(this.skillChains[m.id], equippedActiveIds)
+              if (chain.length) this.skillChains[m.id] = chain
+              else delete this.skillChains[m.id]
+            }
             // 深度玩法 P1：天命/机缘/心魔塔规范化
             this.omens = normalizeOmenState(this.omens)
             this.encounters = normalizeEncounterState(this.encounters)
@@ -4447,9 +4462,8 @@ export const usePlayerStore = defineStore('player', {
           essence: essenceAmount
         }
       }
-      // 初始化技能装备槽（3 槽位）：默认装备前 3 个主动技能
+      // 初始化技能装备槽（SKILL_SLOT_COUNT 槽位）：默认装备前 N 个主动技能
       // 被动技能不需要装备，自动生效；只有主动技能需要装备到槽位才能在战斗中释放
-      const SKILL_SLOT_COUNT = 3
       if (Array.isArray(character.skills) && !Array.isArray(character.equippedSkills)) {
         character.equippedSkills = character.skills
           .filter(s => s.type === 'active')
@@ -4514,7 +4528,6 @@ export const usePlayerStore = defineStore('player', {
         const toAdd = newSkills.filter(s => !existingIds.has(s.id))
         member.skills.push(...toAdd)
         // 自动装备新获得的主动技能（如果 equippedSkills 还有空槽位）
-        const SKILL_SLOT_COUNT = 3
         if (!Array.isArray(member.equippedSkills)) member.equippedSkills = []
         for (const s of toAdd) {
           if (s.type === 'active' && member.equippedSkills.length < SKILL_SLOT_COUNT && !member.equippedSkills.includes(s.id)) {
@@ -4525,11 +4538,10 @@ export const usePlayerStore = defineStore('player', {
       this.queueSave()
       return { success: true, message: `${member.name} 突破成功（${member.breakThrough}/5）`, breakThrough: member.breakThrough }
     },
-    // 装备/卸下技能：玩家选择 3 个主动技能槽位
-    // slotIndex: 0/1/2，skillId: 要装备的 skill.id（必须是 member.skills 中已学的主动技能）
+    // 装备/卸下技能：玩家选择 SKILL_SLOT_COUNT 个主动技能槽位
+    // slotIndex: 0..SKILL_SLOT_COUNT-1，skillId: 要装备的 skill.id（必须是 member.skills 中已学的主动技能）
     // 若该 skillId 已装备在其他槽位，会先从原槽位移除（确保同一技能不重复装备）
     equipSkill(memberId, slotIndex, skillId) {
-      const SKILL_SLOT_COUNT = 3
       if (slotIndex < 0 || slotIndex >= SKILL_SLOT_COUNT) {
         return { success: false, message: '槽位无效' }
       }
@@ -4543,7 +4555,7 @@ export const usePlayerStore = defineStore('player', {
       const skill = member.skills.find(s => s.id === skillId)
       if (!skill) return { success: false, message: '未学习该技能' }
       if (skill.type !== 'active') return { success: false, message: '仅主动技能可装备' }
-      // 确保 equippedSkills 长度至少 3（用 null 填充空槽）
+      // 确保 equippedSkills 长度至少 SKILL_SLOT_COUNT（用 null 填充空槽）
       while (member.equippedSkills.length < SKILL_SLOT_COUNT) member.equippedSkills.push(null)
       // 若该 skillId 已在其他槽位，先清空原槽位（避免重复装备）
       for (let i = 0; i < SKILL_SLOT_COUNT; i++) {
@@ -4572,6 +4584,24 @@ export const usePlayerStore = defineStore('player', {
       member.equippedSkills[slotIndex] = null
       this.queueSave()
       return { success: true, message: '已卸下技能' }
+    },
+    // 连招编排：写入某角色的有序技能序列（空数组 = 清除连招）。
+    // 只接受该角色已装备的主动技能；重复收录允许，上限由 normalizeSkillChain 截断。
+    setSkillChain(memberId, chain) {
+      const member = this.sectMembers.find(m => m.id === memberId)
+      if (!member) return { success: false, message: '成员不存在' }
+      const equippedActiveIds = (member.skills || [])
+        .filter(sk => sk && sk.type === 'active' && (member.equippedSkills || []).includes(sk.id))
+        .map(sk => sk.id)
+      const normalized = normalizeSkillChain(chain, equippedActiveIds)
+      if (!this.skillChains || typeof this.skillChains !== 'object') this.skillChains = {}
+      if (normalized.length) this.skillChains[memberId] = normalized
+      else delete this.skillChains[memberId]
+      this.queueSave()
+      return { success: true, message: normalized.length ? `连招已编排（${normalized.length} 式）` : '连招已清空' }
+    },
+    getSkillChain(memberId) {
+      return (this.skillChains && this.skillChains[memberId]) || []
     },
     // 从宗门移除成员
     removeSectMember(memberId) {

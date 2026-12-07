@@ -521,6 +521,45 @@ export function createHeroCombat(players, opponents, report = {}) {
     const skills = player.heroCombat.actives
     const wounded = [player, ...allies(player)].sort((a, b) => pct(a) - pct(b))[0]
     const cleanseTarget = [player, ...allies(player)].find(p => p.buffs.some(b => b.type === 'damage_over_time' && b.duration > 0))
+    // 大木桩演武：强制施放指定技能。忽略冷却与灵力消耗，但技能自身条件（剑意层数、灼烧在场等）
+    // 仍然生效——条件不满足时退回普攻，便于玩家理解技能的施放前置。
+    const forcedId = player._forceSkillId
+    if (forcedId) {
+      delete player._forceSkillId
+      const skill = skills.find(s => s.id === forcedId)
+      if (skill) {
+        const mods = modsFor(player, skill.id)
+        const spiritCost = Math.ceil((skill.spiritCost ?? 0) * (player.formationSpiritMult || 1) * mods.spiritMult)
+        if (player.battleSpirit < spiritCost) player.battleSpirit = spiritCost
+        report.startCast?.()
+        player.battleSpirit -= spiritCost
+        const action = useSkill(player, state, skill, wounded, cleanseTarget, target)
+        if (action) {
+          state.cursor = (skills.indexOf(skill) + 1) % skills.length
+          state.lastSkill = skill.id
+          state.cooldowns.set(skill.id, round + Math.max(1, skill.cooldown + mods.cdDelta))
+          state.casts ||= new Set()
+          if (!state.casts.has(skill.id)) {
+            const first = state.casts.size === 0
+            const tempo = first && player.heroCombat.sigils?.includes('tempo')
+            const origin = skill.heroTier === 0 && player.heroCombat.talent === 'origin'
+            const linked = skill.passiveNames && passive(player, skill.passiveNames[1])
+            if (tempo || origin || linked) shorten(state, skill.id)
+            state.casts.add(skill.id)
+          }
+          if (!action.skipAttack) {
+            if (player.heroCombat.sigils?.includes('force')) action.multiplier *= 1.08
+            action.multiplier *= mods.damageMult
+            if (mods.flags.defensePierce) defenseMultiplier *= 1 - mods.flags.defensePierce
+          }
+          report.cast?.(player, skill, action.skipAttack, action.target || player)
+          return { defenseMultiplier, ...action }
+        }
+        player.battleSpirit += spiritCost
+      }
+      restoreBattleSpirit(player, BATTLE_SPIRIT_ATTACK)
+      return { defenseMultiplier }
+    }
     const intent = player.heroCombat.intent
     const priority = intent?.mode === 'priority' && intent.order?.length
     const snap = priority ? buildIntentSnapshot(player, target) : null

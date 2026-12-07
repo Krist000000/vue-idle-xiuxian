@@ -1,0 +1,56 @@
+# 模板：复制到 .github/workflows/cloudflare-pages.yml 后即可让 push 自动部署到 Cloudflare。
+# 之所以放在 deploy/ 而不直接放进 .github/workflows/，是因为推送用的 PAT 没有 workflow 权限，
+# GitHub 会拒绝含 Actions 工作流的推送；从网页端或带 workflow 权限的 Token 提交时可直接启用。
+name: 部署到 Cloudflare Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: 安装 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 构建项目
+        run: pnpm build
+
+      - name: 检查 Cloudflare 凭据
+        id: guard
+        run: |
+          if [ -n "${{ secrets.CLOUDFLARE_API_TOKEN }}" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::仓库未配置 CLOUDFLARE_API_TOKEN，本次跳过 Cloudflare 部署（未配置时不视为失败）"
+          fi
+
+      - name: 部署到 Cloudflare Pages
+        if: steps.guard.outputs.ready == 'true'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy docs --project-name=vue-idle-xiuxian --branch main

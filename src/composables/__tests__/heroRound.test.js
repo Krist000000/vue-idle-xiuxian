@@ -281,7 +281,8 @@ describe('五主角接入真实回合', () => {
     expect(getHeroArt(member, 'portrait')).toMatch(/2-portrait.webp$/)
     promote(member)
     expect(getHeroArt(member, 'card')).toMatch(/3-card.webp$/)
-    expect(member.equippedSkills).toHaveLength(3)
+    // 5 槽时代：化神已解锁 4 个主动，全部自动入槽（旧 3 槽上限截断为 3）
+    expect(member.equippedSkills).toHaveLength(4)
     expect(member.equippedPassives).toHaveLength(4)
     const item = { id: 80, enhanceLevel: 8, requiredLevel: 13, stats: { attack: 100 }, setId: 'test' }
     member.equippedArtifacts.head = item
@@ -331,7 +332,8 @@ describe('五主角接入真实回合', () => {
     sword.heroProgression = normalizeHeroProgression({ level: 13 })
     sword.equippedSkills = ['shen-zhaoxue:2', 'shen-zhaoxue:1', 'shen-zhaoxue:0']
     syncHeroSkills(sword, 2)
-    expect(getHeroCombatLoadout(sword).actives.map(skill => skill.name)).toEqual(['穿霜', '回锋', '点寒'])
+    // 5 槽时代：新解锁的截锋自动补入第 4 槽，已有三槽顺序不变
+    expect(getHeroCombatLoadout(sword).actives.map(skill => skill.name)).toEqual(['穿霜', '回锋', '点寒', '截锋'])
     expect(sword.skills.find(skill => skill.name === '回锋')).toMatchObject({ id: 'shen-zhaoxue:1', heroTier: 0 })
     expect(sword.skills.find(skill => skill.name === '截锋')).toMatchObject({ heroTier: 1 })
   })

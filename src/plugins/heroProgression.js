@@ -3,6 +3,7 @@ import { getHeroGearEffects } from './heroGear.js'
 import { advancedSkills, advancedEffectText } from './heroAdvancedSkills.js'
 import { aggregateSupports } from './supportRunes.js'
 import { SIGILS_EXT, BRANCH_NAMES, INSIGHT_MAP, TALENT2 } from './buildDepth.js'
+import { SKILL_SLOT_COUNT } from './skillSlots.js'
 
 // 五主角的修炼轴独立于旧角色等级和账号境界。
 export const HERO_REALMS = [
@@ -160,7 +161,7 @@ export function syncHeroSkills(member, previousRealm = -1) {
   actives.splice(isShen ? 2 : 1, 0, activeSkill(extraId, extraName, extraCooldown, extraEffect, extraText, extraTier, spiritCosts[3]))
   member.skills = actives.filter(skill => skill.heroTier <= progress.unlockedRealm)
   const unlocked = new Set(member.skills.map(skill => skill.id))
-  member.equippedSkills = (member.equippedSkills || []).slice(0, 3).map(id => unlocked.has(id) ? id : null)
+  member.equippedSkills = (member.equippedSkills || []).slice(0, SKILL_SLOT_COUNT).map(id => unlocked.has(id) ? id : null)
   for (const skill of member.skills) {
     // On load, fill an empty slot for newly added skills once. Resyncs must
     // respect skills intentionally unequipped after the player learned them.
@@ -169,7 +170,7 @@ export function syncHeroSkills(member, previousRealm = -1) {
     if ((!addedToSave && skill.heroTier <= previousRealm) || member.equippedSkills.includes(skill.id)) continue
     const free = member.equippedSkills.indexOf(null)
     if (free >= 0) member.equippedSkills[free] = skill.id
-    else if (member.equippedSkills.length < 3) member.equippedSkills.push(skill.id)
+    else if (member.equippedSkills.length < SKILL_SLOT_COUNT) member.equippedSkills.push(skill.id)
   }
   const allPassives = [...earlyPassives[member.templateId], ...late.flatMap(row => row.slice(-2))]
   const passives = allPassives.slice(0, 2 * (progress.unlockedRealm + 1)).map((name, index) => {
