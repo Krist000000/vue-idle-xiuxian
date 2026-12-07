@@ -249,8 +249,10 @@
         </button>
         <div v-if="!isIdling" class="idle-prep-row">
           <button type="button" class="btn btn-small idle-prep-btn" @click="showChainEditor = true">📜 连招编排</button>
+          <button type="button" class="btn btn-small idle-prep-btn" @click="showDummyPractice = true">🪵 大木桩演武</button>
         </div>
         <SkillChainEditor v-if="showChainEditor" @close="showChainEditor = false" />
+        <DummyPractice v-if="showDummyPractice" @close="showDummyPractice = false" />
         <!-- 开始挂机前丹药选择弹窗 -->
         <div v-if="showPillSelectModal" class="modal-overlay" @click.self="showPillSelectModal = false">
           <div class="modal-content glass-card pill-select-modal">
@@ -1172,6 +1174,7 @@ import { getStatName, formatStatValue } from '../plugins/stats'
 import { formatNumber } from '../utils/formatNumber.js'
 import CharacterPortraitModal from './CharacterPortraitModal.vue'
 import SkillChainEditor from './SkillChainEditor.vue'
+import DummyPractice from './DummyPractice.vue'
 import { calculateEquipmentScore, formatEquipmentScore } from '../plugins/buildSystem'
 import { qualityTierLabel, qualityTierClass } from '../utils/affixQuality'
 import { getPillsByZone, pillRecipes } from '../plugins/pills'
@@ -1282,6 +1285,8 @@ const dropMult = computed(() => pillMultText('dropRate'))
 const showPillSelectModal = ref(false)
 // ===== 连招编排弹窗（强敌自动触发的技能序列） =====
 const showChainEditor = ref(false)
+// ===== 大木桩演武弹窗（技能特效/数值测试场） =====
+const showDummyPractice = ref(false)
 // 可选丹药列表：从 ownedPills 筛选全局 buff 类丹药
 const availableIdlePills = computed(() => {
   const owned = playerStore.ownedPills || {}

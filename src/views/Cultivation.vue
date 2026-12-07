@@ -170,6 +170,7 @@
         </button>
         <button v-if="selectedMember.templateId === 'shen-zhaoxue'" class="btn btn-primary"
           type="button" @click="showSwordPractice = true">试剑 · 回锋</button>
+        <button v-if="isTeamMemberSelected" class="btn" type="button" @click="showDummyPractice = true">🪵 大木桩演武</button>
       </div>
     </div>
 
@@ -572,6 +573,7 @@
     <CharacterPortraitModal v-if="showPortrait" :character="portraitCharacter" @close="closePortrait" />
     <SwordPractice v-if="showSwordPractice" @close="showSwordPractice = false" />
     <SkillChainEditor v-if="showChainEditor" :focus-member-id="chainFocusMember" @close="showChainEditor = false" />
+    <DummyPractice v-if="showDummyPractice" @close="showDummyPractice = false" />
     <PetPortraitModal v-if="showPetPortrait" :pet="portraitPet" @close="closePetPortrait" @update-skin="onPetSkinChange" />
 
     <!-- 装备详情弹窗（宗门页长按装备触发，sect 模式：强化按钮替代出售/分解） -->
@@ -700,6 +702,7 @@ import { getAllResonanceEffects, getResonanceDesc, getResonanceBuildMultiplier }
 import CharacterPortraitModal from '../components/CharacterPortraitModal.vue'
 import SwordPractice from '../components/SwordPractice.vue'
 import SkillChainEditor from '../components/SkillChainEditor.vue'
+import DummyPractice from '../components/DummyPractice.vue'
 import PetPortraitModal from '../components/PetPortraitModal.vue'
 import PetDetailModal from '../components/PetDetailModal.vue'
 import EquipmentDetailModal from '../components/EquipmentDetailModal.vue'
@@ -1229,6 +1232,8 @@ const closePetDetail = () => {
 // 立绘查看器：复用抽卡角色立绘大图弹窗
 const showPortrait = ref(false)
 const showSwordPractice = ref(false)
+// 大木桩演武弹窗（技能特效/数值测试场）
+const showDummyPractice = ref(false)
 // 连招编排弹窗（从人物详情技能槽进入，聚焦该成员）
 const showChainEditor = ref(false)
 const chainFocusMember = ref(null)
