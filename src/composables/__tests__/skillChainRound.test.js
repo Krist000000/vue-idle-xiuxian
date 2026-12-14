@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { CombatEntity } from '../../plugins/combat.js'
-import { createHeroRoster, getHeroCombatLoadout } from '../../plugins/heroProgression.js'
+import { createHeroRoster, getHeroCombatLoadout, syncHeroSkills } from '../../plugins/heroProgression.js'
 import { chainToIntent } from '../../plugins/skillChain.js'
 
 // 最小玩家仓库存根：executeRound 只读取 skillChains（连招注入）与可选 trackSeason。
@@ -122,20 +122,30 @@ describe('大木桩：强制动作表', () => {
     expect(logText()).toContain('⚔️ P_m1')
   })
 
-  it('五主角：强制施放无视冷却/灵力，技能条件仍生效；skip 不行动', async () => {
+  it('五主角：强制施放无视冷却/灵力/前置，点谁演谁；skip 不行动', async () => {
     const [hero] = createHeroRoster()
+    // 解锁到包含「截锋」的境界，演武技能栏才会出现这张牌
+    hero.heroProgression.unlockedRealm = 3
+    syncHeroSkills(hero, -1)
     const player = makePlayer('m1', 1000, 50)
     player.heroCombat = getHeroCombatLoadout(hero)
     const enc = setupEncounter([player], makeEnemy(), { forcedActions: { m1: 'shen-zhaoxue:0' } })
     await executeRound({}, { animate: true })
     expect(enc.presentation.events.some(e => e.skillName === '点寒')).toBe(true)
 
-    // 回锋需要剑痕 ≥2，强制施放条件不满足 → 无回锋演出
+    // 回锋需 2 痕：演武点它时按最低条件补 2 痕并放行，必须能出招（否则玩家只会看到普攻）
     const player2 = makePlayer('m1', 1000, 50)
     player2.heroCombat = getHeroCombatLoadout(hero)
     const enc2 = setupEncounter([player2], makeEnemy(), { forcedActions: { m1: 'shen-zhaoxue:1' } })
     await executeRound({}, { animate: true })
-    expect(enc2.presentation.events.some(e => e.skillName === '回锋')).toBe(false)
+    expect(enc2.presentation.events.some(e => e.skillName === '回锋')).toBe(true)
+
+    // 截锋是「少于两层痕才可用」：层数被补高后仍需经 demo 通道出招
+    const player4 = makePlayer('m1', 1000, 50)
+    player4.heroCombat = getHeroCombatLoadout(hero)
+    const enc4 = setupEncounter([player4], makeEnemy(), { forcedActions: { m1: 'shen-zhaoxue:extra' } })
+    await executeRound({}, { animate: true })
+    expect(enc4.presentation.events.some(e => e.skillName === '截锋')).toBe(true)
 
     // skip：主角本轮完全不行动
     const player3 = makePlayer('m1', 1000, 50)

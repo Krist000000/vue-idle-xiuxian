@@ -52,7 +52,19 @@ import { normalizeSeasonState, addSeasonProgress, claimWeeklyTask, buySeasonShop
 import { getHeroSkinLimit } from '../plugins/heroArt'
 import { getHeroBoss, heroBosses } from '../plugins/heroBosses'
 import { scoreHeroGear } from '../plugins/heroEquipment'
-import { heroGear } from '../plugins/heroGear'
+const equipmentSlots = { head:'头部', body:'衣服', legs:'裤子', feet:'鞋子', shoulder:'肩甲', hands:'手套', wrist:'护腕', necklace:'项链', ring1:'戒指1', ring2:'戒指2', belt:'腰带', artifact:'法宝' }
+
+function bagEquipment(store, slot) {
+  if (!Object.hasOwn(equipmentSlots, slot)) return []
+  const used = new Set()
+  for (const owner of [store, ...store.sectMembers]) {
+    for (const item of Object.values(owner?.equippedArtifacts || {})) {
+      if (item) used.add(item.id ?? item)
+    }
+  }
+  return store.items.filter(item => item && !['pet','material'].includes(item.type) &&
+    (item.slot || item.type) === slot && !used.has(item.id ?? item))
+}
 
 // 装备出售/分解相关常量
 // 出售折价率：出售价 = max(1, round(装备评分 * SELL_DISCOUNT_RATE)) 灵石
@@ -474,6 +486,7 @@ export const usePlayerStore = defineStore('player', {
     intentPresets: [],
     // 连招编排：memberId → 有序技能 ID 列表（仅已装备主动技能，强敌战首回合注入）
     skillChains: {},
+    orbBook: { wins:0, ranks:{}, counts:{}, dust:0, last:'' },
     // 深度玩法 P1：天命 / 机缘 / 心魔塔 / 残章 / 道影券
     omens: normalizeOmenState(),
     encounters: normalizeEncounterState(),
@@ -650,6 +663,7 @@ export const usePlayerStore = defineStore('player', {
                 if (!m) continue
                 if (HEROES.some(hero => hero.id === m.templateId)) {
                   m.heroProgression = normalizeHeroProgression(m.heroProgression)
+                  attachBook(m,this.orbBook)
                   m.heroProgression.intent = normalizeIntent(m.heroProgression.intent)
                   syncHeroStats(m)
                   syncHeroSkills(m, m.heroProgression.unlockedRealm)
@@ -3653,33 +3667,11 @@ export const usePlayerStore = defineStore('player', {
     },
     // 一键装备最强装备：遍历所有槽位，自动装备背包中评分最高且未被占用的装备
     autoEquipBest() {
-      const slots = ['head', 'body', 'legs', 'feet', 'shoulder', 'hands', 'wrist', 'necklace', 'ring1', 'ring2', 'belt', 'artifact']
       const equipped = []
-      let total = 0
-      const occupiedIds = new Set()
-      // 收集所有已被占用的装备ID（玩家自身 + 宗门成员）
-      Object.values(this.equippedArtifacts || {}).forEach(e => { if (e?.id) occupiedIds.add(e.id) })
-      this.sectMembers.forEach(m => {
-        if (m.equippedArtifacts) {
-          Object.values(m.equippedArtifacts).forEach(e => { if (e?.id) occupiedIds.add(e.id) })
-        }
-      })
-      for (const slot of slots) {
-        // 找到该槽位下所有可装备物品（按 slot 字段匹配，兼容 type=槽位 与 type='equipment' 两种形态）
-        const candidates = this.items.filter(item => {
-          if (!item || typeof item !== 'object') return false
-          // 排除非装备类型
-          if (item.type === 'pet' || item.type === 'material') return false
-          // 获取装备槽位：优先使用 slot 字段，其次使用 type 字段
-          const itemSlot = item.slot || item.type
-          if (!itemSlot || !slots.includes(itemSlot)) return false
-          if (itemSlot !== slot) return false
-          // 满足境界要求
-          if (item.requiredRealm && this.level < item.requiredRealm) return false
-          // 未被其他角色占用
-          if (item.id && occupiedIds.has(item.id)) return false
-          return true
-        })
+      for (const slot of Object.keys(equipmentSlots)) {
+        const current = this.equippedArtifacts[slot]
+        if (current?.locked) continue
+        const candidates = bagEquipment(this, slot).filter(item => !item.requiredRealm || this.level >= item.requiredRealm)
         if (candidates.length === 0) continue
         // 按评分排序，取最高的
         candidates.sort((a, b) => {
@@ -3689,22 +3681,19 @@ export const usePlayerStore = defineStore('player', {
         })
         const best = candidates[0]
         const score = calculateEquipmentScore(best) || 0
+        if (current && score <= calculateEquipmentScore(current)) continue
         // 装备
         const result = this.equipArtifact(best, slot)
         if (result.success) {
-          occupiedIds.add(best.id)
-          equipped.push(`${this.equipmentSlotNames[slot] || slot}：${best.name}（${score}分）`)
-          total++
+          equipped.push(`${equipmentSlots[slot]}：${best.name}（${score}分）`)
         }
       }
-      this.queueSave()
+      const total = equipped.length
       if (total === 0) {
-        return { success: false, message: '没有可装备的装备' }
+        return { success: false, message: '背包中没有更强的可用装备' }
       }
       return { success: true, message: `已一键装备 ${total} 件最强装备`, equipped }
     },
-    // 装备槽位中文名映射（供 autoEquipBest 使用）
-    equipmentSlotNames: { head: '头部', body: '衣服', legs: '裤子', feet: '鞋子', shoulder: '肩甲', hands: '手套', wrist: '护腕', necklace: '项链', ring1: '戒指1', ring2: '戒指2', belt: '腰带', artifact: '法宝' },
     // 卸下装备：只把物品退回背包、清空槽位。自然属性本就不含装备数值，无需任何回退。
     unequipArtifact(slot) {
       const artifact = this.equippedArtifacts[slot]
@@ -4564,7 +4553,12 @@ export const usePlayerStore = defineStore('player', {
         }
       }
       // 装备到目标槽位
+      const previous = member.equippedSkills[slotIndex]
       member.equippedSkills[slotIndex] = skillId
+      // Replacing a slot must not silently shorten a five-cast opener.
+      if (previous && previous !== skillId && this.skillChains?.[memberId]?.includes(previous)) {
+        this.setSkillChain(memberId, this.skillChains[memberId].map(id => id === previous ? skillId : id))
+      }
       // 清理末尾的 null（保持数组紧凑，但保留中间的 null 表示空槽）
       // 实际上保留 null 更便于 UI 显示空槽位，这里清理末尾的 null
       while (member.equippedSkills.length > 0 && member.equippedSkills[member.equippedSkills.length - 1] === null) {
@@ -4587,6 +4581,18 @@ export const usePlayerStore = defineStore('player', {
     },
     // 连招编排：写入某角色的有序技能序列（空数组 = 清除连招）。
     // 只接受该角色已装备的主动技能；重复收录允许，上限由 normalizeSkillChain 截断。
+    awardOrb(tier) {
+      const drop = rollOrb(this.orbBook,tier)
+      for (const m of this.sectMembers.filter(m=>m.heroProgression)) {
+        m.orbitWins=this.orbBook.wins
+        if (drop && !m.orbRanks?.[drop.id]) {
+          attachBook(m,this.orbBook)
+          syncHeroSkills(m,m.heroProgression.unlockedRealm)
+        }
+      }
+      this.queueSave()
+      return drop
+    },
     setSkillChain(memberId, chain) {
       const member = this.sectMembers.find(m => m.id === memberId)
       if (!member) return { success: false, message: '成员不存在' }
@@ -4762,16 +4768,16 @@ export const usePlayerStore = defineStore('player', {
     equipCharacterArtifact(memberId, artifact, slot) {
       const member = this.sectMembers.find(m => m.id === memberId)
       if (!member) return { success: false, message: '成员不存在' }
+      const candidates = bagEquipment(this, slot)
+      const item = candidates.find(i => i === artifact) || candidates.find(i => i.id != null && i.id === artifact?.id)
+      if (!item) return { success: false, message: '该装备不在背包中或部位不匹配' }
+      this.items.splice(this.items.indexOf(item), 1)
       if (!member.equippedArtifacts) member.equippedArtifacts = {}
       const oldArtifact = member.equippedArtifacts[slot]
       if (oldArtifact) {
         this.items.push(oldArtifact)
       }
-      const itemIndex = this.items.findIndex(i => i.id === artifact.id)
-      if (itemIndex !== -1) {
-        this.items.splice(itemIndex, 1)
-      }
-      member.equippedArtifacts[slot] = artifact
+      member.equippedArtifacts[slot] = item
       this.queueSave()
       return { success: true, message: '装备成功' }
     },
@@ -5145,55 +5151,31 @@ export const usePlayerStore = defineStore('player', {
       this.queueSave()
       return { success: true, message: `${pet.name} 已卸下` }
     },
-    // 一键为角色装备背包中剩余的最高评分装备（未被其他角色占用的）
+    // 以角色实际战力排序，计入等级衰减、灵纹、套装和专属效果。
+    characterGearOptions(memberId, slot) {
+      const member = this.sectMembers.find(m => m.id === memberId)
+      if (!member) return []
+      const current = member.equippedArtifacts?.[slot]
+      const score = item => member.heroProgression
+        ? scoreHeroGear({ ...member, equippedArtifacts: { ...member.equippedArtifacts, [slot]: item } }, computePetMultiplier)
+        : calculateEquipmentScore(item)
+      const baseline = score(current)
+      return bagEquipment(this, slot).map(item => ({item, gain: score(item) - baseline, score: calculateEquipmentScore(item)}))
+        .sort((a,b) => b.gain - a.gain || b.score - a.score)
+    },
     autoEquipCharacter(memberId) {
       const member = this.sectMembers.find(m => m.id === memberId)
       if (!member) return { success: false, message: '成员不存在' }
       if (!member.equippedArtifacts) member.equippedArtifacts = {}
-      const slots = ['head', 'body', 'legs', 'feet', 'shoulder', 'hands', 'wrist', 'necklace', 'ring1', 'ring2', 'belt', 'artifact']
       let equippedCount = 0
-      const equippedIds = new Set()
-      this.sectMembers.forEach(m => {
-        if (m.equippedArtifacts) {
-          Object.values(m.equippedArtifacts).forEach(eq => {
-            if (eq && eq.id) equippedIds.add(eq.id)
-          })
-        }
-      })
-      for (const slot of slots) {
+      for (const slot of Object.keys(equipmentSlots)) {
         const current = member.equippedArtifacts[slot]
-        const profession = member.heroProgression && heroGear.find(set => set.hero === member.templateId)
-        if (current?.locked || (current && profession && (current.setId === profession.id || current.legendaryEffect === profession.legendary.id))) continue
-        const candidates = this.items.filter(i => {
-          if (!i?.slot || i.type === 'pet') return false
-          if (i.slot !== slot) return false
-          if (equippedIds.has(i.id)) return false
-          return true
-        })
-        if (candidates.length === 0) continue
-        const score = item => member.heroProgression
-          ? scoreHeroGear({ ...member, equippedArtifacts: { ...member.equippedArtifacts, [slot]: item } }, computePetMultiplier)
-          : item.score || calculateEquipmentScore(item) || 0
-        let best = null
-        let bestScore = current ? score(current) : -Infinity
-        for (const candidate of candidates) {
-          const candidateScore = score(candidate)
-          if (candidateScore <= bestScore) continue
-          best = candidate
-          bestScore = candidateScore
-        }
-        if (!best) continue
-        if (current) {
-          this.items.push(current)
-          equippedIds.delete(current.id)
-        }
-        const itemIndex = this.items.findIndex(i => i.id === best.id)
-        if (itemIndex !== -1) this.items.splice(itemIndex, 1)
-        member.equippedArtifacts[slot] = best
-        equippedIds.add(best.id)
-        equippedCount++
+        if (current?.locked) continue
+        const best = this.characterGearOptions(memberId, slot)[0]
+        if (!best || best.gain < 0 || (current && best.gain === 0 && best.score <= calculateEquipmentScore(current))) continue
+        if (this.equipCharacterArtifact(memberId, best.item, slot).success) equippedCount++
       }
-      this.queueSave()
+      if (!equippedCount) return { success: false, message: '背包中没有可提升的装备，已锁定的部位不会自动替换' }
       return { success: true, message: `已为 ${member.name} 自动装备 ${equippedCount} 件装备` }
     },
     // 一键卸下角色所有装备（仅装备，不含灵宠——灵宠需单独卸下）
@@ -5250,3 +5232,4 @@ export const usePlayerStore = defineStore('player', {
     }
   }
 })
+import { attachBook, rollOrb } from '../plugins/orbit.js'

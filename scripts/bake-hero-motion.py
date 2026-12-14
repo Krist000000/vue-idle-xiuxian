@@ -30,12 +30,24 @@ def sample(image, x, y):
     return Image.fromarray(np.round((1 - dy) * row0 + dy * row1).astype('uint8'), 'RGBa').convert('RGBA')
 
 
+def zero_transparent(image):
+    """Drop residual colour under fully transparent pixels.
+
+    Keeps the atlas from leaking a grey/white fringe when the decoder
+    unpremultiplies or composites the semi-transparent silhouette edge.
+    """
+    arr = np.asarray(image.convert('RGBA')).copy()
+    arr[arr[..., 3] == 0, :3] = 0
+    return Image.fromarray(arr, 'RGBA')
+
+
 def atlas(frames, path, columns, *, lossless=False):
     width, height = frames[0].size
     rows = (len(frames) + columns - 1) // columns
     sheet = Image.new('RGBA', (width * columns, height * rows))
     for i, frame in enumerate(frames):
         sheet.paste(frame, (i % columns * width, i // columns * height))
+    sheet = zero_transparent(sheet)
     sheet.save(path, quality=83, method=5, lossless=lossless)
 
 
@@ -95,9 +107,10 @@ SHEN_RIGID = {
 }
 
 
-def bake_idle(source):
-    art = Image.open(source).convert('RGBA')
+def bake_idle(source, *, revision='v7', rows=IDLE_ROWS):
+    art = zero_transparent(Image.open(source).convert('RGBA'))
     art.thumbnail((340, 510) if 'portrait' in source.name else (256, 256), Image.Resampling.LANCZOS)
+    art = zero_transparent(art)
     width, height = art.size
     y, x = np.indices((height, width), dtype=float)
     u, v = x / width, y / height
@@ -116,8 +129,8 @@ def bake_idle(source):
         for start, end, radius in SHEN_RIGID[crop]:
             flexible *= 1 - rigid_region(u, v, start, end, radius)
     frames = []
-    for i in range(IDLE_ROWS * IDLE_COLS):
-        t = i / (IDLE_ROWS * IDLE_COLS)
+    for i in range(rows * IDLE_COLS):
+        t = i / (rows * IDLE_COLS)
         breath = smooth(.03, .53, t) * (1 - smooth(.62, .91, t))
         move_x = .035 * breath * (u - center) * chest
         lift = .015 * breath * chest
@@ -131,7 +144,7 @@ def bake_idle(source):
             lift += travel * .18 * np.sin(phase - .45) * region
         frames.append(sample(art, x - width * move_x * flexible, y + height * lift * flexible))
     # Lossless frames keep even compression from making fixed details shimmer.
-    atlas(frames, source.with_name(source.stem + '-idle-v7.webp'), IDLE_COLS, lossless=True)
+    atlas(frames, source.with_name(f'{source.stem}-idle-{revision}.webp'), IDLE_COLS, lossless=True)
 
 
 def soft_region(u, v, cx, cy, rx, ry):
@@ -212,11 +225,6 @@ if __name__ == '__main__':
     import argparse
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('kind', choices=('all', 'idle', 'sword'), default='all', nargs='?')
+    parser.add_argument('kind', choices=('sword',), default='sword', nargs='?')
     args = parser.parse_args()
-    if args.kind in ('all', 'idle'):
-        for folder in sorted(ROOT.iterdir()):
-            for kind in ('arena', 'portrait'):
-                bake_idle(folder / f'1-{kind}.webp')
-    if args.kind in ('all', 'sword'):
-        bake_sword(ROOT / 'shen-zhaoxue')
+    bake_sword(ROOT / 'shen-zhaoxue')

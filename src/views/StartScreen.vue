@@ -1,33 +1,37 @@
 <template>
   <div class="start-screen">
-    <div class="start-bg"></div>
-    <div class="bg-overlay"></div>
+    <div class="valley" aria-hidden="true">
+      <div class="lunar-disc"></div>
+      <img :key="hero.id" class="immortal" :src="getHeroArt(hero)" fetchpriority="high" alt="" />
+      <i v-for="n in 48" :key="n" :style="{left:(n*37%101)+'%', top:(n*n*13%103)+'%', animationDelay:-n*.73+'s'}"></i>
+    </div>
+    <div class="edition" :title="COMMIT_HASH">V{{ GAME_VERSION }}　·　{{ GAME_VERSION_NAME }}</div>
+    <button v-if="canFullscreen" class="expand" aria-label="切换全屏" @click="toggleFullscreen">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg>
+    </button>
+    <div class="gallery" v-if="!showLoadMenu && !showCloudMenu && !showAuth">
+      <button aria-label="上一位角色" @click="cycle(-1)">‹</button>
+      <span aria-live="polite">{{ hero.name }}</span>
+      <button aria-label="下一位角色" @click="cycle(1)">›</button>
+    </div>
     <div class="start-content">
-      <div class="game-title" @click="handleTitleClick">
-        <div class="title-ornament top">✦ ✦ ✦</div>
-        <div class="title-main">修仙问道</div>
-        <div class="title-sub">Idle Cultivation</div>
-        <div class="title-version">v{{ GAME_VERSION }} · {{ GAME_VERSION_NAME }}</div>
-        <div class="title-commit">#{{ COMMIT_HASH }}</div>
-        <div class="title-ornament bottom">✦ ✦ ✦</div>
+      <div v-if="!showLoadMenu && !showCloudMenu && !showAuth" class="game-title" @click="handleTitleClick">
+        <div class="brush">修仙问道<small>仙途</small></div>
+        <div class="verse">道可道 · 非常道</div>
       </div>
 
       <!-- 未登录：本地试玩为默认入口，账号登录 / 注册可选 -->
-      <div v-if="!auth.isLoggedIn" class="auth-panel">
-        <div class="auth-header">
-          <div class="auth-title">{{ isPlaytest ? '独立试玩版' : '登 录 修 仙' }}</div>
-          <div class="auth-sub">{{ isPlaytest ? '免登录直接游玩，存档可通过文件导入和导出' : '免登录即可试玩，进度仅保存在本机浏览器；登录后可云存档、多端续命' }}</div>
-        </div>
-
-        <!-- 本地试玩（游客）：默认入口，纯本地存档，不进行云同步 -->
-        <button class="btn-guest-entry" @click="enterDevMode">
-          <span class="btn-icon">🎮</span>
-          <span class="btn-text">本地试玩（免登录）</span>
+      <div v-if="!auth.isLoggedIn && !showAuth" class="gate-actions">
+        <button class="gate" @click="enterDevMode">{{ playerStore.isNewPlayer ? '踏入仙途' : '继续修行' }}</button>
+        <div class="local-note">免登录试玩 · 进度仅保存在本机</div>
+        <button v-if="!isPlaytest" class="account" @click="showAuth = true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="7" r="4"/><path d="M4 21v-1a8 7 0 0 1 16 0v1Z"/></svg>
+          账号登录 / 注册
         </button>
-        <div class="guest-tip">进度保存在本机浏览器，换设备前请导出存档</div>
-
-        <template v-if="!isPlaytest">
-        <div class="auth-divider">账号登录 / 注册（云存档）</div>
+      </div>
+      <div v-else-if="!auth.isLoggedIn" class="auth-panel" @keydown.esc="showAuth=false">
+        <div class="auth-title">{{ loginMode === 'login' ? '账号登录' : '注册账号' }}</div>
+        <div class="auth-divider">云存档 · 多端同步</div>
 
         <div class="auth-form">
           <div class="auth-field">
@@ -55,7 +59,7 @@
         </div>
         <div class="auth-buttons">
           <button
-            class="btn-primary"
+            v-if="loginMode === 'login'" class="btn-primary"
             :disabled="authBusy || !loginForm.username || !loginForm.password"
             @click="handleLogin"
           >
@@ -63,7 +67,7 @@
             <span class="btn-text">{{ authBusy && loginMode === 'login' ? '登录中…' : '登 录' }}</span>
           </button>
           <button
-            class="btn-secondary"
+            v-else class="btn-primary"
             :disabled="authBusy || !loginForm.username || !loginForm.password"
             @click="handleRegister"
           >
@@ -81,7 +85,7 @@
           <span class="btn-icon">🛠</span>
           <span class="btn-text">开发者通道</span>
         </button>
-        </template>
+        <button class="account" :disabled="authBusy" @click="showAuth=false">返回</button>
       </div>
 
       <!-- 已登录：主菜单 -->
@@ -190,9 +194,6 @@
         </div>
       </template>
 
-      <div class="start-footer">
-        <span>道可道 · 非常道</span>
-      </div>
     </div>
 
     <!-- 分支③：云端 / 本地存档冲突对比弹窗 -->
@@ -239,7 +240,9 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, computed } from 'vue'
+import { HEROES } from '../plugins/heroProgression'
+import { getHeroArt } from '../plugins/heroArt'
 import { useRouter } from 'vue-router'
 import { useMessage, useDialog } from 'naive-ui'
 import { usePlayerStore } from '../stores/player'
@@ -254,6 +257,19 @@ const message = useMessage()
 const dialog = useDialog()
 
 const showLoadMenu = ref(false)
+const showAuth = ref(false)
+const heroIndex = ref(0)
+const hero = computed(() => HEROES[heroIndex.value])
+function cycle(step) {
+  heroIndex.value = (heroIndex.value + step + HEROES.length) % HEROES.length
+}
+const canFullscreen = document.fullscreenEnabled
+async function toggleFullscreen() {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen()
+    else await document.documentElement.requestFullscreen()
+  } catch { message.warning('当前浏览器不支持切换全屏') }
+}
 const showCloudMenu = ref(false)
 const enteringGame = ref(false)
 const enteringText = ref('正在开辟识海…')
@@ -358,6 +374,7 @@ const handleLogin = async () => {
   loginMode.value = 'login'
   try {
     const data = await auth.login(loginForm.value.username.trim(), loginForm.value.password)
+    showAuth.value = false
     message.success(`欢迎回来，${data.user.username}`)
     loginForm.value.password = ''
     // 登录后异步拉取云端迁移，不阻塞 UI
@@ -385,6 +402,7 @@ const handleRegister = async () => {
   loginMode.value = 'register'
   try {
     const data = await auth.register(loginForm.value.username.trim(), loginForm.value.password)
+    showAuth.value = false
     message.success(`注册成功，已自动登录 ${data.user.username}`)
     loginForm.value.password = ''
     // 注册后拉取礼包收件箱
@@ -588,14 +606,6 @@ onMounted(() => {
   // 避免点「新的开始」后卡在路由懒加载上（本地 dev 首次编译该页面尤其明显）
   import('../views/Cultivation.vue').catch(() => {})
   import('../views/Exploration.vue').catch(() => {})
-  // 进入游戏时默认尝试全屏（需用户手势触发，监听首次点击）
-  const tryFullscreen = () => {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen().catch(() => {})
-    }
-    document.removeEventListener('click', tryFullscreen)
-  }
-  document.addEventListener('click', tryFullscreen)
 })
 </script>
 
@@ -619,7 +629,7 @@ onMounted(() => {
   left: 0;
   right: 0;
   bottom: 0;
-  background-image: url('https://i.postimg.cc/MpkhQqtd/start.png');
+  background-image: url('/jade-valley.webp');
   background-size: cover;
   background-position: center top;
 }
@@ -1230,25 +1240,6 @@ onMounted(() => {
   margin: 0;
 }
 
-.start-footer {
-  margin-top: 50px;
-  font-size: 12px;
-  color: #6B5B3F;
-  letter-spacing: 4px;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
-  font-family: 'Ma Shan Zheng', serif;
-}
-
-@media (min-width: 769px) {
-  .start-screen {
-    max-width: 520px;
-    margin: 0 auto;
-    border-left: 1px solid rgba(139, 105, 20, 0.3);
-    border-right: 1px solid rgba(139, 105, 20, 0.3);
-    box-shadow: 0 0 60px rgba(0, 0, 0, 0.8);
-  }
-}
-
 /* ===== 冲突对比弹窗 ===== */
 .modal-overlay {
   position: fixed;
@@ -1512,4 +1503,79 @@ onMounted(() => {
   color: #DAA520;
 }
 
+.start-screen {
+  --axis: 71%; background: #041623; color: #fff5dc; justify-content: flex-start;
+  font-family: var(--ui-font-serif); padding: 0; overflow-y: auto;
+}
+.valley, .valley::after { position: fixed; inset: 0; pointer-events: none; }
+.valley {
+  background: linear-gradient(90deg,#02121fe6,#052130a8 37%,transparent 72%),
+    linear-gradient(#06172993,transparent 48%,#02223640),url('/jade-valley.webp') center/cover;
+}
+.valley::after { content:''; background:linear-gradient(transparent 66%,#02121cea); }
+.lunar-disc, .immortal { position:absolute; left:var(--axis); translate:-50% 0; }
+.lunar-disc {
+  width:min(57vw,88vh); top:31%; aspect-ratio:1; translate:-50% -50%;
+  background:radial-gradient(circle, #fcf8d8 0%,#ffefc0ce 40%,#fff9d377 48%,#f3eac11c 48.4%,transparent 70%);
+}
+.lunar-disc::after { content:''; position:absolute; inset:0; background:url('/astrolabe.svg') center/contain; }
+.immortal { height:115%; aspect-ratio:2/3; top:4%; filter:drop-shadow(0 8px 14px #021a2866); }
+.valley i { position:absolute; z-index:1; width:3px; height:3px; border-radius:50%; background:#ffe5a3; box-shadow:0 0 7px 2px #ffbe5f99; }
+.valley i:nth-child(3n) { width:7px; height:2px; rotate:-35deg; }
+@media(prefers-reduced-motion:no-preference){
+  html:not(.fx-low) .valley i { animation:drift 10s ease-in-out infinite; }
+  html:not(.fx-low) .immortal { animation:unveil .45s ease-out; }
+  html:is(.fx-high,.fx-ultra) .lunar-disc::after { animation:orbit 160s linear infinite; }
+}
+@keyframes orbit { to { transform:rotate(360deg) } }
+@keyframes unveil { from { opacity:0; transform:translateX(20px) } }
+@keyframes drift { 0%,100% { opacity:0 } 40% { opacity:1 } to { transform:translate(48px,-120px) } }
+.start-screen .start-content { margin:auto 0 auto 5%; width:46%; max-width:none; padding:70px 0; box-sizing:border-box; }
+.start-content > :not(.game-title) { max-width:min(380px,90%); margin-inline:auto; box-sizing:border-box; }
+.brush {
+  font:normal 8.9vw/1.3 Wendao, KaiTi,serif; white-space:nowrap; letter-spacing:-.065em;
+  color:#fff3d5; text-shadow:0 3px 0 #d9a864,0 8px 30px #00101c; transform:rotate(-4deg);
+}
+.brush small { font:normal .15em/1.1 var(--ui-font-serif); writing-mode:vertical-rl; padding:.24em .12em; background:#ac372b; box-shadow:inset 0 0 0 2px #bd4b38,inset 0 0 0 3px #ffd8ad; border-radius:4px; margin-left:.55em; letter-spacing:.14em; text-shadow:none; }
+.verse,.gallery,.account { display:flex; align-items:center; justify-content:center; }
+.verse { gap:16px; margin-top:18px; letter-spacing:.46em; font-size:clamp(14px,1.35vw,24px); color:#fde2aa; }
+.verse::before,.verse::after { content:''; height:1px; width:14%; background:linear-gradient(90deg,transparent,#f9d58f); }
+.verse::after { transform:scaleX(-1) }
+.start-content .game-title { margin-bottom:clamp(32px,8vh,110px); }
+.start-screen button { cursor:pointer; font-family:inherit; }
+.gate { position:relative; width:min(86%,310px); height:62px; border:0; font-size:23px; font-weight:700; letter-spacing:.5em; text-indent:.5em; color:#372414; background:linear-gradient(110deg,#ad7940,#ffdfa1 25%,#fff0c1 51%,#f4cc88 80%,#a77439); clip-path:polygon(0 50%,6% 0,94% 0,100% 50%,94% 100%,6% 100%); transition:filter .2s, transform .2s; }
+.gate::before,.gate::after { content:'✧'; position:absolute; left:8%; text-indent:0; color:#815423; }
+.gate::after { left:auto; right:6%; }
+.gate:hover { filter:brightness(1.12); transform:translateY(-2px); }
+.local-note { margin:12px 0 18px; color:#c9d8dc; font-size:13px; letter-spacing:.1em; }
+.account,.expand,.gallery button { background:transparent; border:0; color:#f4dfb8; }
+.account { gap:9px; font-size:16px; letter-spacing:.12em; margin:auto; min-height:44px; }
+.account svg,.expand svg { width:21px; height:21px; }
+.expand,.edition,.gallery { position:fixed; z-index:2; }
+.edition { left:3vw; top:calc(26px + env(safe-area-inset-top)); color:#d6e3e4; font-size:13px; letter-spacing:.15em; }
+.expand { right:3vw; top:calc(15px + env(safe-area-inset-top)); width:44px; height:44px; display:grid; place-items:center; border:1px solid #f5d59166; border-radius:50%; background:#04162477; }
+.gallery { bottom:6%; left:var(--axis); transform:translateX(-50%); gap:18px; font-size:22px; letter-spacing:.32em; text-shadow:0 2px 8px #000; white-space:nowrap; }
+.gallery button { font:30px Georgia; width:44px; height:44px; }
+.account:hover,.expand:hover,.gallery button:hover { color:white; text-shadow:0 0 10px gold; }
+.start-screen .auth-panel { background:linear-gradient(145deg,#112e3afc,#061320fa); border-color:#c9ac77; padding:32px 24px 16px; }
+.start-screen .auth-buttons button { width:100%; }
+.start-screen .auth-title { color:#ffe0a3; }
+.start-screen .btn-icon { display:none; }
+@media(max-aspect-ratio: 1/1), (max-width:650px) {
+  .start-screen { --axis:50%; align-items:flex-end; }
+  .start-screen .start-content { width:100%; margin:auto 0 0; padding:60px 0 calc(16px + env(safe-area-inset-bottom)); }
+  .start-screen .game-title { margin-bottom:3vh; }
+  .brush { margin-inline:3%; font-size:min(18vw,10vh); }
+  .verse { margin-top:4px; }
+  .valley::after { background:linear-gradient(transparent 28%,#021423e6 64%,#021423); }
+  .immortal { top:6%; height:80%; }
+  .lunar-disc { top:24%; width:min(105vw,68vh); }
+  .gallery { top:30%; bottom:auto; width:96%; justify-content:space-between; }
+  .gallery span { display:none; }
+  .gallery button { background:#02142388; border-radius:50%; }
+  .local-note { margin:8px 0; }
+  .gate { height:52px; }
+  .start-screen:has(.start-buttons) .game-title { display:none; }
+}
+@media(max-height:510px) { .gallery,.edition,.expand { display:none; } .start-screen .start-content { padding:14px 0; } }
 </style>

@@ -4,7 +4,7 @@
   <div
     class="td-arena"
     ref="arena"
-    :class="{ 'is-boss': encounter.enemy?.tier === 'boss', 'is-finished': encounter.inProgress === false, 'has-pack': enemyActors.length > 1, 'has-breath': breathOn, 'has-outline': outlineOn }"
+    :class="{ 'is-boss': encounter.enemy?.tier === 'boss', 'is-finished': encounter.inProgress === false, 'has-pack': enemyActors.length > 1, 'has-breath': breathOn, 'has-outline': outlineOn, 'is-dummy': encounter.isDummyPractice }"
     :style="{ '--enemy-accent': enemyAccent }"
   >
     <!-- 场景层：水墨远山 + 体积光 + 石台阵纹 + 灵尘（纯代码绘制，按画质分档） -->
@@ -14,7 +14,7 @@
       :accent="enemyAccent"
       :ignite-key="sceneKey"
     />
-    <div class="formation-label" aria-hidden="true">
+    <div v-show="!frame?.beat.chainIndex" class="formation-label" aria-hidden="true">
       <span class="formation-seal">陣</span>
       <span class="formation-heading">
         <span class="formation-kicker">我方 · {{ encounter.players.length }} 人出战</span>
@@ -37,7 +37,7 @@
     >
       <div class="unit-scale">
         <div class="unit-inner">
-          <div class="ally-nameplate">
+          <div class="ally-nameplate" :class="{ 'in-strike': meleeFrame?.beat.attackerId === m.memberId }">
             <span class="unit-name" :title="m.name">{{ m.name }}</span>
             <span class="unit-hpbar"><i :style="{ transform: `scaleX(${hpPct(m) / 100})` }"></i></span>
             <span class="unit-hp">{{ formatNumber(Math.round(displayHp(m))) }}/{{ formatNumber(maxHp(m)) }}</span>
@@ -47,7 +47,8 @@
             </span>
           </div>
 
-           <div class="unit-art" :class="{ 'has-hero-motion': motionReady[m.memberId] === allySprites[m.memberId] }">
+          <div class="unit-art" :class="{ 'has-hero-motion': motionReady[m.memberId] === allySprites[m.memberId] }">
+            <span v-if="frame?.phase === 'windup' && frame.beat.attackerId === m.memberId && !frame.melee && frame.heroId" :key="frame.key" class="cast-seal" :style="{ color: frame.style.color, animationDuration: `${frame.prep}ms` }">{{ frame.style.seal }}</span>
             <template v-if="ghostOn(m)">
               <img class="unit-ghost g2" :src="allySprites[m.memberId]" alt="" aria-hidden="true" />
               <img class="unit-ghost g1" :src="allySprites[m.memberId]" alt="" aria-hidden="true" />
@@ -68,7 +69,7 @@
              <HeroMotionLayer v-if="canAnimate(m)" :key="`idle-${allySprites[m.memberId]}`"
                 :idle-profile="dynamicPortrait ? motionProfiles[m.memberId] : undefined" :action-src="swordAtlas(allySprites[m.memberId])"
                :paused="motionPaused || displayHp(m) <= 0" :phase-offset="mi * 1.4" bottom
-               :action="swordAction(m)"
+                :action="swordAction(m)"
                @ready="motionReady[m.memberId] = $event ? allySprites[m.memberId] : null" />
             <BattleStatusFx v-if="statusFxOn" :statuses="statusKeys(m)" :quality="quality" />
             <div class="unit-hitflash"></div>
@@ -107,7 +108,8 @@
             <span class="enemy-tier" :class="'tier-' + actor.entity.tier">{{ actor.entity.tier === 'elite' ? '精英' : packLabels[actor.entity.packRole] || tierText }}</span>
             <span class="unit-name" :title="actor.entity.name">{{ actor.entity.name }}</span>
             <span class="unit-hpbar enemy"><i :style="{ transform: `scaleX(${Math.max(0, Math.min(1, (actor.pct || 0) / 100))})` }"></i></span>
-            <span class="unit-hp">{{ formatNumber(Math.round(actor.hp)) }}/{{ formatNumber(actor.max) }}</span>
+            <span v-if="encounter.isDummyPractice" class="unit-hp">已受伤害 {{ formatNumber(Math.round(actor.max - actor.hp)) }}</span>
+            <span v-else class="unit-hp">{{ formatNumber(Math.round(actor.hp)) }}/{{ formatNumber(actor.max) }}</span>
             <BattleResourceBars :actor-name="actor.entity.name" :max-hp="actor.max" :resources="fx.resources?.[actor.id]" />
           </div>
 
@@ -175,7 +177,7 @@ import BattleUnitAura from './BattleUnitAura.vue'
 import BattleResourceBars from './BattleResourceBars.vue'
 import HeroMotionLayer from './HeroMotionLayer.vue'
 import { getHeroMotionProfile } from '../plugins/heroMotion.js'
-import { measureMeleeStop, meleeKeyframes } from '../plugins/meleeMotion.js'
+import { measureMeleeStop, meleeKeyframesHold, meleeKeyframesRetreat } from '../plugins/meleeMotion.js'
 import { isSwordMotionArt, swordAtlas } from '../plugins/swordMotion.js'
 import { formatNumber } from '../utils/formatNumber.js'
 import { atLeast } from '../effects/quality.js'
@@ -251,20 +253,69 @@ const meleeFrame = computed(() => {
   return frame?.melee && frame.phase !== 'rest' && !props.motionPaused && atLeast(props.quality, 'medium') ? frame : null
 })
 
-watch([arena, () => meleeFrame.value?.key], ([stage, key], _, cleanup) => {
-  if (!stage || key == null) return
+// 连招驻留：上前的角色停在敌人身前连续出招，整段连招（本轮）结束才统一退回站位
+const heldHits = new Map()
+let retreatTimer = 0
+
+// 连招的拍与拍之间会有一个极短的 rest，不能一见到 rest 就退位；
+// 停顿超过这个窗口才认为整段连招收势。
+const RETREAT_GRACE = 80
+
+function retreatHeld(animate = true) {
+  clearTimeout(retreatTimer)
+  for (const [, held] of heldHits) {
+    const el = held.sprite
+    if (el) el.style.transform = ''
+    if (el?.animate && animate) {
+      const back = el.animate(meleeKeyframesRetreat(held.dx, held.dy), 190)
+      back.onfinish = () => { try { back.cancel() } catch { /* 已结束 */ } }
+    }
+  }
+  heldHits.clear()
+}
+
+watch([arena, () => meleeFrame.value?.key, () => props.frame?.phase === 'rest', () => props.frame?.beat.attackerId, () => !!props.frame], ([stage, key], _, cleanup) => {
+  if (!stage || !props.frame || props.motionPaused) return retreatHeld(false)
+  if (key == null) {
+    // 只有整轮打完（rest）或战斗切换才收势；协击/受击等非近战拍不动已在身前的角色
+    if (props.frame.phase === 'rest' || !heldHits.has(String(props.frame.beat.attackerId))) {
+      clearTimeout(retreatTimer)
+      retreatTimer = setTimeout(() => retreatHeld(), RETREAT_GRACE)
+    }
+    return
+  }
+  clearTimeout(retreatTimer)
   const frame = meleeFrame.value
+  if (!heldHits.has(String(frame.beat.attackerId))) retreatHeld()
   const preference = window.matchMedia('(prefers-reduced-motion: reduce)')
   let animation
   function play() {
     animation?.cancel()
-    if (preference.matches || performance.now() >= frame.startedAt + frame.step) return
+    if (preference.matches) return
     const move = measureMeleeStop(stage, frame.beat)
     if (!move) return
     const sprite = move.attacker.querySelector('.unit-scale')
     if (!sprite?.animate) return
-    animation = sprite.animate(meleeKeyframes(move.dx, move.dy, Boolean(frame.sword)), frame.step)
-    animation.startTime = frame.startedAt
+    const id = String(frame.beat.attackerId)
+    const prior = heldHits.get(id)
+    // 同一拍内的重放沿用本拍起点；进入下一拍才以驻留点作为新的起点
+    const sameBeat = Boolean(prior) && prior.key === frame.key
+    const fromX = prior ? (sameBeat ? prior.fromX : prior.dx) : 0
+    const fromY = prior ? (sameBeat ? prior.fromY : prior.dy) : 0
+    // 多角色依次上前时错开层位，避免叠成一团；同一角色续招沿用已占的层位，不来回跳
+    const slot = prior ? heldHits.size - 1 : heldHits.size
+    const spread = slot === 0 ? 0 : (slot % 2 ? -1 : 1) * 12 * Math.ceil(slot / 2)
+    const dx = move.dx * (slot === 0 ? 1 : 1 - .05 * slot)
+    const dy = move.dy + spread
+    heldHits.set(id, { key: frame.key, dx, dy, fromX, fromY, sprite })
+    // WAAPI 取消时回落到驻留点，而非原站位，协击和下一击间不再闪回。
+    sprite.style.transform = `translate3d(${dx}px, ${dy}px, 0)`
+    const elapsed = performance.now() - frame.startedAt
+    if (elapsed >= frame.step) return
+    const ms = frame.step
+    animation = sprite.animate(meleeKeyframesHold(fromX, fromY, dx, dy), { duration: ms, fill: 'both', easing: 'linear' })
+    // 重放（resize / 偏好变化）时按已过时间续播，避免瞬间快进到敌人身前
+    if (elapsed > 24) animation.currentTime = Math.min(ms, elapsed)
   }
   play()
   const resize = new ResizeObserver(play)
@@ -277,10 +328,14 @@ watch([arena, () => meleeFrame.value?.key], ([stage, key], _, cleanup) => {
   })
 }, { flush: 'post' })
 
+onBeforeUnmount(() => retreatHeld(false))
+watch(() => props.encounter?.enemy, () => retreatHeld(false), { flush: 'sync' })
+
 function swordAction(member) {
   const frame = props.frame
-  if (frame?.move !== 'sword-return' || frame.phase === 'rest' || frame.reduced || frame.beat.attackerId !== member.memberId) return null
-  return isSwordMotionArt(member.arenaSprite) ? frame.sword : null
+  if (!frame?.melee || frame.phase === 'rest' || frame.reduced || frame.beat.attackerId !== member.memberId) return null
+  if (!isSwordMotionArt(member.arenaSprite)) return null
+  return { startedAt: frame.startedAt, step: frame.step }
 }
 
 function isImage(str) {
@@ -305,11 +360,11 @@ function unitPosition(index, count) {
 }
 
 function memberStyle(index, count) {
-  return { ...unitPosition(index, count), '--breath-delay': `${(index * -1.3).toFixed(1)}s` }
+  return { ...unitPosition(index, count), '--col': `${(index+.5)*100/count}%`, '--breath-delay': `${(index * -1.3).toFixed(1)}s` }
 }
 
 function enemyStyle(index) {
-  return { '--breath-delay': `${(index * -1.7 - 0.6).toFixed(1)}s` }
+  return { '--col': `${(index+.5)*100/props.enemyActors.length}%`, '--breath-delay': `${(index * -1.7 - 0.6).toFixed(1)}s` }
 }
 
 function displayHp(m) {
@@ -393,7 +448,7 @@ function enemyState(actor) {
   if (props.fx?.activeAttacker === actor.id) st.push('attacking')
   if (props.fx?.dodgeTarget === actor.id) st.push('evading')
   const level = hurtLevelOf(actor.id)
-  if (level) st.push('hurt', 'hurt-' + level)
+  if (level && !props.frame?.meleeFx) st.push('hurt', 'hurt-' + level)
   if (actor.hp <= 0) st.push('is-dead')
   return st
 }
@@ -457,7 +512,7 @@ watch(() => props.encounter?.players.map(m => [m.memberId, displayHp(m)]) || [],
   }
 })
 
-// —— 入场：换一场战斗时敌方自阵中升起（错峰，避免齐刷刷）——
+// —— 入场：换一场战斗时野兽砸地落定、精英/首领震裂地面（错峰，避免齐刷刷）——
 let entranceTimers = []
 function clearEntrance() {
   while (entranceTimers.length) clearTimeout(entranceTimers.pop())
@@ -467,14 +522,15 @@ function playEntrance() {
   if (!fxOn.value || document.hidden) return
   const actors = props.enemyActors
   if (!actors?.length) return
-  import('../effects/unitFx.js').then(({ playUnitFx, ENTRANCE_FX }) => {
+  import('../effects/unitFx.js').then(({ playUnitFx, pickEntranceFx, entranceColor }) => {
     actors.forEach((actor, i) => {
       entranceTimers.push(setTimeout(() => {
         if (!fxOn.value || document.hidden || actor.hp <= 0) return
         const el = unitArtEl(actor.id)
         if (!el) return
-        playUnitFx(arena.value, el, ENTRANCE_FX, {
-          color: props.enemyAccent, fitHeight: Math.round(artHeight(el) * 1.15), yFrac: 0.92,
+        const tier = actor.entity?.tier
+        playUnitFx(arena.value, el, pickEntranceFx(tier), {
+          color: entranceColor(tier), fitHeight: Math.round(artHeight(el) * (tier === 'boss' ? 1.5 : 1.25)), yFrac: 0.92,
         })
       }, 120 + i * 160))
     })
@@ -646,6 +702,7 @@ onBeforeUnmount(() => {
 }
 
 .td-unit.member.is-melee { z-index: 7; }
+.td-unit.member .ally-nameplate.in-strike { visibility: hidden; }
 
 /* 敌方巨影 */
 .td-unit.enemy {
@@ -662,6 +719,11 @@ onBeforeUnmount(() => {
   --art-h: clamp(97px, 28cqw, 204px);
   --pedestal-w: clamp(55px, 27cqw, 168px);
 }
+.is-dummy .td-unit.enemy { left: 72%; --art-h: clamp(98px, 28cqw, 165px); }
+.is-dummy .td-unit.member.pos-solo { --art-w: clamp(98px, 35cqw, 184px); --art-h: clamp(98px, 35cqw, 184px); }
+.is-dummy .td-unit.enemy .enemy-plate { border-radius: 8px; }
+.is-dummy .td-unit.enemy .unit-hp { color: #ffd993; font-size: 12px; }
+.is-dummy .td-unit.enemy .unit-hpbar { display: none; }
 
 .has-pack .td-unit.enemy {
   --art-w: clamp(43px, 22cqw, 155px);
@@ -691,6 +753,7 @@ onBeforeUnmount(() => {
 }
 
 .unit-cutout {
+  min-height:0; min-width:0;
   display: block;
   width: 100%;
   height: 100%;
@@ -911,9 +974,11 @@ onBeforeUnmount(() => {
   animation: unitHurt calc(.34s * var(--motion-duration-scale, 1)) ease-out;
 }
 
-.td-unit.attacking .unit-art {
-  animation: lungeRight calc(.42s * var(--motion-duration-scale, 1)) cubic-bezier(0.2, 0.9, 0.2, 1);
+.td-unit.attacking:not(.is-melee) .unit-art {
+  animation: lungeRight var(--beat-ms, 540ms) cubic-bezier(0.2, 0.9, 0.2, 1);
 }
+.cast-seal { position:absolute; left:65%; bottom:35%; z-index:3; display:grid; place-items:center; width:32px; aspect-ratio:1; font:700 20px 'KaiTi',serif; background:#102025ce; border:1px solid; outline:1px solid; outline-offset:3px; box-shadow:0 0 14px currentColor; animation: seal-up ease-out both; }
+@keyframes seal-up { from {opacity:0;transform:scale(.45) rotate(-32deg)} 72% { opacity:1;transform:scale(1.1) rotate(7deg) } to {opacity:.45;transform:translateX(10px) scale(.76)} }
 
 .td-unit.enemy.attacking .unit-art {
   animation: lungeLeft calc(.44s * var(--motion-duration-scale, 1)) cubic-bezier(0.2, 0.9, 0.2, 1);
@@ -1184,7 +1249,7 @@ onBeforeUnmount(() => {
 .td-unit.attacking .unit-ghost.g2 { animation: ghostTrail 0.42s ease-out 0.05s; --ghost-x: -28px; }
 
 /* 呼吸浮动（中档起） */
-.has-breath .unit-art {
+.has-breath .enemy-art {
   animation: unitBreath 4.2s ease-in-out infinite;
   animation-delay: var(--breath-delay, 0s);
 }
@@ -1320,5 +1385,31 @@ onBeforeUnmount(() => {
   .td-unit:is(.attacking, .hurt) .unit-art {
     animation: none !important;
   }
+}
+@media(max-width:700px) and (orientation:portrait) {
+ .td-arena { height:clamp(290px,calc(100dvh - 430px),610px); container-type:size; }
+ .td-arena .unit-art { grid-template:100% / 100%; }
+ .td-arena .enemy-art .unit-cutout { grid-area:1 / 1; }
+ .td-arena .td-unit.member { z-index:5; }
+ .td-arena .td-unit.member.is-melee {z-index:8}
+ .td-arena.is-dummy { height:clamp(300px,43dvh,470px); }
+ .td-arena :is(.formation-label,.formation-lines) { display:none; }
+ .td-arena .td-unit.member { left:var(--col); top:79%; --art-h:min(32cqw,24cqh); --art-w:34cqw; --pedestal-w:20cqw; }
+ .td-arena .td-unit.member.pos-apex { top:72%; left:50%; }
+ .td-arena .td-unit.member.pos-base-top:where(:not(:first-child)) { top:79%; }
+ .td-arena:has(.pos-apex) .member.pos-base-top { left:17%; }
+ .td-arena .member.pos-many { --art-w:22cqw; --art-h:18cqh; }
+ .td-arena .member.pos-many .ally-nameplate { --resource-width:15cqw; padding-inline:1px; max-width:19cqw; overflow:hidden; }
+ .td-arena .td-unit.member.pos-solo { left:41%; top:77%; --art-w:49cqw; --art-h:29cqh; }
+ .td-arena:not(.has-pack) .td-unit.enemy { left:50%; top:44%; --art-w:60cqw; --art-h:28cqh; --pedestal-w:37cqw; }
+ .td-arena:not(.has-pack) .td-unit.enemy.is-boss { --art-h:31cqh; --art-w:70cqw; }
+ .td-arena.has-pack .td-unit.enemy { left:var(--col); top:39%; --art-w:31cqw; --art-h:20cqh; }
+ .td-arena .enemy-plate { top:auto; bottom:calc(var(--art-h) + 1cqh); border-radius:4px; gap:1px; background:linear-gradient(90deg,#190e16aa,#381d21ee,#190e16aa); }
+ .td-arena:not(.has-pack) .enemy-plate { flex-direction:row; flex-wrap:wrap; width:77cqw; justify-content:center; column-gap:9px; }
+ .td-arena:not(.has-pack) .enemy-plate .unit-hpbar { width:100%; height:5px; order:4; }
+ .td-arena .enemy-plate .unit-hp { color:#ffdfb5; font-size:11px; }
+ .td-arena.has-pack .enemy-plate { max-width:29cqw; }
+ .td-arena .ally-nameplate { top:12px; width:25cqw; }
+ .td-arena.is-dummy .ally-nameplate { top:3px; }
 }
 </style>

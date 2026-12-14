@@ -183,7 +183,9 @@ class CombatEntity {
       return { dodged: true, damage: 0, shieldAbsorbed: 0 }
     }
     // 计算实际伤害（取整，避免 HP 出现小数尾）
-    const rawDamage = options.mitigated ? Math.floor(amount) : Math.floor(this.stats.calculateDamageReduction(amount, options.attack))
+    const incoming = options.mitigated ? Math.floor(amount) : Math.floor(this.stats.calculateDamageReduction(amount, options.attack))
+    const blocked = options.blockChance && Math.random() < options.blockChance ? Math.floor(incoming * .55) : 0
+    const rawDamage = incoming - blocked
     let reducedDamage = rawDamage - Math.floor(rawDamage * (options.bypassShield || 0))
     const bypassed = rawDamage - reducedDamage
     // 护盾吸收：优先使用 shield 类型 buff 吸收伤害，剩余伤害再扣减生命值
@@ -220,6 +222,7 @@ class CombatEntity {
     }
     return {
       dodged: false,
+      blocked,
       damage: reducedDamage,
       rawDamage,
       shieldAbsorbed,
@@ -273,7 +276,7 @@ class CombatManager {
   // 执行回合（支持多玩家）
   // 参数：players 本回合参与攻击的玩家；enemy 敌人；allPlayers 用于怪物选目标的完整存活列表
   // （allPlayers 与 players 分离，让只加盾/治疗不普攻的盾系/医者也能被怪物攻击）
-  executeTurn(players, enemy, allPlayers, hooks, onImpact) {
+  executeTurn(players, enemy, allPlayers, hooks, onImpact, openers) {
     const activePlayers = players || this.players || (this.player ? [this.player] : [])
     const opponents = [enemy || this.enemy].flat().filter(Boolean)
     const enemySet = new Set(opponents)
@@ -299,7 +302,14 @@ class CombatManager {
       return sb - sa
     })
 
-    for (const attacker of allActors) {
+    // Expand only after initiative sorting. Recheck life, control and target between casts.
+    const turns = allActors.flatMap(attacker => {
+      const order = openers?.get(attacker)
+      if (!order?.length) return [{ attacker }]
+      const chain = { casts: 0, used: new Set() }
+      return order.map((id, index) => ({ attacker, slot: { id, index, total: order.length, chain } }))
+    })
+    for (const { attacker, slot } of turns) {
       if (this.state !== CombatState.IN_PROGRESS) break
       if (attacker.currentHealth <= 0 || attacker.isStunned()) continue
       const front = liveEnemy()
@@ -325,9 +335,9 @@ class CombatManager {
           defender = alivePlayers[Math.floor(Math.random() * alivePlayers.length)]
         }
       } else {
-        defender = front
+        defender = chooseFocus(opponents, front)
       }
-      const action = hooks?.plan(attacker, defender)
+      const action = hooks?.plan(attacker, defender, slot)
       if (action?.skipAttack) continue
       const special = attacker.bossIntent
 
@@ -347,6 +357,16 @@ class CombatManager {
       const attack = attacker.stats.calculateDamage(defender)
       const hpBefore = defender.currentHealth
       const result = defender.takeDamage(attack.damage, attacker, action ? { ...action, attack } : undefined)
+      result.hpLost = hpBefore - defender.currentHealth
+      if (!isEnemy) chargeRage(attacker, action?.skill ? 20 : 25)
+      else if (!result.dodged && (result.hpLost || result.shieldAbsorbed || result.blocked)) {
+        chargeRage(defender, result.blocked ? 20 : 12)
+      }
+      result.isCrit = attack.isCrit
+      result.isCombo = attack.isCombo
+      if (!result.dodged && attacker.heroCombat) {
+        attack.isStun = hooks?.control?.(attacker,defender,action,attack.isStun) || false
+      }
       // 恢复原始 stats（buff 增益仅在本次攻击计算时生效，不持久修改）
       attacker.stats.damage = _origDamage
       defender.stats.defense = _origDefense
@@ -382,8 +402,13 @@ class CombatManager {
         attackerId: attacker.memberId ?? null,
         defenderId: defender.memberId ?? null,
         skillName: action?.skill?.name || special?.name || attacker._skillName,
+        ...(action?.skill && { skillId: action.skill.id }),
+        ...(action?.skill?.links?.names?.length && { linkedOrbs: action.skill.links.names }),
+        ...(action?.chainIndex && { chainIndex: action.chainIndex, chainSize: slot.total }),
         emphasis: special?.kind === 'strike' ? 'heavy' : undefined,
         damage: result.damage,
+        blocked: result.blocked,
+        element: action?.skill?.effect?.school,
         hpLost: hpBefore - defender.currentHealth,
         rawDamage: result.rawDamage !== undefined ? result.rawDamage : result.damage,
         shieldAbsorbed: result.shieldAbsorbed || 0,
@@ -402,6 +427,7 @@ class CombatManager {
       results.push(hit)
       onImpact?.(hit)
       hooks?.afterHit(attacker, defender, action, result, results)
+      if (action?.skill) hooks?.completeCast?.(attacker)
     }
 
     const outcome = isBattleOver(targetPool, opponents)
@@ -514,3 +540,5 @@ function generateEnemy(level, type = CombatType.NORMAL, difficulty = 1) {
   return new CombatEntity(enemyName, level, baseStats, '练气一层')
 }
 export { CombatState, CombatType, CombatStats, CombatEntity, CombatManager, generateEnemy, isBattleOver }
+import { chooseFocus } from './battleControls.js'
+import { chargeRage } from './rage.js'

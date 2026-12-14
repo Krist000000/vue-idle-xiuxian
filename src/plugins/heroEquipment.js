@@ -3,6 +3,7 @@ import { getExclusiveMultiplier } from './exclusiveEquipment'
 import { getEffectiveBaseStats } from './characters'
 import { getRuneStats } from './runes.js'
 import { getHeroGearEffects } from './heroGear.js'
+import { stars } from './orbit.js'
 
 const coreStats = ['attack', 'health', 'defense', 'speed']
 
@@ -31,9 +32,10 @@ export function getHeroFinalStats(member, computePetMultiplier = () => 1) {
   const petAttributes = pet?.combatAttributes || {}
   const stats = { ...base, ...member.combatAttributes, ...member.combatResistance, ...member.specialAttributes }
   const { flat, percent, pieces } = getHeroEquipmentBonuses(member)
-  const keys = new Set([...Object.keys(stats), ...Object.keys(flat), ...Object.keys(petAttributes)])
+  const {asc, ...bonus} = stars(member)
+  const keys = new Set([...Object.keys(stats), ...Object.keys(flat), ...Object.keys(petAttributes), ...Object.keys(bonus)])
   for (const key of keys) {
-    const talent = member.talentStats?.[key] || 0
+    const talent = (member.talentStats?.[key] || 0) + (bonus[key] || 0)
     const baseValue = stats[key] || 0
     if (coreStats.includes(key)) {
       stats[key] = Math.floor(((baseValue * (1 + talent) + (flat[key] || 0)) * (1 + (percent[key] || 0)) + (petAttributes[key] || 0)) * computePetMultiplier(pet))

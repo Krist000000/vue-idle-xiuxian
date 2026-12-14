@@ -1,5 +1,12 @@
 /* 字体在 index.html 中以非阻塞方式加载（避免 fonts.googleapis.com 不可达时阻塞首屏） */
 
+@font-face {
+  font-family: Wendao;
+  src: url('/wendao.ttf') format('truetype');
+  font-display: swap;
+  unicode-range: U+4FEE,U+4ED9,U+95EE,U+9053;
+}
+
 :root {
   --color-primary: #8B4513;
   --color-primary-light: #A0522D;

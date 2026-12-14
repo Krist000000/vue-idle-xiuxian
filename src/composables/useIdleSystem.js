@@ -12,11 +12,13 @@ import { getSocketsByRarity, getRandomRune } from '../plugins/runes'
 import { getRandomSupportRune } from '../plugins/supportRunes'
 import { equipmentNameParts } from '../plugins/gacha'
 import { BOSS_MATERIALS, getBossEncounterChance, ZONE_BOSSES, getBossMaterialByBossId, BOSS_TICKETS, getBossTicketByBossId, CHARACTER_BOSS_TICKETS } from '../plugins/cultivationSystem'
-import { getCharacterAvatar, getCharacterThumbnail, getCharacterSkinUrl, getSkinCount, characterList as _charList, starConfig as _starCfg, getEffectiveBaseStats, getCharacterDefeatedUrl } from '../plugins/characters'
+import { getCharacterAvatar, getCharacterThumbnail, getCharacterSkinUrl, getSkinCount, characterList as _charList, starConfig as _starCfg, getEffectiveBaseStats, getCharacterDefeatedUrl, skinMap as _skinMap } from '../plugins/characters'
+import { pickEvilIntruder, EVIL_INTRUDER_CONFIG } from '../plugins/evilIntruder.js'
 import { getHeroArt } from '../plugins/heroArt'
 import { getHeroCombatLoadout } from '../plugins/heroProgression'
 import { SKILL_SLOT_COUNT } from '../plugins/skillSlots'
-import { isStrongEnemyEncounter, chainToIntent } from '../plugins/skillChain'
+import { isStrongEnemyEncounter, chainToIntent, normalizeSkillChain } from '../plugins/skillChain'
+import { SKILL_CHAIN_MAX } from '../plugins/skillSlots.js'
 import { createDummyEnemy } from '../plugins/dummyPractice'
 import { heroGear } from '../plugins/heroGear'
 import { getHeroBoss, heroBosses } from '../plugins/heroBosses'
@@ -29,8 +31,9 @@ import { applyFormationToEntity, formationMasteryBonus } from '../plugins/format
 import { rollEliteAffix, applyEliteToEntity } from '../plugins/elites'
 import { aggregateOmenEnemy, aggregateOmenTeam } from '../plugins/omens'
 import { resolveTowerBattle, generateTowerFloor, aggregateBlessings } from '../plugins/tower'
-import { battleImpact, battleSupport, recordBattleEvent } from '../plugins/battlePresentation'
+import { battleImpact, battleSupport, recordBattleEvent, makeBattleBeats, idleCadence, castShots, castExtraTime } from '../plugins/battlePresentation'
 import { getCombatShield, initBattleSpirit, snapshotBattleResources } from '../plugins/battleResources.js'
+import { chargeRage, chooseUltimate, ultimates } from '../plugins/rage.js'
 import { motionDuration } from '../plugins/motionSpeed.js'
 import { getInitialSkills, deduplicateSkills, getSkillSchoolByCharacter, getSkillsForBreakthrough } from '../plugins/skills'
 import { getMonsterAvatarSync } from '../plugins/monsters'
@@ -1818,6 +1821,82 @@ function generateZoneEnemy(effectiveZone, encounterCount, difficultyKey = 'xiong
   return { mainEnemy: enemies[0], enemies, hasBoss: false, isElite, reincDropMult }
 }
 
+// ============ 邪修乱入（旧版女性弟子 skin3~5，五主角不作邪修） ============
+// 强度≈同图精英前排：以 generateZoneEnemy 的小怪预算为基准乘精英系数，
+// 作为战斗中段的敌方增援，威胁与每 5 场一遇的精英相当，不至于碾压挂机队伍。
+function createEvilIntruderEnemy(effectiveZone) {
+  const picked = pickEvilIntruder()
+  if (!picked) return null
+  const { character, skin, portraitUrl } = picked
+  const secretLv = effectiveZone.difficulty
+  const scale = effectiveZone.enemyScale
+  const lateMult = getLateZoneMult(effectiveZone.id)
+  const tuning = effectiveZone.heroRules ? HERO_ZONE_BALANCE[effectiveZone.id] : null
+  const hpBase = Math.max(1, Math.floor(effectiveZone.recommendedStats.health * 1.10 * scale * lateMult * (tuning?.mobHP ?? 1)))
+  const atkBase = Math.max(1, Math.floor(effectiveZone.recommendedStats.attack * 0.80 * scale * lateMult * (tuning?.mobATK ?? 1)))
+  const defBase = Math.floor(effectiveZone.recommendedStats.attack * 0.20 * scale * lateMult)
+  const health = Math.max(1, Math.round(hpBase * 0.42 * 2.67))
+  const stats = {
+    health, maxHealth: health,
+    damage: Math.max(1, Math.round(atkBase * 0.38 * 2.18)),
+    defense: defBase,
+    speed: Math.max(1, 5 + secretLv * 2 + Math.floor((lateMult - 1) * 8)),
+    critRate: Math.min(0.25, 0.07 + secretLv * 0.012 + (lateMult - 1) * 0.04),
+    comboRate: 0.05, counterRate: 0.05, stunRate: 0.04, dodgeRate: 0.06, vampireRate: 0.04,
+    critResist: 0.05, comboResist: 0.05, counterResist: 0.05, stunResist: 0.08, dodgeResist: 0.05, vampireResist: 0.05,
+    healBoost: 0, critDamageBoost: 0.3, critDamageReduce: 0,
+    finalDamageBoost: Math.min(0.35, Math.max(0, (scale - 1) * 0.16) + (lateMult - 1) * 0.1),
+    finalDamageReduce: Math.min(0.30, Math.max(0, (scale - 1) * 0.13) + (lateMult - 1) * 0.08),
+    combatBoost: Math.min(0.40, Math.max(0, (scale - 1) * 0.19) + (lateMult - 1) * 0.1),
+    resistanceBoost: 0
+  }
+  const enemy = new CombatEntity(`邪修·${character.name}`, effectiveZone.minLevel, stats, '邪修')
+  enemy.memberId = 'enemy:evil_intruder'
+  enemy.tier = 'elite'
+  enemy.isEvilIntruder = true
+  enemy.evilIntruderId = character.id
+  enemy.evilIntruderSkin = skin
+  enemy.evilIntruderStar = character.star || 0
+  enemy.avatar = portraitUrl
+  enemy.portrait = portraitUrl
+  return enemy
+}
+
+// 在指定回合概率性地把一名邪修塞进敌方阵容（仅挂机非 BOSS 遭遇）。
+// 返回乱入日志文本（无乱入返回 null）；同时驱动 CharacterBossIntro 播放「邪修乱入」登场演出。
+function maybeSpawnEvilIntruder(encounter, effectiveZone) {
+  if (!effectiveZone || !encounter) return null
+  if (encounter.round !== EVIL_INTRUDER_CONFIG.intrudeRound) return null
+  if (encounter.isDummyPractice || encounter.evilIntruder) return null
+  if (encounter.enemy?.tier === 'boss' || encounter.enemyData?.hasBoss) return null
+  if ((effectiveZone.difficulty || 0) < EVIL_INTRUDER_CONFIG.minDifficulty) return null
+  if (Math.random() >= EVIL_INTRUDER_CONFIG.chance) return null
+  const enemy = createEvilIntruderEnemy(effectiveZone)
+  if (!enemy) return null
+  encounter.evilIntruder = enemy
+  if (!Array.isArray(encounter.enemies)) encounter.enemies = encounter.enemies ? [encounter.enemies] : []
+  encounter.enemies.push(enemy)
+  if (encounter.enemyData && Array.isArray(encounter.enemyData.enemies)) encounter.enemyData.enemies.push(enemy)
+  characterBossIntro.value = {
+    show: true,
+    characterId: enemy.evilIntruderId,
+    name: enemy.name,
+    portrait: enemy.portrait,
+    star: enemy.evilIntruderStar || 0,
+    theme: 'wraith',
+    isDefeated: false,
+    titleChars: ['邪', '修', '乱', '入'],
+    sub: '邪修 · 乱入'
+  }
+  setTimeout(() => {
+    const cur = characterBossIntro.value
+    if (cur?.show && cur?.sub === '邪修 · 乱入' && cur?.characterId === enemy.evilIntruderId) {
+      characterBossIntro.value = { show: false, characterId: null, name: '', portrait: '', star: 0, theme: null, isDefeated: false }
+    }
+  }, 2400)
+  return `⚠️ 邪修乱入！「${enemy.name}」挟邪功杀入战团！`
+}
+
 function grantBossMaterialDrops(enemy, zoneId) {
   const s = store()
   const drops = []
@@ -2198,7 +2277,7 @@ async function runBossChallenge(zoneId, bossId, count) {
       if (ms.hp <= 0) continue
       const member = s.sectMembers.find(m => m.id === ms.memberId)
       if (!member) continue
-      const entity = createMemberCombatEntity(member)
+      const entity = createMemberCombatEntity(member, ms)
       entity.currentHealth = Math.min(ms.hp, entity.stats.maxHealth)
       entity.memberId = ms.memberId
       entity.role = member.role || 'vanguard'
@@ -2253,7 +2332,7 @@ async function runBossChallenge(zoneId, bossId, count) {
         currentIdleEnemy.value.dead = liveHP <= 0
       }
       // 后台时跳过动画延迟，避免 setTimeout 被节流导致战斗耗时数分钟卡死挂机
-      if (!document.hidden) await new Promise(resolve => setTimeout(resolve, BOSS_ROUND_INTERVAL))
+      if (!document.hidden) await waitChallengeRound(currentEncounter.value.presentation, roundResult.finished)
     }
 
     // 处理本场战斗结果
@@ -2263,12 +2342,14 @@ async function runBossChallenge(zoneId, bossId, count) {
 
     if (victory) {
       result.victories++
+      store().awardOrb?.('boss')
       // 发出击杀事件：触发立绘突入动画（手动 BOSS 挑战路径）
       // 修复：原用 typeof players !== 'undefined' 检查，但 players 在本作用域未定义，
       // 永远走 null 分支。改为直接读 currentEncounter.value.players（与挂机路径一致）
       // 击杀立绘展示对象：50% 真实最后一击者 + 50% 存活随机，并去重避免连续同一角色刷屏
       const killer = pickBossKillKiller(currentEncounter.value.players, roundResult.lastPlayerAttacker)
       const killEvt = {
+        finishingHit: roundResult.finishingHit,
         killerMemberId: killer?.memberId || null,
         killerName: killer?.name || '',
         bossName: boss?.name || '',
@@ -2532,7 +2613,7 @@ async function runCharacterBossChallenge(characterId, count) {
       if (ms.hp <= 0) continue
       const member = s.sectMembers.find(m => m.id === ms.memberId)
       if (!member) continue
-      const entity = createMemberCombatEntity(member)
+      const entity = createMemberCombatEntity(member, ms)
       entity.currentHealth = Math.min(ms.hp, entity.stats.maxHealth)
       entity.memberId = ms.memberId
       entity.role = member.role || 'vanguard'
@@ -2587,24 +2668,24 @@ async function runCharacterBossChallenge(characterId, count) {
         currentIdleEnemy.value.dead = liveHP <= 0
       }
       // 后台时跳过动画延迟，避免 setTimeout 被节流导致战斗耗时数分钟卡死挂机
-      if (!document.hidden) await new Promise(resolve => setTimeout(resolve, BOSS_ROUND_INTERVAL))
+      if (!document.hidden) await waitChallengeRound(currentEncounter.value.presentation, roundResult.finished)
     }
 
     const victory = roundResult.victory
     let rewards = []
     let loss = 0
     // 标记末场是否触发了击败立绘：需在结算页出现前等待立绘展示完成
-    let needWaitDefeatedIntro = false
 
     if (victory) {
       result.victories++
+      store().awardOrb?.('boss')
       // 击杀事件（人物 BOSS 击杀立绘演出）
       // 50% 真实最后一击者 + 50% 存活随机，并去重避免连续同一角色刷屏
       const killer = pickBossKillKiller(currentEncounter.value.players, roundResult.lastPlayerAttacker)
       // 人物 BOSS 被击败时仅在最后一场触发 CharacterBossIntro 显示击败立绘
       // 此时 BossKillCinematic 应跳过全屏演出，避免黑色背景遮挡击败立绘
-      const willShowDefeatedIntro = bossEnemy.isCharacterBoss && i === count - 1 && !!getCharacterDefeatedUrl({ id: bossEnemy.characterBossId })
       const killEvt = {
+        finishingHit: roundResult.finishingHit,
         killerMemberId: killer?.memberId || null,
         killerName: killer?.name || '',
         bossName: character.name || '',
@@ -2616,17 +2697,8 @@ async function runCharacterBossChallenge(characterId, count) {
         isLastInBatch: i === count - 1,
         // 人物 BOSS 被击败时携带 characterBossId
         defeatedBossId: bossEnemy.isCharacterBoss ? bossEnemy.characterBossId : null,
-        // 标记已由 CharacterBossIntro 展示击败立绘，BossKillCinematic 据此跳过全屏演出
-        defeatedIntroShown: willShowDefeatedIntro
       }
       bossKillEvent.value = killEvt
-      // 人物 BOSS 被击败：仅在最后一场触发 defeated 立绘演出
-      // 连挑 N 场时中间场次不弹击败立绘，避免反复打断；末场才显示该角色陨落立绘
-      if (willShowDefeatedIntro) {
-        triggerCharacterBossDefeated(bossEnemy, killEvt.bossName)
-        // 标记需等待击败立绘展示完成后再显示结算页
-        needWaitDefeatedIntro = true
-      }
       console.log('[useIdleSystem] 人物BOSS挑战击杀事件已发出', killEvt)
 
       // 标准奖励（按 BOSS 计算）
@@ -2676,12 +2748,6 @@ async function runCharacterBossChallenge(characterId, count) {
       runStats.value.totalShieldAbsorbed += Math.max(0, Math.round(cs.shieldAbsorbed || 0))
     }
 
-    // 末场击败立绘展示完成后，再显示结算页
-    // triggerCharacterBossDefeated 内部 setTimeout 2400ms 关闭立绘，等待 2600ms 留余量
-    // 确保玩家先看完角色陨落立绘，再出现结算页
-    if (needWaitDefeatedIntro && !document.hidden) {
-      await new Promise(resolve => setTimeout(resolve, 2600))
-    }
 
     currentEncounterSummary.value = {
       count: i + 1,
@@ -3371,14 +3437,18 @@ function buildMemberCombatStats(member) {
   return applyResonanceToCombatStats(stats, resonanceEffects)
 }
 
-function createMemberCombatEntity(member) {
+function createMemberCombatEntity(member, memberState) {
   const stats = buildMemberCombatStats(member)
   const entity = new CombatEntity(member.name, member.level, stats, member.schoolName)
   entity.heroCombat = getHeroCombatLoadout(member)
+  if (ultimates[entity.heroCombat?.id] && memberState?.memberId === member.id) {
+    entity.rage = memberState.rage ||= { value: 0, queued: false }
+  }
   initBattleSpirit(entity)
   entity.memberId = member.id
   entity.role = member.role || 'vanguard'
   entity.portrait = getHeroArt(member, 'card')
+  entity.castPortrait = getHeroArt(member, 'portrait')
   entity.arenaSprite = getHeroArt(member, 'arena')
   // 深度玩法 P0：装配账号级阵势与合击（仅五主角生效）
   if (member.heroProgression) {
@@ -3415,16 +3485,16 @@ function createMemberCombatEntity(member) {
 
 // 大木桩演武：构建独立演武 encounter（满血队伍 + 无限血木桩），不触碰挂机 currentEncounter。
 // 调用方（DummyPractice.vue）负责快照/恢复 teamMemberStates，避免演武满血覆盖挂机残血。
-function prepareDummyPractice() {
+function prepareDummyPractice(trialMember = null) {
   const s = store()
-  const team = s.getTeamMembersDetail()
+  const team = trialMember ? [trialMember] : s.getTeamMembersDetail()
   teamMemberStates.value = team.map(member => buildTeamMemberState(member, s))
   const enemy = createDummyEnemy()
   const players = []
   for (const ms of teamMemberStates.value) {
-    const member = s.sectMembers.find(m => m.id === ms.memberId)
+    const member = trialMember || s.sectMembers.find(m => m.id === ms.memberId)
     if (!member) continue
-    const entity = createMemberCombatEntity(member)
+    const entity = createMemberCombatEntity(member, ms)
     entity.memberId = ms.memberId
     entity.role = member.role || 'vanguard'
     entity.avatar = getCharacterThumbnail(member)
@@ -3676,34 +3746,57 @@ function buildActionFromSkill(skill, memberState, teamStates, enemy, getSkillEff
 }
 
 // 执行一回合战斗（用于挂机遭遇）
-async function executeRound(effectiveZone, { animate = true, encounter: encounterOverride = null } = {}) {
+function waitChallengeRound(packet, finished) {
+  const ms = (finished ? motionDuration(1510) : BOSS_ROUND_INTERVAL) + castExtraTime(packet)
+  return new Promise(resolve => setTimeout(resolve, ms / (packet?.speed || battleControls.speed)))
+}
+
+async function executeRound(effectiveZone, { animate = true, encounter: encounterOverride = null, idleSpeed = null } = {}) {
   // encounterOverride：大木桩演武等独立战斗场景传入自己的 encounter，不占用挂机 currentEncounter
   const encounter = encounterOverride || currentEncounter.value
   if (!encounter.inProgress) return { finished: false }
 
   const players = encounter.players
-  const enemies = encounter.enemies || [encounter.enemy]
   encounter.round++
-  // 连招编排：强敌遭遇首回合注入玩家编排的技能序列（可不编排；详见 plugins/skillChain.js）
-  //   旧版成员 → 写入 AI 轮询队列按序施放；五主角 → 转为优先序战意（覆盖本场战意预设）
-  if (encounter.round === 1 && isStrongEnemyEncounter(encounter)) {
-    const chains = store().skillChains || {}
-    for (const p of players) {
-      const raw = chains[p.memberId]
-      if (!Array.isArray(raw) || !raw.length) continue
-      if (p.heroCombat) {
-        const order = raw.filter(id => p.heroCombat.actives.some(sk => sk.id === id))
-        if (order.length) p.heroCombat.intent = chainToIntent(order)
-      } else {
-        const ms = teamMemberStates.value.find(m => m.memberId === p.memberId)
-        const order = ms ? raw.filter(id => ms.skills.some(sk => sk.id === id && sk.type === 'active')) : []
-        if (ms && order.length) ms._skillRotation = [...order]
-      }
-    }
-  }
+  // 邪修乱入：第 2 回合概率性敌方增援（仅挂机非 BOSS 遭遇），须在捕获 enemies 前塞入阵容
+  const intruderLog = maybeSpawnEvilIntruder(encounter, effectiveZone)
+  const enemies = encounter.enemies || [encounter.enemy]
   const boss = enemies.length === 1 && enemies[0]?.tier === 'boss' ? enemies[0] : null
   if (boss) boss.bossIntent = encounter.nextBossIntent || bossIntent(encounter.round, boss)
   const roundLog = []
+  if (intruderLog) roundLog.push(intruderLog)
+  // 连招编排：强敌遭遇首回合注入玩家编排的技能序列（可不编排；详见 plugins/skillChain.js）
+  const openers = new Map()
+  //   注入成功即写入战斗日志，让玩家在实战与演武中都能直接看到连招已触发
+  if (encounter.round === 1 && isStrongEnemyEncounter(encounter)) {
+    const chains = (encounter.isDummyPractice && encounter.previewChains) || store().skillChains || {}
+    for (const p of players) {
+      if (encounter.forcedActions?.[p.memberId]) continue
+      const raw = chains[p.memberId]
+      if (!Array.isArray(raw) || !raw.length) continue
+      if (p.heroCombat) {
+        const order = normalizeSkillChain(raw, p.heroCombat.actives.map(sk => sk.id))
+        if (order.length) {
+          p.heroCombat.intent = chainToIntent(order)
+          // 演武场：连招逐式演示需要前置资源（剑痕/岩势），否则回锋/折雪/天隙斩起手
+          // 会因 0 痕被整轮跳过、看起来只剩普攻。演武不涉及真实收益，直接补满。
+          if (encounter.isDummyPractice) p._dummyFulfill = true
+          const preview = encounter.isDummyPractice && encounter.previewChains
+          if ((order.length === SKILL_CHAIN_MAX || preview) && (!p.qixingFirstRound || encounter.isDummyPractice)) {
+            openers.set(p, order)
+            roundLog.push(`📜 ${p.name}连招发动（${order.length}式连放）`)
+          } else roundLog.push(`📜 ${p.name}连招发动（${order.length}式优先序）`)
+        }
+      } else {
+        const ms = teamMemberStates.value.find(m => m.memberId === p.memberId)
+        const order = ms ? raw.filter(id => ms.skills.some(sk => sk.id === id && sk.type === 'active')) : []
+        if (ms && order.length) {
+          ms._skillRotation = [...order]
+          roundLog.push(`📜 ${p.name}连招发动（${order.length}式，逐回合依次施放）`)
+        }
+      }
+    }
+  }
   const events = animate ? [] : null
   const actors = [...players, ...enemies]
   const hasHeroes = players.some(player => player.heroCombat)
@@ -3779,15 +3872,43 @@ async function executeRound(effectiveZone, { animate = true, encounter: encounte
     combo: () => { const s = store(); if (typeof s.trackSeason === 'function') s.trackSeason('comboTriggers', 1) },
     phase: (enemy, phase) => { roundLog.push(`⚠️ ${enemy.name}进入阶段「${phase.name}」（${enemy.bossPhase?.config?.hint || ''}）`) },
     startCast: events ? () => { castStart = events.length } : undefined,
-    cast: (player, skill, support, target) => {
+    completeCast: events ? player => {
+      for (let i = castStart; i < events.length; i++) {
+        if (events[i].attackerId === player.memberId) events[i].castEvent = castStart
+      }
+    } : undefined,
+    cast: (player, skill, support, target, slot) => {
+      if (support) chargeRage(player, 20)
       if (support) roundLog.push(`✨ ${player.name}施展「${skill.name}」`)
       if (!support || !events) return
       const effects = events.slice(castStart).filter(event => event.attackerId === player.memberId)
-      if (effects.length) effects.forEach(event => { event.skillName = skill.name })
-      else recordEvent(battleSupport('cast', player, target, 0, skill.name))
+      if (!effects.length) {
+        recordEvent(battleSupport('cast', player, target, 0, skill.name))
+        effects.push(events.at(-1))
+      }
+      for (const event of effects) Object.assign(event, {
+        skillName: skill.name, skillId: skill.id, castEvent: castStart,
+        ...(slot && { chainIndex: slot.index + 1, chainSize: slot.total })
+      })
+      if (player.rage) for (const event of effects) event.resources[player.memberId].rage = player.rage.value
     }
   })
   const heroResults = heroContext?.beginRound() || []
+  const front = enemies.find(actor => actor.currentHealth > 0)
+  const caster = front && heroContext && chooseUltimate(players, !encounter.isDummyPractice && battleControls.autoRage)
+  if (caster) {
+    const skill = ultimates[caster.heroCombat.id]
+    const start = events?.length
+    roundLog.push(`怒气爆发 · ${caster.name}施展「${skill.name}」`)
+    heroContext.unleash(caster, chooseFocus(enemies, front), heroResults)
+    if (events) {
+      if (start === events.length) recordEvent(battleSupport('cast', caster, caster, 0, skill.name))
+      for (const event of events.slice(start)) Object.assign(event, {
+        ultimate: true, skillName: skill.name, skillId: `rage:${caster.heroCombat.id}`, castEvent: start,
+        ...(event.kind === 'followup' && { kind: 'hit', emphasis: 'heavy' })
+      })
+    }
+  }
   const enemy = enemies.find(actor => actor.currentHealth > 0)
   // 刷新每个成员的实时 buff 标记（hasShield/hasBuff）与实时血量，供 chooseMemberAction 智能选目标
   // player.buffs 是实时战斗实体上的 buff 列表，shield/buff 施加后立即可见
@@ -3813,8 +3934,13 @@ async function executeRound(effectiveZone, { animate = true, encounter: encounte
     const forced = encounter.forcedActions?.[p.memberId]
     if (forced === 'skip') continue
     if (p.heroCombat) {
-      if (typeof forced === 'string' && forced !== 'attack') p._forceSkillId = forced
-      else delete p._forceSkillId
+      // 演武场统一补满前置资源（剑痕/岩势）：否则回锋、折雪、天隙斩等在有痕要求下
+      // 会整轮被跳过，玩家在木桩里点技能或跑连招都只看到普攻
+      if (encounter.isDummyPractice) p._dummyFulfill = true
+      p._forceBasic = forced === 'attack'
+      if (typeof forced === 'string' && forced !== 'attack') {
+        p._forceSkillId = forced
+      } else delete p._forceSkillId
       attackingPlayers.push(p); continue
     }
     const memberState = teamMemberStates.value.find(ms => ms.memberId === p.memberId)
@@ -3953,7 +4079,7 @@ async function executeRound(effectiveZone, { animate = true, encounter: encounte
   const manager = encounter.manager ||= new CombatManager(null, null)
   if (manager.round === 0) manager.start()
   const allAlivePlayers = players.filter(p => p && p.currentHealth > 0)
-  const turnResult = manager.executeTurn(attackingPlayers, enemies, allAlivePlayers, heroContext, recordImpact)
+  const turnResult = manager.executeTurn(attackingPlayers, enemies, allAlivePlayers, heroContext, recordImpact, openers)
 
   // 3. 怪物行动 + 玩家攻击：executeTurn 按速度排序处理所有攻击者
 
@@ -3963,6 +4089,7 @@ async function executeRound(effectiveZone, { animate = true, encounter: encounte
   // 收集 executeTurn 结果到 combatStats 和 roundLog
   let lastPlayerAttacker = null  // 追踪最后一击的玩家攻击者（用于击杀BOSS立绘突入）
   let killBlowAttacker = null    // 精确追踪致命一击者（defenderHP 降为 0 的那次攻击的攻击者）
+  let finishingHit
   {
     for (const r of [...heroResults, ...(turnResult?.results || [])]) {
       const attackerPlayer = r.attackerId == null ? null : players.find(pl => pl.memberId === r.attackerId)
@@ -3978,6 +4105,7 @@ async function executeRound(effectiveZone, { animate = true, encounter: encounte
       // 这是真正的斩杀者，优先于 lastPlayerAttacker 使用
       if (isPlayerAttacker && !defenderPlayer && !r.isDodged && r.defenderHP <= 0) {
         killBlowAttacker = attackerPlayer
+        finishingHit = { skill: r.skillName || '普攻', damage: r.hpLost ?? r.damage }
       }
 
       // 更新 combatStats
@@ -3985,6 +4113,12 @@ async function executeRound(effectiveZone, { animate = true, encounter: encounte
         const cs = encounter.combatStats[attackerPlayer.memberId]
         if (cs) {
           cs.playerDamage += r.damage
+          cs.peak = Math.max(cs.peak || 0, r.hpLost || 0)
+          cs.skills ||= {}
+          const skill = r.skillName || '普攻'
+          cs.skills[skill] = (cs.skills[skill] || 0) + (r.hpLost || 0)
+          if (/反击|防反/.test(skill)) cs.retaliation = (cs.retaliation || 0) + r.hpLost
+          if (r.kind === 'followup' && skill.startsWith('珠·')) cs.proc = (cs.proc || 0) + 1
           cs.rounds = encounter.round
           if (r.isCrit) cs.critCount++
           if (r.isCombo) cs.comboCount++
@@ -3997,6 +4131,7 @@ async function executeRound(effectiveZone, { animate = true, encounter: encounte
           // 受到怪物攻击时：实际扣血计入 playerTookDamage/enemyDamage；护盾吸收部分单独统计
           // r.damage 为实际扣血，r.shieldAbsorbed 为护盾吸收的原始伤害
           cs.playerTookDamage += r.damage
+          if (r.blocked) cs.blocks = (cs.blocks || 0) + 1
           cs.enemyDamage += r.damage
           if (r.shieldAbsorbed > 0) {
             cs.shieldAbsorbed += r.shieldAbsorbed
@@ -4020,6 +4155,7 @@ async function executeRound(effectiveZone, { animate = true, encounter: encounte
           cs.roundDetails.push({
             round: encounter.round,
             attacker: r.attacker,
+            skillName: r.skillName, linkedOrbs: r.linkedOrbs,
             defender: r.defender,
             attackerId: r.attackerId,
             defenderId: r.defenderId,
@@ -4062,6 +4198,7 @@ async function executeRound(effectiveZone, { animate = true, encounter: encounte
             ? `🔥 ${r.attacker}施展「${skillName}」对${r.defender}造成${Math.floor(r.damage)}点伤害`
             : `⚔️ ${r.attacker}对${r.defender}造成${Math.floor(r.damage)}点伤害`
         }
+        if (r.linkedOrbs?.length) txt += ` [连珠：${r.linkedOrbs.join('、')}]`
         if (r.isCrit) txt += ' [暴击]'
         if (r.isCombo) txt += ' [连击]'
         if (r.isVampire) txt += ' [吸血]'
@@ -4111,7 +4248,14 @@ async function executeRound(effectiveZone, { animate = true, encounter: encounte
   const battleStatus = isBattleOver(players, enemies)
   if (boss) encounter.nextBossIntent = battleStatus.over ? null : bossIntent(encounter.round + 1, boss, boss.bossIntent)
   if (events) {
+    const beats = makeBattleBeats(events)
+    const showShots = s.bossKillAnimation && s.fxQuality !== 'low' && (encounterOverride || !battleControls.simple) &&
+      !document.hidden && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
     encounter.presentation = {
+      shots: showShots ? castShots(beats, players) : [],
+      speed: encounterOverride ? 1 : idleSpeed || battleControls.speed,
+      idleSpeed,
+      idleSteps: idleSpeed ? idleCadence(beats, encounter.enemy.tier, battleStatus.over) : null,
       round: encounter.round,
       createdAt: performance.now(),
       events,
@@ -4136,7 +4280,7 @@ async function executeRound(effectiveZone, { animate = true, encounter: encounte
         cs.enemyFinalHP = Math.round(enemies.reduce((sum, actor) => sum + actor.currentHealth, 0))
       }
     }
-    return { finished: true, victory: battleStatus.victory, lastPlayerAttacker: killBlowAttacker || lastPlayerAttacker }
+    return { finished: true, victory: battleStatus.victory, lastPlayerAttacker: killBlowAttacker || lastPlayerAttacker, finishingHit }
   }
 
   return { finished: false }
@@ -4296,7 +4440,7 @@ async function runIdleEncounter() {
         if (ms.hp <= 0) { continue }
         const member = s.sectMembers.find(m => m.id === ms.memberId)
         if (!member) { continue }
-        const entity = createMemberCombatEntity(member)
+        const entity = createMemberCombatEntity(member, ms)
         entity.currentHealth = Math.min(ms.hp, entity.stats.maxHealth)
         entity.memberId = ms.memberId
         entity.role = member.role || 'vanguard'
@@ -4362,7 +4506,7 @@ async function runIdleEncounter() {
       roundsExecuted++
       idleDiag.value.lastStage = '执行回合#' + currentEncounter.value.round + '(本轮第' + roundsExecuted + '次)'
       idleDiag.value.lastPlaybackSet = '是(回合#' + currentEncounter.value.round + ')'
-      roundResult = await executeRound(effectiveZone)
+      roundResult = await executeRound(effectiveZone, { idleSpeed: battleControls.speed })
       if (!isIdling.value || mySessionId !== idleSessionId) return
       // 将本回合新增的战斗日志增量追加到「完整战斗日志」累积源（实时覆盖进行中的当前场）
       const cl = currentEncounter.value.combatLog
@@ -4375,7 +4519,8 @@ async function runIdleEncounter() {
       // 已打完的遭遇立即结算，避免演出等待期间关闭页面导致丢失战果。
       if (roundResult.finished) break
       const interval = currentEncounter.value.enemy.tier === 'boss' ? IDLE_BOSS_ROUND_INTERVAL : IDLE_ROUND_INTERVAL
-      await new Promise(resolve => setTimeout(resolve, interval))
+      const packet = currentEncounter.value.presentation
+      await new Promise(resolve => setTimeout(resolve, (interval + castExtraTime(packet)) / packet.idleSpeed))
     }
     idleDiag.value.lastFinished = 'finished=' + roundResult.finished + ',victory=' + roundResult.victory + ',rounds=' + roundsExecuted
 
@@ -4415,7 +4560,16 @@ async function runIdleEncounter() {
       // 修复：generateZoneEnemy 在普通遭遇中也有概率生成 BOSS，旧逻辑只检测 bossSpawned.value，
       // 导致大量随机 BOSS 击杀时立绘不弹出。
       const isBossEnemy = bossSpawned.value || enemy?.tier === 'boss'
-      finalBeatDelay = motionDuration(isBossEnemy ? 1510 : 760)
+      if (victory) {
+        const drop = store().awardOrb?.(isBossEnemy ? 'boss' : enemy?.tier)
+        if (drop) {
+          encounter.orbDrop = drop.name
+          idleCombatLog.value.push(`◆ 万法宝珠 · ${drop.name}`)
+        }
+      }
+      const { idleSteps, idleSpeed } = encounter.presentation
+      // 预留开场预热、尾击余光和渲染余量，再切换遭遇或触发首领立绘。
+      finalBeatDelay = (Math.max(motionDuration(isBossEnemy ? 1510 : 760), idleSteps.reduce((a,b) => a+b, 0) + 750) + castExtraTime(encounter.presentation)) / idleSpeed
       if (isBossEnemy && victory) {
         bossDefeated.value = true
         // 发出击杀事件：触发立绘突入动画（由 BossKillCinematic watch bossKillEvent）
@@ -4425,24 +4579,28 @@ async function runIdleEncounter() {
         // 与 encounter.players（与手动 BOSS 挑战路径 line 1594 写法一致）
         // 击杀立绘展示对象：50% 真实最后一击者 + 50% 存活随机，并去重避免连续同一角色刷屏
         const killer = pickBossKillKiller(encounter.players, roundResult.lastPlayerAttacker)
-        // 人物 BOSS 被击败时会触发 CharacterBossIntro 显示击败立绘
-        // 此时 BossKillCinematic 应跳过全屏演出，避免黑色背景遮挡击败立绘
-        const willShowDefeatedIntro = !!enemy?.isCharacterBoss && !!getCharacterDefeatedUrl({ id: enemy.characterBossId })
         killEvt = {
+          finishingHit: roundResult.finishingHit,
           killerMemberId: killer?.memberId || null,
           killerName: killer?.name || '',
           bossName: enemy?.name || '',
           zoneId: effectiveZone?.id || '',
           ts: Date.now(),
           // 人物 BOSS 被击败时携带 characterBossId
-          defeatedBossId: willShowDefeatedIntro ? enemy.characterBossId : null,
-          // 标记已由 CharacterBossIntro 展示击败立绘，BossKillCinematic 据此跳过全屏演出
-          defeatedIntroShown: willShowDefeatedIntro
+          defeatedBossId: enemy?.isCharacterBoss ? enemy.characterBossId : null
         }
       }
 
       if (victory) {
         rewards = grantReward(effectiveZone, true, isBossEncounter)
+        // 邪修乱入击溃奖励：额外灵石（按难度缩放），鼓励玩家迎击乱入而非视其为纯负担
+        if (encounter.evilIntruder) {
+          const intruderBonus = Math.round(diff.spiritCost * 0.5) + effectiveZone.difficulty * 20
+          s.spiritStones += intruderBonus
+          runStats.value.spiritStones += intruderBonus
+          rewards.push({ type: 'fortune', name: '邪修溃败·额外灵石', amount: intruderBonus })
+          addLog('fortune', `邪修「${encounter.evilIntruder.name}」被击溃，额外获得 ${intruderBonus} 灵石！`)
+        }
         s.dungeonTotalKills++; s.explorationCount++
         // 深度玩法 P0：每场胜利累计当前阵势熟练度
         if (s.heroRosterVersion) s.recordFormationBattle()
@@ -4648,7 +4806,6 @@ async function runIdleEncounter() {
     // 奖励已经入账，首领倒计时已经停止，只让斩杀立绘等到最后一击之后。
     if (finalBeatDelay && canAdvanceIdle()) await new Promise(resolve => setTimeout(resolve, finalBeatDelay))
     if (killEvt && mySessionId === idleSessionId && isIdling.value && canAdvanceIdle()) {
-      if (killEvt.defeatedIntroShown) triggerCharacterBossDefeated(currentEncounter.value.enemy, killEvt.bossName)
       bossKillEvent.value = { ...killEvt, ts: Date.now() }
       logUserAction('[BOSS击杀]', `${killEvt.killerName} 击败 ${killEvt.bossName} @${killEvt.zoneId}`)
     }
@@ -5256,3 +5413,4 @@ function climbTower() {
   const settlement = battle.win ? s.applyTowerWin() : null
   return { ...battle, floor: floorCfg.floor, isBoss: floorCfg.isBoss, settlement }
 }
+import { battleControls, chooseFocus } from '../plugins/battleControls.js'

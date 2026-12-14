@@ -5,15 +5,255 @@
     "format": "webp",
     "generator": "scripts/gen-fx-sprites.mjs"
   },
-  "hit": {
-    "src": "/fx/hit.webp",
+  "mirrorBurst": {
+    "src": "/fx/mirrorBurst.webp",
+    "cols": 8,
+    "rows": 4,
+    "frames": 28,
+    "fps": 34,
+    "size": 256,
+    "w": 2048,
+    "h": 1024
+  },
+  "dashStep": {
+    "src": "/fx/dashStep.webp",
+    "cols": 8,
+    "rows": 2,
+    "frames": 10,
+    "fps": 48,
+    "size": 256,
+    "w": 2048,
+    "h": 512
+  },
+  "dashSurge": {
+    "src": "/fx/dashSurge.webp",
+    "cols": 8,
+    "rows": 2,
+    "frames": 16,
+    "fps": 38,
+    "size": 256,
+    "w": 2048,
+    "h": 512
+  },
+  "arcEcho": {
+    "src": "/fx/arcEcho.webp",
+    "cols": 8,
+    "rows": 3,
+    "frames": 20,
+    "fps": 44,
+    "size": 256,
+    "w": 2048,
+    "h": 768
+  },
+  "markEcho": {
+    "src": "/fx/markEcho.webp",
+    "cols": 8,
+    "rows": 2,
+    "frames": 14,
+    "fps": 34,
+    "size": 256,
+    "w": 2048,
+    "h": 512
+  },
+  "lineNight": {
+    "src": "/fx/lineNight.webp",
+    "cols": 8,
+    "rows": 3,
+    "frames": 18,
+    "fps": 46,
+    "size": 256,
+    "w": 2048,
+    "h": 768
+  },
+  "breakLine": {
+    "src": "/fx/breakLine.webp",
+    "cols": 8,
+    "rows": 2,
+    "frames": 16,
+    "fps": 38,
+    "size": 256,
+    "w": 2048,
+    "h": 512
+  },
+  "sheathDraw": {
+    "src": "/fx/sheathDraw.webp",
+    "cols": 8,
+    "rows": 3,
+    "frames": 24,
+    "fps": 42,
+    "size": 256,
+    "w": 2048,
+    "h": 768
+  },
+  "myriadMark": {
+    "src": "/fx/myriadMark.webp",
+    "cols": 8,
+    "rows": 3,
+    "frames": 20,
+    "fps": 38,
+    "size": 256,
+    "w": 2048,
+    "h": 768
+  },
+  "quakeStomp": {
+    "src": "/fx/quakeStomp.webp",
+    "cols": 8,
+    "rows": 3,
+    "frames": 18,
+    "fps": 40,
+    "size": 256,
+    "w": 2048,
+    "h": 768
+  },
+  "mountainBreak": {
+    "src": "/fx/mountainBreak.webp",
+    "cols": 8,
+    "rows": 3,
+    "frames": 24,
+    "fps": 38,
+    "size": 256,
+    "w": 2048,
+    "h": 768
+  },
+  "thrust": {
+    "src": "/fx/thrust.webp",
+    "cols": 8,
+    "rows": 3,
+    "frames": 18,
+    "fps": 44,
+    "size": 256,
+    "w": 2048,
+    "h": 768
+  },
+  "slashQuick": {
+    "src": "/fx/slashQuick.webp",
+    "cols": 8,
+    "rows": 2,
+    "frames": 16,
+    "fps": 48,
+    "size": 256,
+    "w": 2048,
+    "h": 512
+  },
+  "pierceFrost": {
+    "src": "/fx/pierceFrost.webp",
+    "cols": 8,
+    "rows": 3,
+    "frames": 20,
+    "fps": 44,
+    "size": 256,
+    "w": 2048,
+    "h": 768
+  },
+  "slashBack": {
+    "src": "/fx/slashBack.webp",
+    "cols": 8,
+    "rows": 3,
+    "frames": 20,
+    "fps": 44,
+    "size": 256,
+    "w": 2048,
+    "h": 768
+  },
+  "sweepWide": {
+    "src": "/fx/sweepWide.webp",
+    "cols": 8,
+    "rows": 3,
+    "frames": 22,
+    "fps": 42,
+    "size": 256,
+    "w": 2048,
+    "h": 768
+  },
+  "slashHeavy": {
+    "src": "/fx/slashHeavy.webp",
+    "cols": 8,
+    "rows": 3,
+    "frames": 24,
+    "fps": 44,
+    "size": 256,
+    "w": 2048,
+    "h": 768
+  },
+  "skyRend": {
+    "src": "/fx/skyRend.webp",
+    "cols": 8,
+    "rows": 3,
+    "frames": 24,
+    "fps": 40,
+    "size": 256,
+    "w": 2048,
+    "h": 768
+  },
+  "boundlessSword": {
+    "src": "/fx/boundlessSword.webp",
+    "cols": 8,
+    "rows": 4,
+    "frames": 26,
+    "fps": 40,
+    "size": 256,
+    "w": 2048,
+    "h": 1024
+  },
+  "swordMark": {
+    "src": "/fx/swordMark.webp",
     "cols": 8,
     "rows": 2,
     "frames": 12,
+    "fps": 30,
+    "size": 256,
+    "w": 2048,
+    "h": 512
+  },
+  "markDouble": {
+    "src": "/fx/markDouble.webp",
+    "cols": 8,
+    "rows": 2,
+    "frames": 12,
+    "fps": 32,
+    "size": 256,
+    "w": 2048,
+    "h": 512
+  },
+  "shieldBreak": {
+    "src": "/fx/shieldBreak.webp",
+    "cols": 8,
+    "rows": 2,
+    "frames": 16,
     "fps": 40,
     "size": 256,
     "w": 2048,
     "h": 512
+  },
+  "snowBurst": {
+    "src": "/fx/snowBurst.webp",
+    "cols": 8,
+    "rows": 2,
+    "frames": 16,
+    "fps": 38,
+    "size": 256,
+    "w": 2048,
+    "h": 512
+  },
+  "sweepBurst": {
+    "src": "/fx/sweepBurst.webp",
+    "cols": 8,
+    "rows": 2,
+    "frames": 14,
+    "fps": 40,
+    "size": 256,
+    "w": 2048,
+    "h": 512
+  },
+  "frostShatter": {
+    "src": "/fx/frostShatter.webp",
+    "cols": 8,
+    "rows": 3,
+    "frames": 20,
+    "fps": 40,
+    "size": 256,
+    "w": 2048,
+    "h": 768
   },
   "crit": {
     "src": "/fx/crit.webp",
@@ -24,6 +264,26 @@
     "size": 256,
     "w": 2048,
     "h": 768
+  },
+  "boundlessBurst": {
+    "src": "/fx/boundlessBurst.webp",
+    "cols": 8,
+    "rows": 3,
+    "frames": 22,
+    "fps": 40,
+    "size": 256,
+    "w": 2048,
+    "h": 768
+  },
+  "hit": {
+    "src": "/fx/hit.webp",
+    "cols": 8,
+    "rows": 2,
+    "frames": 12,
+    "fps": 40,
+    "size": 256,
+    "w": 2048,
+    "h": 512
   },
   "slashArc": {
     "src": "/fx/slashArc.webp",
@@ -165,46 +425,6 @@
     "w": 2048,
     "h": 768
   },
-  "slashHeavy": {
-    "src": "/fx/slashHeavy.webp",
-    "cols": 8,
-    "rows": 3,
-    "frames": 24,
-    "fps": 44,
-    "size": 256,
-    "w": 2048,
-    "h": 768
-  },
-  "thrust": {
-    "src": "/fx/thrust.webp",
-    "cols": 8,
-    "rows": 3,
-    "frames": 18,
-    "fps": 44,
-    "size": 256,
-    "w": 2048,
-    "h": 768
-  },
-  "swordMark": {
-    "src": "/fx/swordMark.webp",
-    "cols": 8,
-    "rows": 2,
-    "frames": 12,
-    "fps": 30,
-    "size": 256,
-    "w": 2048,
-    "h": 512
-  },
-  "frostShatter": {
-    "src": "/fx/frostShatter.webp",
-    "cols": 8,
-    "rows": 3,
-    "frames": 20,
-    "fps": 40,
-    "size": 256,
-    "w": 2048,
-    "h": 768
-  },
   "sheath": {
     "src": "/fx/sheath.webp",
     "cols": 8,
@@ -224,16 +444,6 @@
     "size": 256,
     "w": 2048,
     "h": 512
-  },
-  "skyRend": {
-    "src": "/fx/skyRend.webp",
-    "cols": 8,
-    "rows": 3,
-    "frames": 24,
-    "fps": 40,
-    "size": 256,
-    "w": 2048,
-    "h": 768
   },
   "groundCrack": {
     "src": "/fx/groundCrack.webp",

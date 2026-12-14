@@ -3,8 +3,12 @@
   <teleport to="body">
     <div v-if="intro.show" class="char-boss-intro-overlay" :class="{ 'theme-wraith': intro.theme === 'wraith', 'theme-defeated': intro.theme === 'defeated' }" @click="dismiss">
       <div class="char-boss-intro-stage" :key="intro.characterId + '-' + intro.name + '-' + (intro.isDefeated ? 'defeated' : 'intro')">
+        <!-- 自定义标题（如邪修乱入）优先；否则按主题渲染 -->
+        <div v-if="intro.titleChars && intro.titleChars.length" class="char-boss-intro-title">
+          <span v-for="(ch, i) in intro.titleChars" :key="i" class="title-char">{{ ch }}</span>
+        </div>
         <!-- 邪修降临：深紫色特效大字，人物 BOSS 登场时降下 -->
-        <div v-if="intro.theme === 'wraith'" class="char-boss-intro-title">
+        <div v-else-if="intro.theme === 'wraith'" class="char-boss-intro-title">
           <span class="title-char">邪</span>
           <span class="title-char">修</span>
           <span class="title-char">降</span>
@@ -28,7 +32,7 @@
         <div class="char-boss-intro-banner">
           <div class="char-boss-intro-stars">{{ '★'.repeat(intro.star || 1) }}</div>
           <div class="char-boss-intro-name">{{ intro.name }}</div>
-          <div class="char-boss-intro-sub">{{ intro.isDefeated ? '人物形态 · 陨落' : '人物形态 · BOSS' }}</div>
+          <div class="char-boss-intro-sub">{{ intro.sub || (intro.isDefeated ? '人物形态 · 陨落' : '人物形态 · BOSS') }}</div>
         </div>
       </div>
     </div>

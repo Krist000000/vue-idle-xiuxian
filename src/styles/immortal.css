@@ -1,0 +1,105 @@
+/* 月阙：同一组纹样在启动、养成、战场与突破中复用 */
+:root {
+  --dao-edge: #93703852;
+  --dao-surface: linear-gradient(135deg,#fffaf0f5,#edf3eaf5);
+  --dao-active: linear-gradient(105deg,#d5e8da,#fff6de);
+  --dao-title: #694d27;
+  --dao-accent: #167763;
+}
+html.dark {
+  --dao-edge: #efd29347;
+  --dao-surface: linear-gradient(135deg,#102834f7,#06101cf7);
+  --dao-active: linear-gradient(110deg,#325456,#1b2a36);
+  --dao-title: #ffe3aa;
+  --dao-accent: #83decd;
+}
+#app .loading-screen { background:linear-gradient(#021626af,#031421f5),url('/jade-valley.webp') center/cover; }
+#app .loading-title { font-family:Wendao,serif; font-weight:400; color:#ffe8b7; }
+#app .loading-seal { position:relative; }
+#app .loading-seal::before,.td-scene:not(.q-low) .scene-halo::before {
+  content:''; position:absolute; inset:-48%; background:url('/astrolabe.svg') center/contain no-repeat; pointer-events:none;
+}
+html .game-container :is(.desktop-sidebar,.top-bar,.bottom-nav,.cultivation-bar) {
+  background:var(--dao-surface); border-color:var(--dao-edge);
+}
+.game-container .sidebar-logo-text { font-family:Wendao,serif; }
+.game-container :is(.resource-value,.cultivation-text,.sect-stat-value,.pool-value) { font-variant-numeric:tabular-nums; }
+.game-container .cultivation-bar .cultivation-text { color:var(--dao-accent); }
+.qi-trail { flex:1; height:1px; background:linear-gradient(90deg,var(--dao-accent),transparent); opacity:.65; }
+.game-container .nav-item.active { background:var(--dao-active); color:var(--dao-title); box-shadow:inset 0 -2px var(--dao-title); }
+.game-container .desktop-sidebar .nav-item.active { box-shadow:inset 2px 0 var(--dao-title); }
+.game-container .nav-item.active .nav-icon { color:var(--dao-title); filter:drop-shadow(0 0 7px #ffc47966); }
+.game-container .resource-item.crystal .resource-icon { color:var(--dao-accent); }
+.game-container .resource-item.gold .resource-icon { color:var(--dao-title); }
+.game-container .content-area .glass-card { border-color:var(--dao-edge); }
+.game-container .content-area :is(.modal-content,.simple-modal-content,.dp-card,.zone-card,.inventory-tabs,.pool-card) {
+  border-radius:8px; border-color:var(--dao-edge); background:var(--dao-surface);
+}
+.game-container .content-area :is(.dp-card.active,.zone-card.selected,.pool-card.active,.tab-item.active,.furnace-tab.active) {
+  border-color:var(--dao-title); color:var(--dao-title); background:var(--dao-active);
+}
+.game-container .content-area .btn { border-radius:5px; letter-spacing:.035em; }
+.game-container .content-area .btn-primary:not(:disabled,.disabled) {
+  background:linear-gradient(110deg,#d4a566,#fce2ac 50%,#dfb977); color:#372512;
+  border:1px solid #ffdb96; box-shadow:inset 0 0 0 2px #8b572a45; text-shadow:none;
+}
+.game-container .content-area .btn-primary:hover:not(:disabled,.disabled) { filter:brightness(1.07); }
+html .inventory-page .simple-card { border-radius:6px; transition:box-shadow .18s,transform .18s; }
+html .inventory-page .simple-card:hover { box-shadow:0 4px 16px #03162245,inset 0 0 0 1px var(--dao-title); }
+.inventory-page .tab-header,.alchemy-page .furnace-tabs { border-bottom:1px solid var(--dao-edge); }
+.game-container :is(.inventory-page .tab-item,.alchemy-page .furnace-tab) { min-height:42px; border-radius:6px 6px 0 0; }
+.game-container :is(.gacha-page,.alchemy-page) .card-header,
+.game-container .exploration-header {
+  padding:20px 16px; border:1px solid #f0d19457; border-radius:6px;
+  background:linear-gradient(100deg,#041422 4%,#0c2335e0 45%,#0b233c24),url('/jade-valley.webp') center 43%/cover;
+}
+.game-container .gacha-page .card-header { background:linear-gradient(90deg,#111326 12%,#27213da8),url('/astrolabe.svg') 90% 55%/240px no-repeat,url('/jade-valley.webp') center/cover; }
+.game-container .alchemy-page .card-header { background:linear-gradient(90deg,#261512 6%,#83391a80),url('/astrolabe.svg') 91% 47%/200px no-repeat,url('/jade-valley.webp') center/cover; }
+.game-container .content-area :is(.alchemy-page,.gacha-page,.zone-selector) :is(.card-title,.header-icon) { color:#ffe5b3; }
+.game-container .content-area :is(.alchemy-page,.gacha-page,.zone-selector) .card-subtitle { color:#efe8d9; }
+.game-container .exploration-header svg { font-size:28px; }
+.game-container .pool-card .wish-sigil { width:40px; height:40px; padding:9px; box-sizing:content-box; color:var(--dao-title); background:url('/astrolabe.svg') center/contain no-repeat; }
+.game-container .pool-card.active .wish-sigil { filter:drop-shadow(0 0 8px #eebb766e); }
+.game-container .tower-page > .glass-card:first-child,.game-container :is(.dp-header,.lt-header) { background:url('/astrolabe.svg') right -70px center/260px no-repeat,var(--dao-surface); }
+.game-container .lt-card.active,.game-container .recipe-card.selected { border-color:var(--dao-title); box-shadow:inset 0 2px var(--dao-title); }
+.game-container .setting-row { border-color:var(--dao-edge); padding-block:14px; }
+.game-container .guide-body { line-height:1.9; max-width:82ch; margin:auto; }
+.game-container .guide-page .toc-toggle,.exchange-drawer summary { cursor:pointer; padding:12px; color:var(--dao-title); background:var(--dao-active); border:1px solid var(--dao-edge); border-radius:5px; }
+.exchange-drawer { margin-block:12px; }
+.furnace-scene { display:flex; align-items:center; justify-content:center; gap:4%; padding:8px; margin-block:12px; border-radius:8px; color:#f3dcb6; background:radial-gradient(ellipse at bottom,#7d311dbb,transparent 70%),linear-gradient(100deg,#1d0e0bea,#24111aee),url('/jade-valley.webp') center/cover; }
+.furnace-scene img { width:clamp(116px,20vw,190px); background:url('/astrolabe.svg') center/contain no-repeat; }
+.furnace-scene strong { font:24px var(--ui-font-display); letter-spacing:.15em; }
+.furnace-scene p { font-size:13px; }
+.pill-made { padding:12px; color:var(--dao-title); background:var(--dao-active); }
+@media(prefers-reduced-motion:no-preference) {
+  html:not(.fx-low) .pill-made { animation:dao-reveal .35s; }
+  html:is(.fx-high,.fx-ultra) .furnace-scene img { animation:dao-ember 3s ease-in-out infinite alternate; }
+}
+@keyframes dao-ember { to { filter:drop-shadow(0 0 12px #ff791ea6); transform:translateY(-3px); } }
+.td-scene:is(.q-high,.q-ultra) .scene-sky::before {
+  content:''; position:absolute; inset:0; background:url('/jade-valley.webp') center/cover;
+  opacity:.23; mask-image:linear-gradient(transparent,black 40%,transparent 85%);
+}
+.breakthrough-overlay .breakthrough-container::before {
+  content:''; position:absolute; inset:0; pointer-events:none; background:url('/astrolabe.svg') center/contain no-repeat; opacity:.48;
+}
+@media(prefers-reduced-motion:no-preference) {
+  html:is(.fx-high,.fx-ultra) .breakthrough-container::before { animation:dao-open 2s ease-out both; }
+  html:not(.fx-low) .gacha-results .results-grid .result-card { animation:dao-reveal .32s var(--delay) backwards; }
+}
+@keyframes dao-open { from { opacity:0; transform:rotate(-45deg) scale(.4) } }
+@keyframes dao-reveal { from { opacity:0; transform:perspective(400px) rotateY(60deg) translateY(10px); } }
+@media(max-width:600px) {
+  .game-container .bottom-nav { padding-bottom:env(safe-area-inset-bottom); box-shadow:0 -6px 28px #00162030; }
+  .game-container .top-bar { padding-top:max(5px,env(safe-area-inset-top)); }
+  .game-container :is(.bottom-nav,.training-tabs,.roster,.inventory-tabs,.allocate-quick,.furnace-tabs) button { min-height:44px; touch-action:manipulation; }
+  .game-container .content-area { padding-bottom:calc(86px + env(safe-area-inset-bottom)); }
+  .game-container .showcase { touch-action:pan-y; }
+  .game-container .modal-overlay:has(> .modal-content) { align-items:flex-end; padding:0; }
+  .game-container .modal-overlay > .modal-content { width:100%; max-height:91dvh; border-radius:20px 20px 0 0; margin:0; padding-bottom:max(14px,env(safe-area-inset-bottom)); overscroll-behavior:contain; }
+  .game-container :is(input,select,textarea) { font-size:16px; }
+  .game-container .zone-selector.is-idling:has(.battle-stage) { padding-inline:3px; }
+  .game-container :is(.gacha-page,.alchemy-page) .card-header,.game-container .exploration-header { padding:12px 10px; }
+  .game-container .furnace-tabs .furnace-tab { flex-direction:column; padding-inline:2px; }
+  .game-container .furnace-tab .tab-label { font-size:12px; }
+}

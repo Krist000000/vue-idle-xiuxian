@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-300 -300 600 600" fill="none" stroke="#ffe7a6">
+  <defs>
+    <g id="ray">
+      <path d="M0-299 5-279 0-267-5-279Z M0-258 8-246 0-213-8-246Z"/>
+      <path d="M0-288V-215M-10-264Q0-268 10-264L22-263M-15-240Q-10-251-5-251M15-240Q10-251 5-251"/>
+      <circle cy="-264" r="3" fill="#fff5c2"/>
+    </g>
+    <g id="quarter"><use href="#ray"/><use href="#ray" transform="rotate(30)"/><use href="#ray" transform="rotate(60)"/></g>
+  </defs>
+  <circle r="264"/><circle r="256" stroke-dasharray="1 7.0425" stroke-width="8"/><circle r="247"/><circle r="243"/><circle r="228" stroke-dasharray="65 14.59"/>
+  <use href="#quarter"/><use href="#quarter" transform="rotate(90)"/><use href="#quarter" transform="rotate(180)"/><use href="#quarter" transform="rotate(270)"/>
+</svg>

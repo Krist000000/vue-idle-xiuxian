@@ -4,6 +4,7 @@ import { advancedSkills, advancedEffectText } from './heroAdvancedSkills.js'
 import { aggregateSupports } from './supportRunes.js'
 import { SIGILS_EXT, BRANCH_NAMES, INSIGHT_MAP, TALENT2 } from './buildDepth.js'
 import { SKILL_SLOT_COUNT } from './skillSlots.js'
+import { knownOrbs, linkMods, stars } from './orbit.js'
 
 // 五主角的修炼轴独立于旧角色等级和账号境界。
 export const HERO_REALMS = [
@@ -88,7 +89,7 @@ const earlyDescriptions = [
   ['造成 135% 攻击伤害，命中叠一层剑痕。', '至少两痕可用，造成 105% 攻击伤害，每消耗一痕追加 38%。', '造成 148% 攻击伤害，绕过 35% 护盾；有剑痕时削弱防御。', '首个点寒额外叠一痕。', '两轮未用剑技，下一次点寒增伤 12%。', '回锋消耗四痕时返还一痕。', '回锋命中但未斩杀时，点寒冷却提前一轮。', '穿霜击中护盾时叠一痕。', '穿霜的减防到期时，追加 22% 攻击伤害。'],
   ['造成 92% 攻击伤害，附加三跳灼烧（每跳 29%）。', '造成 112% 攻击伤害，引燃至多两层灼烧，结算剩余伤害的 90%。', '造成 82% 攻击伤害，附加四跳灼烧（每跳 21%）并抑疗。', '每场首个灼烧多跳一次。', '可引燃灼烧自然结束后，下一轮追加一跳火种（12% 攻击）。', '引燃两层时，百灯焚冷却提前一轮。', '引燃成功后留两跳不可引燃的余焰。', '灼烧对护盾额外消盾 20%，不溢出到气血。', '已有灼烧时，封炉的抑疗延长。'],
   ['为低于 70% 气血的伤者恢复施法者气血的 23%。', '移除一项持续伤害并回复施法者气血的 10%。', '治疗伤者三跳，每跳回复施法者气血的 10.5%。', '回春引对不高于 35% 气血的目标疗量提高 15%。', '回春引部分溢出治疗转盾。', '净露优先清除剩余伤害最高的持续伤害。', '净露后追加一跳治疗。', '续脉散首跳提前到施法时。', '续脉散末跳有效治疗时，该技能冷却提前一轮。'],
-  ['自身及另一名队友分别获得施法者气血 18%／14% 的护盾。自身破盾时反击（38% 攻击，每两轮至多一次）。', '至少两层岩势可用，造成 107% 攻击伤害，每消耗一层追加 24%。', '为指定队友分担下一次直伤的 32%。', '开战为自身施加 7% 气血护盾。', '自己提供的护盾实际吸收伤害时获得岩势，每轮最多两层。', '回岩命中为自身补 6% 气血护盾。', '破盾后下一次回岩增伤 12%。', '横关分担伤害降低 8%。', '横关优先保护无盾队友。'],
+  ['自身与队友获得气血 18%／14% 的盾。格挡或破盾反击，每轮一次，防御越高威力越强。', '至少两层岩势可用，造成 107% 攻击伤害，每消耗一层追加 24%。', '为指定队友分担下一次直伤的 32%。', '开战为自身施加 7% 气血护盾。', '自己提供的护盾实际吸收伤害时获得岩势，每轮最多两层。', '回岩命中为自身补 6% 气血护盾。', '破盾后下一次回岩增伤 12%。', '横关分担伤害降低 8%。', '横关优先保护无盾队友。'],
   ['架阵，下一次队友主动命中后协击，造成 118% 攻击伤害。', '削弱敌人下一击：普通敌人 28%，首领 18%。', '让队友上次使用的主动技能冷却提前一轮。', '首个落枢多保留一轮。', '落枢连续由不同队友触发时缩短其冷却。', '封步对首领额外降低 5% 攻击。', '封步生效时延长已部署的落枢。', '定衡优先选择本战尚未受定衡影响的队友。', '落枢未触发到期时，其冷却提前一轮。']
 ]
 
@@ -108,6 +109,7 @@ export function getHeroCombatLoadout(member) {
     [slot, getEffectiveHeroEquipment(item, member.heroProgression.level)]))
   return {
     id: member.templateId,
+    asc: stars(member).asc,
     branch: member.heroProgression.natalBranch,
     gear: getHeroGearEffects(member.templateId, pieces),
     sigils: member.heroProgression.sigils || [],
@@ -121,7 +123,8 @@ export function getHeroCombatLoadout(member) {
       ? (BRANCH_NAMES[member.templateId]?.[['left', 'right', 'third'].indexOf(member.heroProgression.natalBranch)] || null) : null,
     // M2-P0：按技能聚合的辅助灵纹（绑定＋适用＋上限＋亲和在聚合内完成）
     supports: aggregateSupports(member, pieces),
-    actives: (member.equippedSkills || []).map(id => skills.get(id)).filter(skill => skill?.type === 'active'),
+    actives: (member.equippedSkills || []).map(id => skills.get(id)).filter(skill => skill?.type === 'active')
+      .map(skill => member.orbit?.links?.[skill.id]?.length ? {...skill, links:linkMods(member,skill.id)} : skill),
     passives: (member.equippedPassives || []).map(id => skills.get(id)).filter(skill => skill?.type === 'passive').map(skill => skill.name)
   }
 }
@@ -160,9 +163,11 @@ export function syncHeroSkills(member, previousRealm = -1) {
   })
   actives.splice(isShen ? 2 : 1, 0, activeSkill(extraId, extraName, extraCooldown, extraEffect, extraText, extraTier, spiritCosts[3]))
   member.skills = actives.filter(skill => skill.heroTier <= progress.unlockedRealm)
+  member.skills.push(...knownOrbs(member))
   const unlocked = new Set(member.skills.map(skill => skill.id))
   member.equippedSkills = (member.equippedSkills || []).slice(0, SKILL_SLOT_COUNT).map(id => unlocked.has(id) ? id : null)
   for (const skill of member.skills) {
+    if (skill.effect.orb) continue
     // On load, fill an empty slot for newly added skills once. Resyncs must
     // respect skills intentionally unequipped after the player learned them.
     const addedToSave = previousRealm === progress.unlockedRealm && !previouslyKnown.has(skill.id) &&

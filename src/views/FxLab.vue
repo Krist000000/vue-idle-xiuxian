@@ -77,7 +77,8 @@
           <button class="ctl" @click="playUnit('death-normal')">杂兵死亡 · 魂魄升天</button>
           <button class="ctl" @click="playUnit('death-elite')">精英死亡 · 爆裂</button>
           <button class="ctl crit" @click="playUnit('death-boss')">首领死亡 · 大爆裂</button>
-          <button class="ctl" @click="playUnit('entrance')">怪物入场 · 升起</button>
+          <button class="ctl" @click="playUnit('entrance')">怪物入场 · 砸地</button>
+          <button class="ctl" @click="playUnit('entrance-quake')">精英/首领入场 · 震地</button>
           <button class="ctl" @click="playUnit('summon')">抽卡召唤 · 降临</button>
           <button class="ctl" @click="playUnit('loot')">掉落光柱</button>
           <button class="ctl" @click="playUnit('collect')">拾取爆闪</button>
@@ -435,11 +436,19 @@ function runImpactPipeline(beat, style) {
 // ===== 近战编排：与 BattleStage 共用 playMeleeChoreo（突进/出手/命中/余势 + 打击反馈）=====
 const meleeLabSkills = [
   { hero: 'shen-zhaoxue', label: '沈·点寒', skill: '点寒' },
+  { hero: 'shen-zhaoxue', label: '沈·照影', skill: '照影' },
   { hero: 'shen-zhaoxue', label: '沈·回锋', skill: '回锋' },
+  { hero: 'shen-zhaoxue', label: '沈·截锋', skill: '截锋' },
   { hero: 'shen-zhaoxue', label: '沈·穿霜', skill: '穿霜' },
+  { hero: 'shen-zhaoxue', label: '沈·折雪', skill: '折雪' },
+  { hero: 'shen-zhaoxue', label: '沈·横霜', skill: '横霜' },
   { hero: 'shen-zhaoxue', label: '沈·天隙斩', skill: '天隙斩' },
+  { hero: 'shen-zhaoxue', label: '沈·一线照夜', skill: '一线照夜' },
+  { hero: 'shen-zhaoxue', label: '沈·万痕归鞘', skill: '万痕归鞘' },
+  { hero: 'shen-zhaoxue', label: '沈·无垠一剑', skill: '无垠一剑' },
   { hero: 'pei-zhenyue', label: '裴·叩关', skill: '叩关' },
   { hero: 'pei-zhenyue', label: '裴·回岩', skill: '回岩' },
+  { hero: 'pei-zhenyue', label: '裴·镇崖', skill: '镇崖' },
   { hero: 'pei-zhenyue', label: '裴·断岭', skill: '断岭' },
 ]
 let meleeLabTimer = null
@@ -606,7 +615,8 @@ const UNIT_FX = {
   'death-normal': ['spawn/soul-rise', '#8FB8C9', 1.3, 0.45],
   'death-elite': ['explosions/small-explosion', '#B06AE0', 1.5, 0.5],
   'death-boss': ['explosions/big-explosion', '#FF6A3D', 1.8, 0.5],
-  'entrance': ['spawn/summon-rise', '#e0756b', 1.25, 0.92],
+  'entrance': ['impacts/ground-slam', '#c9a85e', 1.25, 0.92],
+  'entrance-quake': ['nature/quake', '#B06AE0', 1.4, 0.92],
   'summon': ['spawn/summon-rise', '#FFD700', 1.7, 0.6],
   'loot': ['pickups/loot-beam', '#FFD700', 1.9, 0.5],
   'collect': ['pickups/collect-burst', '#7ec8ff', 1.3, 0.5],

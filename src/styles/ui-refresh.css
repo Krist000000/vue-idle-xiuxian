@@ -26,9 +26,9 @@
   --ui-text-3: #b3aa95;
   --ui-line: rgba(201, 168, 94, 0.18);
   --ui-line-strong: rgba(218, 185, 110, 0.36);
-  --ui-radius-sm: 10px;
-  --ui-radius-md: 14px;
-  --ui-radius-lg: 18px;
+  --ui-radius-sm: 5px;
+  --ui-radius-md: 8px;
+  --ui-radius-lg: 12px;
   --ui-shadow-panel: 0 24px 60px -34px rgba(0, 0, 0, 0.95), inset 0 1px 0 rgba(255, 255, 255, 0.045);
   --ui-shadow-gold: 0 0 0 1px rgba(233, 207, 149, 0.18), 0 12px 32px -18px rgba(195, 154, 75, 0.55);
   --ui-font-display: 'Ma Shan Zheng', 'STKaiti', 'KaiTi', 'Noto Serif SC', serif;
@@ -88,11 +88,10 @@ html.dark .game-container::before {
   position: fixed;
   inset: 0;
   pointer-events: none;
-  background-image: url('/assets/bg/main_bg.webp');
+  background-image: url('/jade-valley.webp');
   background-size: cover;
   background-position: center top;
-  opacity: 0.022;
-  filter: grayscale(1) contrast(1.15) brightness(1.1);
+  opacity: 0.16;
   mix-blend-mode: screen;
   z-index: 0;
 }
@@ -121,7 +120,7 @@ html.dark .bottom-nav {
 
 /* ---------- 卡片 / 面板 ---------- */
 html.dark .glass-card {
-  background: linear-gradient(158deg, rgba(23, 29, 40, 0.94) 0%, rgba(11, 15, 21, 0.96) 100%);
+  background: linear-gradient(145deg, #122b37f5, #08131ff5 68%);
   border: 1px solid var(--ui-line);
   border-radius: var(--ui-radius-md);
   box-shadow: var(--ui-shadow-panel);

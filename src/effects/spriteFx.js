@@ -19,11 +19,12 @@
  */
 export function playSpriteSheet(container, {
   src, cols, rows = 1, frames, fps = 24, loop = false, scale = 1,
-  pixelated = false, x = '50%', y = '50%',
+  pixelated = false, x = '50%', y = '50%', signal, scheduledAt, layer = 98,
 } = {}) {
   return new Promise((resolve, reject) => {
     const img = new Image()
     img.onload = () => {
+      if (signal?.aborted) return resolve(null)
       const fw = img.naturalWidth / cols
       const fh = img.naturalHeight / rows
       const total = frames ?? cols * rows
@@ -38,12 +39,15 @@ export function playSpriteSheet(container, {
         `background-size:${img.naturalWidth * scale}px ${img.naturalHeight * scale}px`,
         'background-repeat:no-repeat',
         pixelated ? 'image-rendering:pixelated' : '',
-        'z-index:98',
+        `z-index:${layer}`,
         'will-change:background-position',
       ].filter(Boolean).join(';')
       container.appendChild(el)
 
-      let frame = 0
+      const late = scheduledAt == null ? 0 : Math.max(0, performance.now() - scheduledAt)
+      let frame = Math.floor(late * fps / 1000)
+      if (!loop && frame >= total) { el.remove(); return resolve(null) }
+      frame %= total
       let last = performance.now()
       let acc = 0
       let raf = 0
@@ -72,19 +76,22 @@ export function playSpriteSheet(container, {
         render()
         raf = requestAnimationFrame(tick)
       }
-      const finish = () => {
+      const stop = () => finish(false)
+      const finish = (completed = true) => {
         stopped = true
+        signal?.removeEventListener('abort', stop)
         cancelAnimationFrame(raf)
         el.remove()
-        resolveDone(true)
+        resolveDone(completed)
       }
+      signal?.addEventListener('abort', stop, { once: true })
       render()
       raf = requestAnimationFrame(tick)
 
       resolve({
         el,
         done,
-        stop() { stopped = true; cancelAnimationFrame(raf); el.remove(); resolveDone(false) },
+        stop,
       })
     }
     img.onerror = () => reject(new Error('序列帧图加载失败: ' + src))

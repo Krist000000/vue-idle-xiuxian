@@ -2,7 +2,9 @@
   <div class="character-page fade-in-up">
     <!-- 1. 宗门概览 -->
     <div class="sect-overview glass-card">
-      <h2 class="sect-title">宗门【{{ playerStore.name }}】</h2>
+      <h2 class="sect-title">{{ playerStore.name }}</h2>
+      <button v-if="selectedMember?.heroProgression" class="btn btn-primary" @click="orbitOpen=true">◆ 万法宝珠 · 星图</button>
+      <OrbitBook v-if="orbitOpen" :member-id="selectedMemberId" @close="orbitOpen=false" />
       <button v-if="!playerStore.heroRosterVersion" class="btn btn-small btn-primary" @click="confirmHeroRoster">启用五主角阵容</button>
       <div class="sect-stats">
         <div class="sect-stat-item">
@@ -24,6 +26,21 @@
       </div>
     </div>
 
+    <section class="disciples" :data-hero="selectedMember?.templateId || selectedMember?.id">
+      <div class="roster">
+        <strong>出战阵容</strong>
+        <button v-for="m in teamMemberOptions" :key="m.id" :aria-pressed="selectedMemberId === m.id" @click="selectMember(m.id)">
+          <img v-if="getCharacterAvatar(m)" :src="getCharacterThumbnail(m)" alt="" />
+          <span>{{ m.name }}<small>Lv.{{ m.level }}</small></span>
+        </button>
+        <button v-if="nonTeamMemberOptions.length" @click="showCollectionModal = true">未出战 · {{ nonTeamMemberOptions.length }}</button>
+      </div>
+      <button v-if="selectedMember" class="showcase" @touchstart="swipeStart=$event.touches[0]" @touchend="swipeHero" @click="openPortrait">
+        <img v-if="getCharacterAvatar(selectedMember)" :key="getCharacterAvatar(selectedMember)" :src="getCharacterAvatar(selectedMember)" alt="" />
+        <HeroMotionLayer v-if="portraitProfile" :key="portraitProfile.src" :idle-profile="portraitProfile" />
+        <span>{{ selectedMember.name }}<small>{{ selectedMember.profession || characterSchools[selectedMember.school]?.name }}　·　查看立绘</small></span>
+      </button>
+      <div v-else class="empty-team">请先选择出战成员</div>
     <!-- 修为公共池 -->
     <div class="cultivation-pool glass-card">
       <h3 class="section-title">修为公共池</h3>
@@ -59,29 +76,13 @@
       </div>
     </div>
 
-    <!-- 2. 角色选择区 -->
-    <div class="member-select glass-card">
-      <label>选择角色</label>
-      <div class="member-select-row">
-        <select v-model="selectedMemberId" @change="selectMember(selectedMemberId)">
-          <optgroup v-if="teamMemberOptions.length > 0" label="出战成员">
-            <option v-for="m in teamMemberOptions" :key="m.id" :value="m.id">
-              {{ m.name }}
-            </option>
-          </optgroup>
-        </select>
-        <button
-          v-if="nonTeamMemberOptions.length > 0"
-          class="btn btn-small"
-          @click="showCollectionModal = true"
-        >
-          未出战（{{ nonTeamMemberOptions.length }}）
-        </button>
-      </div>
-    </div>
+    </section>
 
+    <nav v-if="isTeamMemberSelected" class="training-tabs" aria-label="角色养成">
+      <button v-for="tab in ['属性','装备','灵宠','队伍']" :key="tab" :aria-pressed="trainingTab === tab" @click="trainingTab = tab">{{ tab }}</button>
+    </nav>
     <!-- 3. 选中角色详情面板 -->
-    <div v-if="selectedMember" class="char-card glass-card">
+    <div v-if="selectedMember && (!isTeamMemberSelected || trainingTab === '属性')" class="char-card glass-card">
       <div class="char-header">
         <div class="char-avatar-container">
           <div class="char-avatar" :class="selectedMember?.star >= 5 ? 'star-5' : (selectedMember?.star >= 4 ? 'star-4' : '')" @click="openPortrait">
@@ -175,10 +176,10 @@
     </div>
 
     <!-- 4. 装备区域（仅出战成员渲染） -->
-    <div v-if="isTeamMemberSelected" class="stats-card glass-card">
+    <div v-if="isTeamMemberSelected && trainingTab === '装备'" class="stats-card glass-card">
       <h3 class="section-title">装备</h3>
       <div class="equip-actions">
-        <button class="btn btn-primary" @click="autoEquip">一键装备</button>
+        <button class="btn btn-primary" @click="autoEquip(selectedMember)">一键装备</button>
         <button class="btn btn-warning" @click="autoUnequip">一键卸下</button>
       </div>
       <div class="equip-grid">
@@ -192,7 +193,7 @@
             [`equip-bg-${selectedMember.equippedArtifacts?.[slot]?.quality || 'common'}`]: selectedMember.equippedArtifacts?.[slot]
           }"
           :style="{ backgroundImage: `url(${slotBgImages[slot]})` }"
-          @click="selectedMember.equippedArtifacts?.[slot] ? unequipSlot(slot) : openEquipSelect(slot)"
+          @click="openEquipSelect(slot, selectedMember)"
         >
           <div class="equip-slot-label">{{ slotNames[slot] }}</div>
           <div
@@ -215,7 +216,7 @@
     </div>
 
     <!-- 5. 灵宠区域（仅出战成员渲染） -->
-    <div v-if="isTeamMemberSelected" class="pet-card glass-card">
+    <div v-if="isTeamMemberSelected && trainingTab === '灵宠'" class="pet-card glass-card">
       <h3 class="section-title">灵宠</h3>
       <div v-if="selectedMember.equippedPet" class="pet-equipped">
         <img
@@ -237,7 +238,7 @@
     </div>
 
     <!-- 6. 队伍管理区 -->
-    <div class="stats-card glass-card">
+    <div v-if="!isTeamMemberSelected || trainingTab === '队伍'" class="stats-card glass-card">
       <h3 class="section-title">队伍管理</h3>
       <div class="team-actions">
         <button class="btn btn-success" @click="autoPickBestTeam">一键组建最强队伍</button>
@@ -507,9 +508,9 @@
           </div>
         </Teleport>
 
-        <!-- 装备区域（点击查看详情，详情页内可直接强化） -->
-        <div class="attr-block" v-if="detailMember?.equippedArtifacts">
-          <h4 class="sub-title">装备（点击查看详情）</h4>
+        <div class="attr-block">
+          <h4 class="sub-title">装备 · 点击部位换装</h4>
+          <button class="btn btn-small btn-primary" @click="autoEquip(detailMember)">一键装备最强装备</button>
           <div class="detail-equip-grid">
             <div
               v-for="slot in slots"
@@ -519,7 +520,7 @@
                 empty: !detailMember.equippedArtifacts?.[slot],
                 [`equip-border-${detailMember.equippedArtifacts?.[slot]?.quality || 'common'}`]: detailMember.equippedArtifacts?.[slot]
               }"
-              @click="openEquipDetail(slot)"
+              @click="openEquipSelect(slot, detailMember)"
             >
               <div class="detail-equip-label">{{ slotNames[slot] }}</div>
               <div v-if="detailMember.equippedArtifacts?.[slot]" class="detail-equip-content">
@@ -595,24 +596,31 @@
     />
 
     <!-- 装备选择弹窗 -->
-    <div v-if="showEquipSelect" class="equip-select-modal" @click.self="closeEquipSelect">
+    <Teleport to="body">
+    <div v-if="showEquipSelect && equipTarget" class="equip-select-modal gear-picker" @click.self="closeEquipSelect">
       <div class="modal-content glass-card">
-        <h3 class="section-title">选择 {{ slotNames[selectSlot] }}</h3>
+        <h3 class="section-title">{{ equipTarget.name }} · {{ slotNames[selectSlot] }}</h3>
+        <div v-if="currentGear" class="equip-select-item">
+          <span>已穿戴 · {{ currentGear.name }}<br>评分 {{ formatScore(currentGear) }}</span>
+          <button class="btn btn-small btn-warning" @click="unequipSlot">卸下</button>
+        </div>
+        <p>背包 · {{ availableItemsForSlot.length }} 件</p>
         <div v-if="availableItemsForSlot.length" class="equip-select-list">
-          <div
-            v-for="item in availableItemsForSlot"
-            :key="item.id || item.name"
+          <button
+            v-for="({item, gain, score}, index) in availableItemsForSlot"
+            :key="item.id ?? index"
             class="equip-select-item"
             @click="equipItem(item)"
           >
-            <span class="item-name" :style="{ color: getItemColor(item) }">{{ item.name }}</span>
-            <span class="item-score">评分 {{ formatEquipmentScore(item) }}</span>
-          </div>
+            <span class="item-name" :style="{ color: getItemColor(item) }">{{ item.name }}{{ item.enhanceLevel ? ` +${item.enhanceLevel}` : '' }}</span>
+            <span>评分 {{ formatScore(score) }}<br>{{ equipTarget.heroProgression ? '战力' : '评分变化' }} {{ Math.round(gain)>0 ? '+' : '' }}{{ Math.round(gain) }}</span>
+          </button>
         </div>
         <div v-else class="equip-select-empty">没有可用的装备</div>
         <button class="btn btn-warning" @click="closeEquipSelect">取消</button>
       </div>
     </div>
+    </Teleport>
 
     <!-- 灵宠选择弹窗 -->
     <div v-if="showPetSelect" class="equip-select-modal" @click.self="showPetSelect = false">
@@ -685,7 +693,10 @@
 // 显式组件名，供 App.vue 的 keep-alive include 精确匹配
 defineOptions({ name: 'Cultivation' })
 import { usePlayerStore, computePetMultiplier } from '../stores/player'
-import { ref, computed, watch, reactive } from 'vue'
+import { ref, computed, watch, reactive, onActivated, onDeactivated } from 'vue'
+import HeroMotionLayer from '../components/HeroMotionLayer.vue'
+import { getHeroMotionProfile } from '../plugins/heroMotion'
+import { atLeast } from '../effects/quality'
 import { useDialog, useMessage } from 'naive-ui'
 import { HERO_REALMS, getHeroRealm, getHeroSigilSlots, heroSigils, natalBranches } from '../plugins/heroProgression'
 import { SKILL_SLOT_COUNT } from '../plugins/skillSlots'
@@ -697,12 +708,14 @@ import { getRuneStats } from '../plugins/runes'
 import { petRarities } from '../plugins/gacha'
 import { getCharacterBiography } from '../plugins/characterBiographies'
 import { calculateLevelExp } from '../plugins/cultivationSystem'
-import { calculateEquipmentScore, formatEquipmentScore } from '../plugins/buildSystem'
+import { formatEquipmentScore } from '../plugins/buildSystem'
 import { getAllResonanceEffects, getResonanceDesc, getResonanceBuildMultiplier } from '../plugins/schoolResonance'
 import CharacterPortraitModal from '../components/CharacterPortraitModal.vue'
 import SwordPractice from '../components/SwordPractice.vue'
 import SkillChainEditor from '../components/SkillChainEditor.vue'
 import DummyPractice from '../components/DummyPractice.vue'
+import OrbitBook from '../components/OrbitBook.vue'
+const orbitOpen=ref(false)
 import PetPortraitModal from '../components/PetPortraitModal.vue'
 import PetDetailModal from '../components/PetDetailModal.vue'
 import EquipmentDetailModal from '../components/EquipmentDetailModal.vue'
@@ -821,6 +834,15 @@ const calculatePetScore = (pet) => {
 const teamMembers = computed(() => playerStore.teamMembers.map(id => playerStore.sectMembers.find(m => m.id === id)).filter(Boolean))
 const allMembers = computed(() => playerStore.sectMembers || [])
 const selectedMember = computed(() => playerStore.sectMembers.find(m => m.id === selectedMemberId.value))
+let swipeStart
+function swipeHero(e) {
+  if (!swipeStart || e.changedTouches.length !== 1) return
+  const end = e.changedTouches[0], dx = end.clientX - swipeStart.clientX
+  if (Math.abs(dx) < 48 || Math.abs(end.clientY - swipeStart.clientY) > Math.abs(dx) * .7) return
+  const team = teamMemberOptions.value
+  if (!team.length) return
+  selectMember(team[(team.findIndex(m => m.id === selectedMemberId.value) - Math.sign(dx) + team.length) % team.length].id)
+}
 const sortedMembers = computed(() => {
   const members = [...playerStore.sectMembers]
   return members.sort((a, b) => {
@@ -908,17 +930,10 @@ const getPetColor = (pet) => pet?.color || rarityColorMap[pet?.rarity] || '#9fe0
 // 装备评分格式化：1~9999 阿拉伯数字，1万~1亿 XXX万，1亿+ X.xxx亿
 const formatScore = (equip) => formatEquipmentScore(equip)
 
-const availableItemsForSlot = computed(() => {
-  if (!selectSlot.value) return []
-  return (playerStore.items || [])
-    .filter(item => {
-      if (item.equipped) return false
-      if (item.slot === selectSlot.value || item.type === selectSlot.value) return true
-      return false
-    })
-    // 默认按装备评分从高到低排序
-    .sort((a, b) => (calculateEquipmentScore(b) || 0) - (calculateEquipmentScore(a) || 0))
-})
+const equipTarget = ref(null)
+const currentGear = computed(() => equipTarget.value?.equippedArtifacts?.[selectSlot.value])
+const availableItemsForSlot = computed(() => equipTarget.value
+  ? playerStore.characterGearOptions(equipTarget.value.id, selectSlot.value) : [])
 
 const availablePets = computed(() => {
   // 排除已被任意角色装备的灵宠，确保同一灵宠不会被其他角色在界面上选中装备
@@ -1231,6 +1246,12 @@ const closePetDetail = () => {
 
 // 立绘查看器：复用抽卡角色立绘大图弹窗
 const showPortrait = ref(false)
+const trainingTab = ref('属性')
+const onStage = ref(true)
+onActivated(() => { onStage.value = true })
+onDeactivated(() => { onStage.value = false })
+const portraitProfile = computed(() => onStage.value && !showPortrait.value && playerStore.dynamicPortrait && atLeast(playerStore.fxQuality, 'medium')
+  ? getHeroMotionProfile(getCharacterAvatar(selectedMember.value)) : null)
 const showSwordPractice = ref(false)
 // 大木桩演武弹窗（技能特效/数值测试场）
 const showDummyPractice = ref(false)
@@ -1531,11 +1552,11 @@ const toggleTeam = (id) => {
     else message.error(result.message)
   }
 }
-const autoEquip = () => {
-  if (!selectedMember.value) return
-  const result = playerStore.autoEquipCharacter(selectedMember.value.id)
+const autoEquip = member => {
+  if (!member) return
+  const result = playerStore.autoEquipCharacter(member.id)
   if (result.success) message.success(result.message)
-  else message.error(result.message)
+  else message.info(result.message)
 }
 const autoUnequip = () => {
   if (!selectedMember.value) return
@@ -1543,18 +1564,18 @@ const autoUnequip = () => {
   if (result.success) message.success(result.message)
   else message.error(result.message)
 }
-const openEquipSelect = (slot) => { selectSlot.value = slot; showEquipSelect.value = true }
-const closeEquipSelect = () => { showEquipSelect.value = false; selectSlot.value = '' }
+const openEquipSelect = (slot, member) => { equipTarget.value = member; selectSlot.value = slot; showEquipSelect.value = true }
+const closeEquipSelect = () => { showEquipSelect.value = false; selectSlot.value = ''; equipTarget.value = null }
 const equipItem = (item) => {
-  if (!selectedMember.value || !selectSlot.value) return
-  const result = playerStore.equipCharacterArtifact(selectedMember.value.id, item, selectSlot.value)
+  if (!equipTarget.value || !selectSlot.value) return
+  const result = playerStore.equipCharacterArtifact(equipTarget.value.id, item, selectSlot.value)
   if (result.success) message.success(result.message)
   else message.error(result.message)
   closeEquipSelect()
 }
-const unequipSlot = (slot) => {
-  if (!selectedMember.value) return
-  const result = playerStore.unequipCharacterArtifact(selectedMember.value.id, slot)
+const unequipSlot = () => {
+  if (!equipTarget.value) return
+  const result = playerStore.unequipCharacterArtifact(equipTarget.value.id, selectSlot.value)
   if (result.success) message.success(result.message)
   else message.error(result.message)
 }
@@ -1593,6 +1614,55 @@ watch(teamMembers, () => {
 </script>
 
 <style scoped>
+.disciples {
+  --glow:#a5e8ff;
+  display:grid; grid-template-columns:160px minmax(0,1fr) minmax(325px,33%);
+  align-items:center; gap:10px; padding:16px; border:1px solid #cba26066; border-radius:8px;
+  background:linear-gradient(90deg,#03141ef5,transparent 40%,#04131ee6 85%),url('/jade-valley.webp') center/cover;
+}
+.disciples[data-hero=zhu-hongling] { --glow:#ff9677 }
+.disciples[data-hero=wen-qingheng] { --glow:#80f8a8 }
+.disciples[data-hero=pei-zhenyue] { --glow:#ffd079 }
+.disciples[data-hero=xie-guanxing] { --glow:#c29bff }
+.roster { display:flex; flex-direction:column; gap:8px; overflow:auto; max-height:460px; padding:3px; color:#f4dfba; }
+.roster strong { letter-spacing:.2em; margin-bottom:6px; }
+.roster button { display:flex; align-items:center; gap:10px; padding:5px; min-height:46px; background:#021323a3; color:#e3e9ec; border:1px solid #fbda9938; border-radius:5px; font:15px var(--ui-font-serif); text-align:left; cursor:pointer; }
+.roster button:hover,.roster button[aria-pressed=true] { background:linear-gradient(110deg,#9e783c99,#0b2336); border-color:#ffde98; color:#ffde98; }
+.roster img { width:46px; height:52px; object-fit:cover; object-position:center top; background:#89cece25; }
+.roster small,.showcase small { display:block; font:13px var(--ui-font-serif); margin-top:5px; letter-spacing:.12em; }
+.showcase { height:clamp(380px,52vh,590px); align-self:stretch; position:relative; overflow:hidden; border:0; padding:0; background:radial-gradient(ellipse closest-side,var(--glow),transparent); cursor:zoom-in; }
+.showcase::before { content:''; position:absolute; inset:0; background:url('/astrolabe.svg') center/contain no-repeat; }
+.showcase img { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
+@media(prefers-reduced-motion:no-preference){
+  .showcase:has(.is-ready) img { visibility:hidden; }
+}
+.training-tabs { display:flex; background:var(--dao-surface); border-block:1px solid var(--dao-edge); }
+.training-tabs button { flex:1; min-height:44px; border:0; background:none; font:16px var(--ui-font-serif); color:inherit; letter-spacing:.15em; cursor:pointer; }
+.training-tabs button[aria-pressed=true],.training-tabs button:hover { background:var(--dao-active); color:var(--dao-title); box-shadow:inset 0 -2px var(--dao-title); }
+.showcase span { position:absolute; inset:auto 0 0; font:30px var(--ui-font-display); color:#fff2d6; letter-spacing:.2em; padding:45px 0 12px; background:linear-gradient(transparent,#061424ef); }
+.empty-team { text-align:center; color:white; text-shadow:0 2px 4px black; }
+.disciples .cultivation-pool { min-width:0; }
+@media(prefers-reduced-motion:no-preference){
+  html:not(.fx-low) .showcase img { animation:arrive .32s ease-out; }
+}
+@keyframes arrive { from { opacity:.2; transform:translateY(8px) } }
+@media(min-width:960px){
+  .character-page .sect-overview { display:flex; align-items:center; gap:18px; }
+  .sect-overview .sect-title { margin:0; max-width:26%; overflow-wrap:anywhere; }
+  .sect-overview .sect-stats { flex:1; grid-template-columns:repeat(4,1fr); }
+}
+@media(max-width:940px){
+  .disciples { grid-template-columns:minmax(0,1fr); padding:8px; background:linear-gradient(#041522bf,transparent,#041522ed),url('/jade-valley.webp') center/cover; }
+  .roster { flex-direction:row; max-height:none; }
+  .roster strong { display:none; }
+  .roster button { flex:none; flex-direction:column; gap:4px; font-size:12px; min-width:58px; }
+  .roster small { display:none; }
+  .showcase { height:clamp(255px,39vh,380px); }
+  .character-page .sect-stats { grid-template-columns:repeat(4,1fr); gap:4px; }
+  .sect-stats .sect-stat-item { padding:4px 0; overflow-wrap:anywhere; }
+  .character-page .sect-overview { padding:8px; }
+  .sect-overview .sect-title { display:none; }
+}
 .character-page {
   display: flex;
   flex-direction: column;
@@ -2240,6 +2310,7 @@ html.fx-medium .progress-glow { animation: none; }
   gap: 8px;
 }
 .detail-equip-slot {
+  cursor: pointer;
   display: flex;
   flex-direction: column;
   padding: 8px 6px;
@@ -2542,6 +2613,12 @@ html.fx-medium .progress-glow { animation: none; }
   padding: 16px;
   border-radius: 12px;
 }
+.gear-picker.equip-select-modal { z-index: 12000; }
+.gear-picker .modal-content { background:#102531; color:#f2dfb8; overscroll-behavior:contain; }
+.gear-picker .section-title { color:#ffdf9d; }
+.gear-picker .equip-select-list { grid-template-columns:1fr; }
+.gear-picker .equip-select-item { color:#deeee8; gap:12px; border:1px solid #dec88a42; font-size:14px; }
+.gear-picker .equip-select-item span:last-child { text-align:right; flex-shrink:0; }
 .equip-select-list {
   display: grid;
   grid-template-columns: repeat(2, 1fr);

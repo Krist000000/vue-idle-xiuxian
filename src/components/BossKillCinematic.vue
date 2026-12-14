@@ -1,7 +1,10 @@
 <template>
   <!-- 击杀BOSS立绘突入演出层：纯CSS动画，GPU合成层，pointer-events:none不挡挂机 -->
   <teleport to="body">
-    <div v-if="show" class="boss-kill-cinematic" :class="'quality-' + playerStore.fxQuality" aria-hidden="true">
+    <HeroFinisher v-if="show && heroId" :key="animKey" :hero-id="heroId" :name="killerName" :boss="bossName"
+      :portrait="portraitUrl" :pet="petPortraitUrl" :quality="playerStore.fxQuality" :count="comboCount"
+      :skill="finishingHit?.skill" :damage="finishingHit?.damage" @done="endFinisher" />
+    <div v-else-if="show" class="boss-kill-cinematic" :class="'quality-' + playerStore.fxQuality" aria-hidden="true">
       <!-- 全屏一闪：斩杀冲击白光 -->
       <div :key="`flash-${animKey}`" class="kill-flash"></div>
       <!-- 中心顿帧光晕 -->
@@ -76,12 +79,20 @@ import { getCharacterAvatar, getCharacterSkinUrl, getSkinCount } from '../plugin
 import { getHeroArt, getHeroSkinLimit, isHero } from '../plugins/heroArt'
 import { getPetAvatar, getPetSkinUrl, getPetSkinCount, getUnlockedSkinCount, getPetTemplateId } from '../plugins/pets'
 import { atLeast } from '../effects/quality.js'
+import HeroFinisher from './HeroFinisher.vue'
 
 const { bossKillEvent, teamMemberStates, characterBossIntro } = useIdleSystem()
 const playerStore = usePlayerStore()
 const route = useRoute()
 
 const show = ref(false)
+const heroId = ref('')
+const finishingHit = ref(null)
+function endFinisher() {
+  show.value = false
+  clearTimeout(petDelayTimer)
+  clearTimeout(hideTimerId)
+}
 const portraitUrl = ref(null)
 const killerName = ref('')
 const bossName = ref('')
@@ -436,7 +447,7 @@ watch(bossKillEvent, (evt) => {
   const skinIdx = Number(selectedSkin) || 0
   let url = null
   if (isHero(member)) {
-    if (Number.isInteger(selectedSkin) && selectedSkin <= getHeroSkinLimit(member)) url = getHeroArt(member, 'portrait', selectedSkin)
+    url = getHeroArt(member, 'portrait', Number.isInteger(selectedSkin) && selectedSkin >= 0 && selectedSkin <= getHeroSkinLimit(member) ? selectedSkin : undefined)
   } else if (skinIdx > 0) {
     const skinCount = getSkinCount(member)
     if (skinIdx <= skinCount) {
@@ -462,13 +473,16 @@ watch(bossKillEvent, (evt) => {
   petPortraitUrl.value = null
 
   portraitUrl.value = url
+  heroId.value = isHero(member) ? characterKey : ''
+  finishingHit.value = evt.finishingHit
   killerName.value = member.name || ''
   bossName.value = evt.bossName || ''
   animKey.value++
   show.value = true
-  scheduleAutoHide()
+  if (!heroId.value) scheduleAutoHide()
+  else clearTimeout(hideTimerId)
   schedulePetPortrait()
-  playKillCelebration()
+  if (!heroId.value) playKillCelebration()
   console.log('[BossKillCinematic] 立绘已设置，show=true', { url: url.slice(0, 50), killerName: killerName.value, bossName: bossName.value })
 }, { deep: true })
 
@@ -521,7 +535,7 @@ function schedulePetPortrait() {
     petAnimKey.value++
     petShow.value = true
     petDelayTimer = null
-  }, 2000)
+  }, heroId.value ? 750 : 2000)
 }
 
 const onPortraitAnimEnd = () => {

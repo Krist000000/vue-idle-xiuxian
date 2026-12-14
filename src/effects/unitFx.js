@@ -20,8 +20,17 @@ export function deathColor(tier) {
   return '#8FB8C9'
 }
 
-/** 入场特效：怪物自阵中升起 */
-export const ENTRANCE_FX = 'spawn/summon-rise'
+/** 入场特效：野兽砸地落定、精英/首领震裂地面——不用召唤阵（召唤阵仅留给抽卡） */
+export function pickEntranceFx(tier) {
+  if (tier === 'boss' || tier === 'elite') return 'nature/quake'
+  return 'impacts/ground-slam'
+}
+/** 入场主色：杂兵用特效自带的土石原色，精英/首领染敌方主色 */
+export function entranceColor(tier) {
+  if (tier === 'boss') return '#FF6A3D'
+  if (tier === 'elite') return '#B06AE0'
+  return null
+}
 /** 抽卡召唤：高星人物/灵宠降临 */
 export const SUMMON_FX = 'spawn/summon-rise'
 /** 掉落拾取：光柱 + 收束爆闪 */

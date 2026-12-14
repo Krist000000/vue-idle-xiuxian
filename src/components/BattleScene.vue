@@ -63,7 +63,7 @@
     <div class="scene-mist m1"></div>
     <div class="scene-mist m2"></div>
 
-    <!-- 石台：台面 + 同心刻环 + 八卦刻线 + 阵眼 -->
+    <!-- 演武石台：台面 + 同心刻环（纯石刻，无符箓阵眼，避免召唤阵观感） -->
     <div class="scene-dais">
       <svg :key="igniteKey" class="dais-svg" viewBox="0 0 1000 1000" preserveAspectRatio="none">
         <defs>
@@ -72,11 +72,6 @@
             <stop offset=".46" stop-color="#1c262e" stop-opacity=".56" />
             <stop offset=".82" stop-color="#0a0e13" stop-opacity=".42" />
             <stop offset="1" stop-color="#0a0e13" stop-opacity="0" />
-          </radialGradient>
-          <radialGradient :id="`${uid}-eye`" cx="50%" cy="50%" r="50%">
-            <stop offset="0" stop-color="#ffe7b0" stop-opacity=".46" />
-            <stop offset=".55" stop-color="#c9a85e" stop-opacity=".14" />
-            <stop offset="1" stop-color="#c9a85e" stop-opacity="0" />
           </radialGradient>
         </defs>
 
@@ -88,32 +83,8 @@
         <circle class="dais-ring thin" cx="500" cy="500" r="376" pathLength="100" style="--r: 2" />
         <circle class="dais-ring" cx="500" cy="500" r="236" pathLength="100" style="--r: 4" />
         <circle class="dais-ring thin" cx="500" cy="500" r="216" pathLength="100" style="--r: 4" />
-
-        <!-- 八卦刻线：8 组辐条 + 三爻 -->
-        <g class="dais-spin">
-          <g v-for="n in 8" :key="n" :transform="`rotate(${n * 45} 500 500)`">
-            <line class="dais-spoke" x1="500" y1="128" x2="500" y2="262" />
-            <rect class="dais-bar" x="468" y="92" width="64" height="8" />
-            <template v-if="n % 2">
-              <rect class="dais-bar" x="468" y="108" width="26" height="8" />
-              <rect class="dais-bar" x="506" y="108" width="26" height="8" />
-            </template>
-            <rect v-else class="dais-bar" x="476" y="108" width="48" height="8" />
-            <rect class="dais-bar" x="468" y="124" width="64" height="8" />
-            <circle class="dais-node" cx="500" cy="300" r="9" />
-          </g>
-        </g>
-
-        <!-- 阵眼：双正方叠成八芒 + 核心 -->
-        <g class="dais-eye">
-          <circle cx="500" cy="500" r="150" :fill="`url(#${uid}-eye)`" />
-          <g class="dais-star">
-            <rect class="dais-star-edge" x="396" y="396" width="208" height="208" />
-            <rect class="dais-star-edge" x="396" y="396" width="208" height="208" transform="rotate(45 500 500)" />
-          </g>
-          <circle class="dais-eye-ring" cx="500" cy="500" r="52" pathLength="100" style="--r: 5" />
-          <path class="dais-eye-cross" d="M500 380 L500 620 M380 500 L620 500" />
-        </g>
+        <!-- 中心刻环：框住「戰」字，纯石刻不发光 -->
+        <circle class="dais-ring thin" cx="500" cy="500" r="150" pathLength="100" style="--r: 5" />
 
         <!-- 首领战：台面崩裂 -->
         <g v-if="boss" class="dais-cracks">
@@ -389,36 +360,6 @@ onBeforeUnmount(() => {
 .dais-rim { stroke: rgba(var(--scene-gold), 0.34); stroke-width: 4.4; }
 .dais-ring.thin { stroke-width: 2; stroke: rgba(var(--scene-gold), 0.16); }
 
-.dais-spoke {
-  stroke: rgba(var(--scene-gold), 0.2);
-  stroke-width: 2.6;
-  stroke-linecap: round;
-}
-
-.dais-bar { fill: rgba(var(--scene-gold), 0.3); }
-.dais-node { fill: rgba(var(--scene-gold), 0.42); }
-
-.dais-star-edge {
-  fill: none;
-  stroke: rgba(var(--scene-gold), 0.32);
-  stroke-width: 3;
-}
-
-.dais-eye-ring {
-  fill: none;
-  stroke: rgba(255, 231, 176, 0.5);
-  stroke-width: 3.6;
-  stroke-dasharray: 100;
-}
-
-.dais-eye-cross {
-  stroke: rgba(var(--scene-gold), 0.22);
-  stroke-width: 2.2;
-  fill: none;
-}
-
-.dais-spin, .dais-star { transform-box: view-box; transform-origin: 500px 500px; }
-
 /* ============ 阵眼字 ============ */
 .scene-glyph {
   position: absolute;
@@ -450,12 +391,6 @@ onBeforeUnmount(() => {
 .is-boss .dais-ring {
   stroke: color-mix(in srgb, var(--scene-accent) 46%, transparent);
 }
-
-.is-boss .dais-bar,
-.is-boss .dais-node { fill: color-mix(in srgb, var(--scene-accent) 52%, transparent); }
-
-.is-boss .dais-star-edge,
-.is-boss .dais-eye-ring { stroke: color-mix(in srgb, var(--scene-accent) 60%, transparent); }
 
 .is-boss .scene-glyph { color: color-mix(in srgb, var(--scene-accent) 30%, transparent); }
 
@@ -501,8 +436,6 @@ onBeforeUnmount(() => {
 .q-low .scene-glyph,
 .q-low .dais-ring,
 .q-low .dais-rim,
-.q-low .dais-spin,
-.q-low .dais-eye,
 .q-low .dais-cracks {
   display: none;
 }
@@ -512,13 +445,11 @@ onBeforeUnmount(() => {
 .q-medium .scene-dust { display: none; }
 .q-medium .dais-ring,
 .q-medium .dais-rim,
-.q-medium .dais-eye-ring,
 .q-medium .dais-cracks path { animation: none; }
 
 /* 高：光影 + 开场点亮 + 粒子 */
 .q-high .dais-ring,
 .q-high .dais-rim,
-.q-high .dais-eye-ring,
 .q-high .dais-cracks path {
   animation: ringIgnite 1.5s ease-out both;
   animation-delay: calc(var(--r) * 130ms);
@@ -530,14 +461,10 @@ onBeforeUnmount(() => {
 /* 极致：全开 */
 .q-ultra .dais-ring,
 .q-ultra .dais-rim,
-.q-ultra .dais-eye-ring,
 .q-ultra .dais-cracks path {
   animation: ringIgnite 1.5s ease-out both;
   animation-delay: calc(var(--r) * 130ms);
 }
-.q-ultra .dais-spin { animation: daisSpin 96s linear infinite; }
-.q-ultra .dais-star { animation: daisSpinReverse 64s linear infinite; }
-.q-ultra .dais-eye { animation: eyePulse 3.6s ease-in-out infinite; }
 .q-ultra .scene-beams { animation: beamSwing 15s ease-in-out infinite alternate; }
 .q-ultra .scene-halo { animation: haloBreath 7s ease-in-out infinite; }
 .q-ultra .scene-mist { animation: mistDrift 26s ease-in-out infinite alternate; }
@@ -552,21 +479,6 @@ onBeforeUnmount(() => {
   0% { stroke-dashoffset: 100; opacity: 0; }
   35% { opacity: 1; }
   100% { stroke-dashoffset: 0; opacity: 1; }
-}
-
-@keyframes daisSpin {
-  from { rotate: 0deg; }
-  to { rotate: 360deg; }
-}
-
-@keyframes daisSpinReverse {
-  from { rotate: 360deg; }
-  to { rotate: 0deg; }
-}
-
-@keyframes eyePulse {
-  0%, 100% { opacity: 0.78; }
-  50% { opacity: 1; }
 }
 
 @keyframes beamSwing {

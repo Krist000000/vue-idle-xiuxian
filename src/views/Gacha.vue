@@ -3,7 +3,7 @@
     <div class="main-card glass-card">
       <div class="card-header">
         <div class="header-icon">
-          <GiftOutlined />
+          <DaoIcon name="gacha" />
         </div>
         <div class="header-info">
           <h2 class="card-title gold-gradient-text">仙缘祈福</h2>
@@ -13,7 +13,7 @@
       <div class="card-body">
         <div v-if="!playerStore.beginnerRewardClaimed" class="beginner-reward-box">
           <div class="beginner-reward-info">
-            <div class="beginner-reward-icon">🎁</div>
+            <DaoIcon class="beginner-reward-icon" name="crystal" />
             <div class="beginner-reward-text">
               <div class="beginner-reward-title">新手福利</div>
               <div class="beginner-reward-desc">新修士专属，领取 20,000 幻灵结晶 + 10,000 灵石开启修仙之旅！</div>
@@ -37,6 +37,7 @@
             :class="{ active: currentPool === pool.key }"
             @click="switchPool(pool.key)"
           >
+            <DaoIcon class="wish-sigil" :name="poolIcons[pool.key]" />
             <div class="pool-name">{{ pool.name }}</div>
             <div class="pool-cost">{{ pool.cost }} 幻灵结晶/次</div>
             <div class="pool-desc">{{ pool.desc }}</div>
@@ -66,6 +67,8 @@
           </div>
         </div>
 
+        <details class="exchange-drawer">
+          <summary>灵石、妖兽核与碎片兑换</summary>
         <div class="crystal-exchange">
           <div class="exchange-info">
             <span class="label">灵石 → 幻灵结晶</span>
@@ -166,13 +169,15 @@
           </div>
         </teleport>
 
-        <div v-if="gachaResults.length > 0" class="gacha-results">
+        </details>
+        <div v-if="gachaResults.length > 0" :key="drawRound" class="gacha-results" aria-live="polite">
           <h3 class="section-title">祈福结果</h3>
           <div class="results-grid">
             <div
               v-for="(result, index) in gachaResults"
               :key="index"
               class="result-card"
+              :style="{ '--delay': Math.min(index, 9) * 45 + 'ms' }"
               :class="getResultClass(result)"
               @click="showCharacterDetail(result)"
             >
@@ -314,6 +319,8 @@
 </template>
 
 <script setup>
+  import DaoIcon from '../components/DaoIcon.vue'
+  const poolIcons = { all:'gacha', equipment:'forge', pet:'long-term', character:'cultivation' }
   import { usePlayerStore } from '../stores/player'
   import { ref, computed, watch } from 'vue'
   import { useMessage } from 'naive-ui'
@@ -343,6 +350,8 @@
 
   const currentPool = ref('all')
   const gachaResults = ref([])
+  const drawRound = ref(0)
+  watch(gachaResults, () => { drawRound.value++ })
   const showCharModal = ref(false)
   const selectedCharacter = ref(null)
   const selectedGachaItem = ref(null)

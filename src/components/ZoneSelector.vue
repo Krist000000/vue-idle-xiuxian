@@ -2,11 +2,12 @@
   <div class="zone-selector" :class="{ 'is-idling': isIdling }">
     <!-- 标题 -->
     <div class="exploration-header">
-      <div class="header-icon">探索</div>
+      <div class="header-icon"><DaoIcon name="exploration" /></div>
       <div class="header-info">
         <h2 class="card-title">探索秘境</h2>
         <p class="card-subtitle">八大秘境全数开放，各藏五重修为试炼</p>
       </div>
+      <button v-if="!isIdling" class="view-toggle" @click="mapMode = !mapMode">{{ mapMode ? '列表' : '地图' }}</button>
     </div>
 
     <!-- 难度筛选（按秘境等级） -->
@@ -21,12 +22,22 @@
         {{ f.label }}
       </div>
       <button class="boss-challenge-btn" @click="showBossChallengePanel = true">
-        👑 BOSS 挑战
+          <DaoIcon name="tower" /> 首领挑战
       </button>
     </div>
 
     <!-- 区域网格 -->
-    <div class="zones-grid">
+    <section v-if="mapMode && !isIdling" class="realm-map" aria-label="秘境地图">
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+        <polyline :points="mapPoints.join(' ')" fill="none" stroke="#ffdb97" stroke-width="2" stroke-dasharray="4 6" vector-effect="non-scaling-stroke" />
+      </svg>
+      <button v-for="zone in filteredZones" :key="zone.id" class="realm-point"
+        :aria-pressed="selectedZone?.id === zone.id" :style="pointStyle(zone)" @click="selectZone(zone)">
+        <img :src="zone.image" alt="" />
+        <span>{{ zone.name }}</span>
+      </button>
+    </section>
+    <div v-else class="zones-grid">
       <div
         v-for="zone in filteredZones"
         :key="zone.id"
@@ -220,7 +231,7 @@
 
       <!-- 实时战斗舞台（在线挂机与 Boss 挑战共用） -->
       <!-- 战斗结束后保留显示胜利/败北 badge，直到下一场遭遇或停止挂机 -->
-      <BattleStage v-if="!showBossChallengePanel && currentEncounter?.enemy && currentEncounter.players?.length" :encounter="currentEncounter" />
+      <BattleStage ref="idleStage" v-if="!showBossChallengePanel && currentEncounter?.enemy && currentEncounter.players?.length" :encounter="currentEncounter" />
 
       <!-- 挂机探索区域（开始探索/气血条 已并入挂机面板，简化交互） -->
       <div v-if="!isBossChallengeInProgress" class="idle-section">
@@ -248,11 +259,13 @@
           开始挂机（{{ selectedDuration }}分钟 · 约 {{ idleEncounterEstimate }} 场 · {{ idleStoneEstimate }} 灵石）
         </button>
         <div v-if="!isIdling" class="idle-prep-row">
+          <button class="btn btn-small btn-primary" @click="orbitOpen=true">◆ 万法宝珠 · 星图</button>
           <button type="button" class="btn btn-small idle-prep-btn" @click="showChainEditor = true">📜 连招编排</button>
           <button type="button" class="btn btn-small idle-prep-btn" @click="showDummyPractice = true">🪵 大木桩演武</button>
         </div>
         <SkillChainEditor v-if="showChainEditor" @close="showChainEditor = false" />
         <DummyPractice v-if="showDummyPractice" @close="showDummyPractice = false" />
+        <OrbitBook v-if="orbitOpen" @close="orbitOpen=false" />
         <!-- 开始挂机前丹药选择弹窗 -->
         <div v-if="showPillSelectModal" class="modal-overlay" @click.self="showPillSelectModal = false">
           <div class="modal-content glass-card pill-select-modal">
@@ -1165,6 +1178,7 @@
 </template>
 
 <script setup>
+import DaoIcon from './DaoIcon.vue'
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { usePlayerStore } from '../stores/player'
 import { zones, BUILD_TIERS } from '../plugins/zones'
@@ -1175,6 +1189,8 @@ import { formatNumber } from '../utils/formatNumber.js'
 import CharacterPortraitModal from './CharacterPortraitModal.vue'
 import SkillChainEditor from './SkillChainEditor.vue'
 import DummyPractice from './DummyPractice.vue'
+import OrbitBook from './OrbitBook.vue'
+const orbitOpen=ref(false)
 import { calculateEquipmentScore, formatEquipmentScore } from '../plugins/buildSystem'
 import { qualityTierLabel, qualityTierClass } from '../utils/affixQuality'
 import { getPillsByZone, pillRecipes } from '../plugins/pills'
@@ -1246,6 +1262,17 @@ const {
   displayLogs,
   clearIdleLogs
 } = useIdleSystem()
+
+// 从页面底部的挂机按钮进入战斗时，仅首场把战场带回视口。
+const idleStage = ref(null)
+let focusedIdle = false
+watch([isIdling, idleStage], ([active, stage]) => {
+  if (!active) focusedIdle = false
+  const field=stage?.stageRoot
+  if (!active || focusedIdle || !field?.classList.contains('battle-stage')) return
+  focusedIdle = true
+  field.scrollIntoView({ block: 'start', behavior: 'instant' })
+}, { flush: 'post' })
 
 // ===== 挂机结算日志弹窗（挂机结束后回看完整日志） =====
 const showSummaryLog = ref(false)
@@ -1589,6 +1616,12 @@ const filters = [
   { key: 'high', label: '上境' }
 ]
 const activeFilter = ref('all')
+const mapMode = ref(true)
+const mapPoints = [[14,80],[42,86],[79,77],[60,55],[23,52],[15,18],[49,23],[85,16]]
+function pointStyle(zone) {
+  const [x,y] = mapPoints[zones.indexOf(zone)] || [50,50]
+  return {left:`${x}%`,top:`${y}%`, '--region':zone.difficultyColor}
+}
 const filteredZones = computed(() => {
   if (activeFilter.value === 'low') return zones.filter(z => z.difficulty <= 2)
   if (activeFilter.value === 'mid') return zones.filter(z => z.difficulty >= 3 && z.difficulty <= 5)
@@ -1915,6 +1948,7 @@ onUnmounted(() => {
 
 /* 筛选 */
 .filter-bar {
+  flex-wrap:wrap;
   display: flex;
   gap: 8px;
   padding: 0 4px;
@@ -1935,6 +1969,15 @@ onUnmounted(() => {
 }
 
 /* 区域网格 */
+.view-toggle { margin-left:auto; background:#0b1d2ac9; color:#ffe2a3; padding:9px 12px; border:1px solid #ffdc9577; white-space:nowrap; border-radius:5px; cursor:pointer; }
+.realm-map { position:relative; height:clamp(380px,53vh,580px); flex:none; border-radius:8px; border:1px solid var(--dao-edge); background:linear-gradient(#05172852,#06142480),url('/jade-valley.webp') center/cover; box-shadow:inset 0 0 50px #001323ba; }
+.realm-map svg { position:absolute; inset:0; width:100%; height:100%; }
+.realm-point { display:grid; justify-items:center; gap:3px; position:absolute; transform:translate(-50%,-50%); background:none; padding:0; border:none; cursor:pointer; }
+.realm-point img { width:clamp(44px,5vw,72px); aspect-ratio:1; object-fit:cover; border:2px solid var(--region); border-radius:50%; box-shadow:0 0 0 3px #131c2e,0 0 0 4px #f5cd83b8; }
+.realm-point span { color:#fff4d9; background:#021320e8; font:14px var(--ui-font-serif); padding:4px 10px; white-space:nowrap; border-block:1px solid #d2ab6399; }
+.realm-point:is(:hover,[aria-pressed=true]) img { box-shadow:0 0 0 4px #fff4c5,0 0 26px 8px #fbc563; }
+.realm-point[aria-pressed=true] span { background:#efd196; color:#241402; }
+@media(max-width:480px) { .realm-point span { font-size:12px; padding:4px; } }
 .zones-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
@@ -1957,7 +2000,8 @@ onUnmounted(() => {
   box-shadow: 0 0 12px rgba(218, 165, 32, 0.3);
 }
 .zone-banner {
-  height: 60px;
+  height: clamp(90px, 11vw, 160px);
+  overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1966,16 +2010,21 @@ onUnmounted(() => {
   background: rgba(0, 0, 0, 0.3);
 }
 .zone-icon-area {
+  width:100%; height:100%;
   font-size: 28px;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 .zone-icon-img {
-  width: 48px;
-  height: 48px;
+  width: 100%;
+  height: 100%;
   object-fit: cover;
-  border-radius: 4px;
+  mask-image:linear-gradient(black 60%, #0006);
+}
+@media (prefers-reduced-motion:no-preference) and (hover:hover) {
+  .zone-icon-img { transition:transform .5s ease; }
+  .zone-card:hover .zone-icon-img { transform:scale(1.07); }
 }
 .detail-zone-icon {
   width: 28px;
@@ -5379,8 +5428,9 @@ html.fx-medium .dash-equipment-item.is-mythic {
   flex-direction: column;
 }
 
-.zone-detail.is-idling .battle-stage {
+.zone-detail.is-idling :deep(.battle-stage) {
   order: 0;
+  scroll-margin-top: 28px;
 }
 
 .zone-detail.is-idling .battle-pills {

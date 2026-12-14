@@ -3,7 +3,7 @@
     <div class="main-card glass-card">
       <div class="card-header">
         <div class="header-icon">
-          <FireOutlined />
+          <DaoIcon name="alchemy" />
         </div>
         <div class="header-info">
           <h2 class="card-title gold-gradient-text">八卦炉</h2>
@@ -18,7 +18,7 @@
           :class="{ active: activeTab === 'pill' }"
           @click="activeTab = 'pill'"
         >
-          <span class="tab-icon">⚗️</span>
+          <DaoIcon class="tab-icon" name="alchemy" />
           <span class="tab-label">丹药炼制</span>
         </div>
         <div
@@ -26,7 +26,7 @@
           :class="{ active: activeTab === 'forge' }"
           @click="activeTab = 'forge'"
         >
-          <span class="tab-icon">🔨</span>
+          <DaoIcon class="tab-icon" name="forge" />
           <span class="tab-label">装备锻打</span>
         </div>
         <div
@@ -34,7 +34,7 @@
           :class="{ active: activeTab === 'rebirth' }"
           @click="activeTab = 'rebirth'"
         >
-          <span class="tab-icon">♻️</span>
+          <DaoIcon class="tab-icon" name="rebirth" />
           <span class="tab-label">回炉转生</span>
         </div>
         <div
@@ -42,7 +42,7 @@
           :class="{ active: activeTab === 'shop' }"
           @click="switchToShop"
         >
-          <span class="tab-icon">🏪</span>
+          <DaoIcon class="tab-icon" name="shop" />
           <span class="tab-label">灵石阁</span>
         </div>
       </div>
@@ -50,9 +50,13 @@
       <div class="card-body">
         <!-- ==================== 丹药炼制 ==================== -->
         <template v-if="activeTab === 'pill'">
-          <div class="tips-box">
-            <InfoCircleOutlined />
-            <span>选择丹方，收集材料，炼制各种神奇丹药。</span>
+          <div class="furnace-scene">
+            <img src="../assets/furnace.svg" alt="" />
+            <div>
+              <strong>{{ selectedRecipe?.name || '灵火温炉' }}</strong>
+              <p v-if="selectedRecipe">成功率 {{ (pillGrades[selectedRecipe.grade].successRate * 100).toFixed(1) }}% · 可炼制 {{ maxCraftCountFor(selectedRecipe) }} 次</p>
+              <p v-else>选择丹方，查看材料与炼制效果。</p>
+            </div>
           </div>
           <template v-if="unlockedRecipes.length > 0">
             <div class="section">
@@ -95,6 +99,7 @@
                     class="craft-inline-detail"
                     @click.stop
                   >
+                    <div v-if="lastCraft?.id === recipe.id" :key="lastCraft.round" class="pill-made" role="status">凝丹成功 · {{ recipe.name }} × {{ lastCraft.count }}</div>
                     <!-- 材料需求 -->
                     <div class="inline-section">
                       <h5 class="inline-section-title">材料需求</h5>
@@ -1302,6 +1307,7 @@
 </template>
 
 <script setup>
+  import DaoIcon from '../components/DaoIcon.vue'
 // 显式组件名，供 App.vue 的 keep-alive include 精确匹配
 defineOptions({ name: 'Alchemy' })
   import { ref, computed } from 'vue'
@@ -1976,11 +1982,15 @@ defineOptions({ name: 'Alchemy' })
     if (!recipe) return
     craftPillFor(recipe, `.recipe-card.selected .craft-inline-row .btn-small`)
   }
+  const lastCraft = ref(null)
+  let craftRound = 0
   const craftPillFor = (recipe, btnSelector) => {
+    lastCraft.value = null
     const count = Math.min(Math.max(1, craftCount.value || 1), maxCraftCountFor(recipe))
     const result = playerStore.craftPill(recipe.id, count)
     if (result.success) {
       const successCount = result.successCount || 1
+      lastCraft.value = { id:recipe.id, count:successCount, round:++craftRound }
       // 弹出小窗口提示结果，不再写入页底日志
       window.$message?.success(`炼制成功！获得 ${recipe.name}${successCount > 1 ? ` ×${successCount}` : ''}`, { duration: 2000 })
       const btn = document.querySelector(btnSelector)

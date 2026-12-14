@@ -4,7 +4,7 @@
 
 <script setup>
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { drawHeroIdle, drawHeroSprite } from '../plugins/heroMotion.js'
+import { drawHeroSprite } from '../plugins/heroMotion.js'
 import { swordFrameAt, swordProgress } from '../plugins/swordMotion.js'
 
 const props = defineProps({
@@ -19,8 +19,7 @@ const emit = defineEmits(['ready'])
 const canvas = ref(null)
 const ready = ref(false)
 const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
-const idleFrameMs = 1000 / 30
-let context, resize, intersection, animation, lastImage, lastIndex, lastPaint = 0, retry
+let context, resize, intersection, animation, lastImage, lastIndex, retry
 let visible = false
 let idleAtlas, actionAtlas
 let idleElapsed = 0
@@ -55,28 +54,12 @@ function draw(time) {
   lastTime = time
   const atlas = props.action ? actionAtlas : idleAtlas
   const profile = props.idleProfile
-  const sheet = !props.action && profile?.mode === 'sheet'
   const index = props.action ? swordFrameAt(swordProgress(props.action, time))
-    : sheet ? Math.floor((idleElapsed + props.phaseOffset * 1000) / (profile.frameMs || 180)) % (profile.frames || 24)
-    : Math.floor((idleElapsed + props.phaseOffset * 1000) / idleFrameMs)
-  const seconds = (idleElapsed + props.phaseOffset * 1000) / 1000
-  // 序列帧待机叠加四层动作：整体风摆（以脚底为轴）、左右剪切、呼吸缩放，
-  // 以及按身高分配权重的条带风场（发根钉住、长发与衣摆依次加大）。
-  // 风动需要逐帧重绘，限到 30fps 控制开销。
-  const pose = sheet && !profile.baked ? {
-    rotate: 0.012 * Math.sin(seconds * 2 * Math.PI / 5.4),
-    shear: 0.008 * Math.sin(seconds * 2 * Math.PI / 6.8 + 1.1),
-    scale: 1 + 0.010 * Math.sin(seconds * 2 * Math.PI / 4.2),
-    wind: { time: seconds, amp: 0.030, slices: 18 }
-  } : null
-  const windFrame = !!pose && time - lastPaint >= 31
-  if (windFrame || atlas !== lastImage || index !== lastIndex) {
-    if (props.action) drawHeroSprite(context, atlas, index, 6, 3, props.bottom)
-    else if (sheet) drawHeroSprite(context, atlas, index, profile.columns || 6, profile.rows || 4, props.bottom, pose)
-    else drawHeroIdle(context, atlas, profile.layers, idleElapsed / 1000, props.bottom)
+    : Math.floor((idleElapsed + props.phaseOffset * 1000) / profile.frameMs) % profile.frames
+  if (atlas !== lastImage || index !== lastIndex) {
+    drawHeroSprite(context, atlas, index, props.action ? 6 : profile.columns, props.action ? 3 : profile.rows, props.bottom)
     lastImage = atlas
     lastIndex = index
-    lastPaint = time
     setReady(true)
   }
   animation = requestAnimationFrame(draw)
@@ -93,7 +76,7 @@ function reconcile() {
     setReady(false)
     // 图集往往比弹窗入场动画更早就绪，此刻几何可见性还是 0 尺寸，
     // 之后没有事件再叫醒本组件，画布就永久停住。这里定时重试直到真正画上。
-    if (!ready.value && !props.paused && (idleAtlas || actionAtlas)) retryLater()
+    if (!props.paused && !document.hidden && !reduced.matches && (props.action ? actionAtlas : idleAtlas)) retryLater()
   }
 }
 
@@ -108,7 +91,7 @@ function retryLater() {
 function measure() {
   const node = canvas.value
   const dpr = Math.min(window.devicePixelRatio || 1, 1.5)
-  const { width, height } = node.getBoundingClientRect()
+  const { clientWidth: width, clientHeight: height } = node
   const pixelWidth = Math.max(1, Math.round(width * dpr))
   const pixelHeight = Math.max(1, Math.round(height * dpr))
   if (node.width === pixelWidth && node.height === pixelHeight) return

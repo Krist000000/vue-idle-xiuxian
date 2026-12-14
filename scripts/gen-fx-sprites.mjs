@@ -1148,6 +1148,52 @@ const FX = {
     },
   },
 
+  /* 轻突进：点寒／截锋的短促蹬地，拖尾短、无尘压 */
+  dashStep: {
+    colors: ['#E8FBFF', '#FFFFFF'], frames: 10, fps: 48, bloom: 0.4, exposure: 1.05,
+    draw(L, t, S, P) {
+      const r = mulberry32(607)
+      const fade = 1 - seg(t, 0.4, 1)
+      for (let i = 0; i < 9; i++) {
+        const y = S * (0.3 + 0.4 * r()), len = (0.14 + 0.26 * r()) * S, d0 = r() * 0.18, lf = 0.2 + 0.16 * r(), w = (0.005 + 0.009 * r()) * S
+        const lt = (t - d0) / lf
+        if (lt <= 0 || lt >= 1) continue
+        const x = lerp(-0.08 * S, 0.95 * S, lt)
+        L.line(x - len * 0.4, y, x + len * 0.6, y, w, w * 0.2, P.core, 1.3 * (1 - lt) * fade)
+      }
+      const p = easeOut(seg(t, 0, 0.45))
+      if (p > 0 && p < 1) L.ring(S * 0.18, S * 0.86, (0.05 + p * 0.14) * S, (0.02 - p * 0.012) * S, P.mid, (1 - p) * 1.1)
+      burst(L, t, { n: 10, seed: 611, cx: S * 0.22, cy: S * 0.84, speed: 0.22 * S, dir: Math.PI, spread: 1.1, gravity: -0.03 * S, life: 0.4, delay: 0.15, size: 1.4, col: P.mid, I: 1.0, start: 0.02 })
+    },
+  },
+
+  /* 重突进：回锋／万痕归鞘／无垠一剑的压低冲锋，地面冲浪 + 尘压 */
+  dashSurge: {
+    colors: ['#A9DCFF', '#FFE9B0'], frames: 16, fps: 38, bloom: 0.55, exposure: 1.15,
+    draw(L, t, S, P) {
+      const r = mulberry32(613)
+      const fade = 1 - seg(t, 0.55, 1)
+      const p0 = easeOut(seg(t, 0, 0.5))
+      if (p0 > 0) L.line(0, S * 0.62, S * (0.3 + 0.62 * p0), S * 0.58, 0.34 * S, 0.1 * S, P.mid, 0.4 * fade)
+      for (let i = 0; i < 22; i++) {
+        const y = S * (0.36 + 0.5 * r()), len = (0.3 + 0.55 * r()) * S, d0 = r() * 0.3, lf = 0.28 + 0.3 * r(), w = (0.008 + 0.02 * r()) * S
+        const lt = (t - d0) / lf
+        if (lt <= 0 || lt >= 1) continue
+        const x = lerp(-0.12 * S, S * 1.02, lt)
+        L.line(x - len * 0.45, y, x + len * 0.55, y, w, w * 0.22, i % 4 ? P.mid : P.core, 1.45 * (1 - lt) * fade)
+      }
+      for (let i = 0; i < 2; i++) {
+        const d = i * 0.16, p = easeOut(seg(t, d, d + 0.55))
+        if (p <= 0) continue
+        const f = 1 - seg(t, d + 0.4, d + 0.95)
+        const ccx = S * (0.05 + p * 0.55), ccy = S * 0.96, R = (0.34 + i * 0.12) * S
+        L.arcBand(ccx, ccy, R, -2.7, -1.25, 0.09 * S, P.hot, 1.3 * f)
+        L.arcBand(ccx, ccy, R, -2.7, -1.25, 0.03 * S, P.core, 1.7 * f)
+      }
+      burst(L, t, { n: 26, seed: 617, cx: S * 0.34, cy: S * 0.86, speed: 0.5 * S, dir: Math.PI, spread: 1.3, gravity: -0.05 * S, life: 0.55, delay: 0.22, size: 2.0, col: P.hot, I: 1.3, start: 0.04 })
+    },
+  },
+
   /* 天隙斩：竖直巨刃劈落 + 落地裂痕 */
   skyRend: {
     colors: ['#9BE7FF', '#FFF2C0'], frames: 24, fps: 40, bloom: 0.65, exposure: 1.2,
@@ -1289,6 +1335,553 @@ const FX = {
     },
   },
 
+  /* 截锋出手：快短双连斩 —— 两道窄弧先后掠过，收尖快 */
+  slashQuick: {
+    colors: ['#7FD8FF', '#FFFFFF'], frames: 16, fps: 48, bloom: 0.55, exposure: 1.15,
+    draw(L, t, S, P) {
+      const hitX = S * 0.7, hitY = S * 0.46
+      const tap = (d, rot, R, wMax) => {
+        const p = easeOut(seg(t, d, d + 0.3))
+        if (p <= 0) return
+        const fade = 1 - seg(t, d + 0.24, d + 0.62)
+        const A0 = -2.7, A1 = -0.5
+        const head = lerp(A0, A1, p), tail = lerp(A0, A1, Math.max(0, p - 0.5))
+        if (head - tail < 0.03) return
+        const ccx = S * 0.5, ccy = S * 0.5 + 0.9 * S
+        L.arcBand(ccx, ccy, R, tail, head, wMax, P.mid, 1.2 * fade, rot)
+        L.arcBand(ccx, ccy, R, tail, head, wMax * 0.4, P.core, 2.2 * fade, rot)
+      }
+      tap(0.02, -0.35, 0.82 * S, 0.1 * S)
+      tap(0.16, 0.3, 0.74 * S, 0.08 * S)
+      const im = seg(t, 0.2, 0.3) * (1 - seg(t, 0.34, 0.8))
+      if (im > 0) {
+        L.splat(hitX, hitY, 0.1 * S, P.core, 2.0 * im)
+        for (let i = 0; i < 4; i++) {
+          const a = (i * Math.PI) / 4 + 0.4, len = (i % 2 ? 0.12 : 0.2) * S * im
+          L.line(hitX, hitY, hitX + Math.cos(a) * len, hitY + Math.sin(a) * len, 0.028 * S * im, 0.003 * S, P.core, 2.0 * im)
+        }
+      }
+      burst(L, t, { n: 22, seed: 1101, cx: hitX, cy: hitY, speed: 0.36 * S, life: 0.4, delay: 0.2, size: 1.8, col: P.hot, I: 1.4, start: 0.16 })
+    },
+  },
+
+  /* 穿霜出手：贯穿冰枪 + 竖直破盾环 + 前冲冰屑 */
+  pierceFrost: {
+    colors: ['#8FE3FF', '#FFFFFF'], frames: 20, fps: 44, bloom: 0.6, exposure: 1.18,
+    draw(L, t, S, P) {
+      const y = S * 0.5, x0 = S * 0.06, tip = S * 0.9
+      const p = easeOut(seg(t, 0.02, 0.3))
+      const fade = 1 - seg(t, 0.36, 0.92)
+      if (p > 0 && fade > 0) {
+        const head = lerp(x0, tip, p), tailX = lerp(x0, tip, Math.max(0, p - 0.8))
+        L.line(tailX, y, head, y, 0.05 * S, 0.004 * S, P.mid, 1.5 * fade)
+        L.line(tailX, y, head, y, 0.02 * S, 0.002 * S, P.core, 2.3 * fade)
+        L.splat(head, y, 0.1 * S, P.hot, 1.9 * fade * (1 - seg(t, 0.28, 0.5)))
+      }
+      // 竖直破盾环（比 thrust 更强调"破"）
+      const rp = easeOut(seg(t, 0.18, 0.8))
+      if (rp > 0 && rp < 1) {
+        const hx = S * 0.74
+        L.ellipse(hx, y, (0.04 + rp * 0.1) * S, (0.1 + rp * 0.32) * S, (0.05 - rp * 0.035) * S, P.core, (1 - rp) * 2.0)
+        L.ellipse(hx, y, (0.06 + rp * 0.14) * S, (0.14 + rp * 0.4) * S, (0.04 - rp * 0.03) * S, P.hot, (1 - rp) * 1.5)
+      }
+      const r = mulberry32(1103)
+      for (let i = 0; i < 12; i++) {
+        const a = (r() - 0.5) * 1.2, v = (0.24 + 0.3 * r()) * S, d0 = 0.16 + r() * 0.12, lf = 0.35 + 0.3 * r()
+        const sz = (0.02 + 0.03 * r()) * S, rot0 = r() * TAU
+        const lt = (t - d0) / lf
+        if (lt <= 0 || lt >= 1) continue
+        const e = 1 - Math.pow(1 - lt, 3)
+        const x = S * 0.74 + Math.cos(a) * v * e, yy = y + Math.sin(a) * v * e
+        L.poly([[x + Math.cos(rot0) * sz, yy + Math.sin(rot0) * sz], [x - Math.cos(rot0) * sz, yy - Math.sin(rot0) * sz], [x + Math.cos(rot0 + 1.6) * sz * 0.5, yy + Math.sin(rot0 + 1.6) * sz * 0.5]], P.hot, (1 - lt) * 1.6, 1.2)
+      }
+      burst(L, t, { n: 26, seed: 1105, cx: S * 0.74, cy: y, speed: 0.46 * S, dir: 0, spread: 0.8, life: 0.45, delay: 0.2, size: 2, col: P.core, I: 1.5, start: 0.16 })
+    },
+  },
+
+  /* 折雪出手：回身反手斩 —— 弧向相反（右→左）+ 拖尾冰晶 */
+  slashBack: {
+    colors: ['#9BE7FF', '#FFFFFF'], frames: 20, fps: 44, bloom: 0.6, exposure: 1.18,
+    draw(L, t, S, P) {
+      const hitX = S * 0.3, hitY = S * 0.46
+      const p = easeOut(seg(t, 0.02, 0.46))
+      const fade = 1 - seg(t, 0.42, 0.94)
+      if (p > 0 && fade > 0) {
+        // 反手：从右上往左下掠，rot 取正使弧开口朝左
+        const ccx = S * 0.5, ccy = S * 0.5 + 0.95 * S, R = 0.9 * S, rot = 0.5
+        const A0 = -2.95, A1 = -0.2
+        const head = lerp(A1, A0, p), tail = lerp(A1, A0, Math.max(0, p - 0.6))
+        if (tail - head > 0.03) {
+          L.arcBand(ccx, ccy, R, head, tail, 0.15 * S, P.mid, 1.2 * fade, rot)
+          L.arcBand(ccx, ccy, R, head, tail, 0.09 * S, P.hot, 1.8 * fade, rot)
+          L.arcBand(ccx, ccy, R, head, tail, 0.05 * S, P.core, 2.5 * fade, rot)
+        }
+      }
+      const im = seg(t, 0.18, 0.28) * (1 - seg(t, 0.32, 0.85))
+      if (im > 0) {
+        L.splat(hitX, hitY, 0.13 * S, P.core, 2.0 * im)
+        const rp = easeOut(seg(t, 0.18, 0.78))
+        if (rp > 0 && rp < 1) L.ring(hitX, hitY, (0.05 + rp * 0.3) * S, (0.05 - rp * 0.04) * S, P.hot, (1 - rp) * 1.6)
+      }
+      // 回身拖尾冰晶（向左抛）
+      burst(L, t, { n: 26, seed: 1107, cx: hitX, cy: hitY, speed: 0.4 * S, dir: Math.PI, spread: 1.4, life: 0.55, delay: 0.24, size: 2.2, col: P.hot, I: 1.5, start: 0.14, gravity: 0.1 * S })
+    },
+  },
+
+  /* 横霜出手：宽幅横扫 —— 扁平大月牙横贯 + 地面霜线 */
+  sweepWide: {
+    colors: ['#8FE3FF', '#FFFFFF'], frames: 22, fps: 42, bloom: 0.6, exposure: 1.18,
+    draw(L, t, S, P) {
+      const cy = S * 0.46
+      const p = easeOut(seg(t, 0.02, 0.5))
+      const fade = 1 - seg(t, 0.46, 0.95)
+      if (p > 0 && fade > 0) {
+        const ccx = S * 0.5, ccy = cy + 1.3 * S, R = 1.32 * S, rot = -0.12
+        const A0 = -2.5, A1 = -0.65
+        const head = lerp(A0, A1, p), tail = lerp(A0, A1, Math.max(0, p - 0.7))
+        if (head - tail > 0.03) {
+          L.arcBand(ccx, ccy, R, tail, head, 0.13 * S, P.mid, 1.2 * fade, rot)
+          L.arcBand(ccx, ccy, R, tail, head, 0.08 * S, P.hot, 1.8 * fade, rot)
+          L.arcBand(ccx, ccy, R, tail, head, 0.04 * S, P.core, 2.5 * fade, rot)
+        }
+      }
+      // 地面霜线横贯
+      const gl = seg(t, 0.2, 0.4) * (1 - seg(t, 0.5, 0.95))
+      if (gl > 0) {
+        const len = 0.46 * S * gl
+        L.line(S * 0.5 - len, S * 0.72, S * 0.5 + len, S * 0.72, 0.02 * S, 0.05 * S, P.hot, 1.4 * gl)
+        L.line(S * 0.5 - len, S * 0.72, S * 0.5 + len, S * 0.72, 0.008 * S, 0.02 * S, P.core, 2.0 * gl)
+      }
+      burst(L, t, { n: 30, seed: 1109, cx: S * 0.6, cy, speed: 0.44 * S, dir: 0, spread: 1.6, life: 0.5, delay: 0.24, size: 2, col: P.hot, I: 1.4, start: 0.16 })
+    },
+  },
+
+  /* 无垠一剑出手：开天横浪 + 竖直光柱 + 放射光芒（大招） */
+  boundlessSword: {
+    colors: ['#BFEFFF', '#FFF2C0'], frames: 26, fps: 40, bloom: 0.7, exposure: 1.25,
+    draw(L, t, S, P) {
+      const cx = S * 0.5, cy = S * 0.46
+      // 竖直光柱自天而降
+      const drop = easeIn(seg(t, 0, 0.2))
+      const fade = 1 - seg(t, 0.4, 0.95)
+      if (drop > 0 && fade > 0) {
+        const head = lerp(-0.05 * S, cy, drop)
+        L.line(cx, -0.05 * S, cx, head, 0.14 * S, 0.04 * S, P.mid, 1.4 * fade)
+        L.line(cx, -0.05 * S, cx, head, 0.06 * S, 0.015 * S, P.core, 2.2 * fade)
+      }
+      // 开天横浪：超宽月牙向两侧推开
+      const p = easeOut(seg(t, 0.16, 0.6))
+      if (p > 0 && fade > 0) {
+        const R = 1.5 * S, ccy = cy + 1.42 * S
+        const half = 0.5 * p
+        L.arcBand(cx, ccy, R, -Math.PI / 2 - half, -Math.PI / 2 + half, 0.16 * S, P.mid, 1.3 * fade)
+        L.arcBand(cx, ccy, R, -Math.PI / 2 - half, -Math.PI / 2 + half, 0.09 * S, P.hot, 1.9 * fade)
+        L.arcBand(cx, ccy, R, -Math.PI / 2 - half, -Math.PI / 2 + half, 0.045 * S, P.core, 2.6 * fade)
+      }
+      // 放射光芒
+      const ray = Math.sin(clamp01(seg(t, 0.18, 0.8)) * Math.PI)
+      if (ray > 0) {
+        for (let i = 0; i < 10; i++) {
+          const a = (i * TAU) / 10 + 0.2, len = (i % 2 ? 0.3 : 0.5) * S * ray
+          L.line(cx, cy, cx + Math.cos(a) * len, cy + Math.sin(a) * len, 0.05 * S * ray, 0.004 * S, i % 2 ? P.hot : P.core, 1.7 * fade)
+        }
+      }
+      L.splat(cx, cy, 0.24 * S, P.core, Math.pow(1 - seg(t, 0.14, 0.4), 2) * 2.4)
+      burst(L, t, { n: 44, seed: 1111, cx, cy, speed: 0.56 * S, life: 0.66, delay: 0.24, size: 2.4, col: P.hot, I: 1.6, start: 0.16 })
+      burst(L, t, { n: 26, seed: 1113, cx, cy, speed: 0.3 * S, gravity: -0.1 * S, life: 0.8, delay: 0.34, size: 1.6, col: P.core, I: 1.3, start: 0.24 })
+    },
+  },
+
+  /* 截锋命中：双重剑痕叠刻 */
+  markDouble: {
+    colors: ['#8FE3FF', '#FFFFFF'], frames: 12, fps: 32, bloom: 0.55, exposure: 1.15,
+    draw(L, t, S, P) {
+      const cx = S / 2, cy = S / 2
+      const open = easeOut(seg(t, 0, 0.25)), fade = 1 - seg(t, 0.55, 1)
+      const k = open * fade
+      if (k <= 0) return
+      for (const off of [-0.12, 0.12]) {
+        const oy = cy + off * S
+        for (const [dx, dy] of [[-0.5, 0.3], [0.45, -0.26]]) {
+          const len = 0.32 * S * open
+          L.line(cx - dx * len, oy - dy * len * 0.6, cx, oy, 0.004 * S, 0.04 * S, P.mid, 1.5 * fade)
+          L.line(cx, oy, cx + dx * len, oy + dy * len * 0.6, 0.04 * S, 0.004 * S, P.mid, 1.5 * fade)
+          L.line(cx - dx * len, oy - dy * len * 0.6, cx, oy, 0.002 * S, 0.016 * S, P.core, 2.2 * fade)
+          L.line(cx, oy, cx + dx * len, oy + dy * len * 0.6, 0.016 * S, 0.002 * S, P.core, 2.2 * fade)
+        }
+      }
+      L.splat(cx, cy, 0.09 * S, P.core, 1.5 * k)
+    },
+  },
+
+  /* 穿霜命中：破盾 —— 六边盾廓碎裂 + 碎片 */
+  shieldBreak: {
+    colors: ['#9BE7FF', '#FFFFFF'], frames: 16, fps: 40, bloom: 0.6, exposure: 1.2,
+    draw(L, t, S, P) {
+      const cx = S / 2, cy = S / 2
+      const R = 0.3 * S
+      const crack = seg(t, 0, 0.3), fade = 1 - seg(t, 0.5, 1)
+      // 六边盾廓
+      if (fade > 0) {
+        for (let i = 0; i < 6; i++) {
+          const a1 = (i * TAU) / 6 - Math.PI / 2, a2 = ((i + 1) * TAU) / 6 - Math.PI / 2
+          const gap = crack * 0.12
+          L.line(cx + Math.cos(a1) * R * (1 + gap), cy + Math.sin(a1) * R * (1 + gap), cx + Math.cos(a2) * R * (1 + gap), cy + Math.sin(a2) * R * (1 + gap), 0.03 * S, 0.03 * S, P.mid, 1.5 * fade)
+        }
+      }
+      L.splat(cx, cy, 0.14 * S, P.core, Math.pow(1 - seg(t, 0, 0.24), 2) * 2.0)
+      const r = mulberry32(1115)
+      for (let i = 0; i < 12; i++) {
+        const a = (i * TAU) / 12 + r() * 0.3, v = (0.24 + 0.3 * r()) * S, d0 = 0.1 + r() * 0.12, lf = 0.4 + 0.3 * r()
+        const sz = (0.025 + 0.035 * r()) * S, rot0 = r() * TAU
+        const lt = (t - d0) / lf
+        if (lt <= 0 || lt >= 1) continue
+        const e = 1 - Math.pow(1 - lt, 3)
+        const x = cx + Math.cos(a) * (R + v * e), y = cy + Math.sin(a) * (R + v * e)
+        L.poly([[x + Math.cos(rot0) * sz, y + Math.sin(rot0) * sz], [x - Math.cos(rot0) * sz * 0.7, y - Math.sin(rot0) * sz * 0.7], [x + Math.cos(rot0 + 1.8) * sz * 0.5, y + Math.sin(rot0 + 1.8) * sz * 0.5]], i % 2 ? P.hot : P.core, (1 - lt) * 1.7, 1.2)
+      }
+    },
+  },
+
+  /* 折雪命中：雪爆 —— 六向雪晶柔爆 + 冷雾 */
+  snowBurst: {
+    colors: ['#CFF6FF', '#FFFFFF'], frames: 16, fps: 38, bloom: 0.6, exposure: 1.18,
+    draw(L, t, S, P) {
+      const cx = S / 2, cy = S / 2
+      L.splat(cx, cy, 0.16 * S, P.core, Math.pow(1 - seg(t, 0, 0.2), 2) * 1.8)
+      const grow = easeOut(seg(t, 0.02, 0.5)), fade = 1 - seg(t, 0.55, 1)
+      for (let i = 0; i < 6; i++) {
+        const a = (i * TAU) / 6 + 0.4, len = 0.36 * S * grow
+        L.line(cx, cy, cx + Math.cos(a) * len, cy + Math.sin(a) * len, 0.03 * S, 0.005 * S, P.mid, 1.4 * fade)
+        L.line(cx, cy, cx + Math.cos(a) * len, cy + Math.sin(a) * len, 0.012 * S, 0.002 * S, P.core, 2.0 * fade)
+        for (const k of [0.5, 0.8]) {
+          const bx = cx + Math.cos(a) * len * k, by = cy + Math.sin(a) * len * k
+          for (const s of [-1, 1]) {
+            const ba = a + s * 0.8
+            L.line(bx, by, bx + Math.cos(ba) * len * 0.24, by + Math.sin(ba) * len * 0.24, 0.016 * S, 0.003 * S, P.hot, 1.3 * fade)
+          }
+        }
+      }
+      L.splat(cx, cy, 0.34 * S, P.mid, 0.16 * Math.sin(clamp01(t) * Math.PI))
+      burst(L, t, { n: 26, seed: 1117, cx, cy, speed: 0.34 * S, life: 0.6, delay: 0.2, size: 1.8, col: P.core, I: 1.3, start: 0.06 })
+    },
+  },
+
+  /* 横霜命中：横向霜爆 —— 扁长冲击 + 两侧霜屑 */
+  sweepBurst: {
+    colors: ['#8FE3FF', '#FFFFFF'], frames: 14, fps: 40, bloom: 0.6, exposure: 1.18,
+    draw(L, t, S, P) {
+      const cx = S / 2, cy = S / 2
+      L.splat(cx, cy, 0.14 * S, P.core, Math.pow(1 - seg(t, 0, 0.22), 2) * 1.9)
+      const rp = easeOut(seg(t, 0.02, 0.7))
+      if (rp > 0 && rp < 1) L.ellipse(cx, cy, (0.1 + rp * 0.42) * S, (0.05 + rp * 0.16) * S, (0.05 - rp * 0.035) * S, P.hot, (1 - rp) * 1.8)
+      const gl = seg(t, 0.1, 0.34) * (1 - seg(t, 0.44, 0.9))
+      if (gl > 0) {
+        const len = 0.44 * S * gl
+        L.line(cx - len, cy, cx + len, cy, 0.016 * S, 0.04 * S, P.core, 2.0 * gl)
+      }
+      burst(L, t, { n: 24, seed: 1119, cx, cy, speed: 0.42 * S, dir: 0, spread: 0.7, life: 0.45, delay: 0.18, size: 2, col: P.hot, I: 1.5, start: 0.08 })
+      burst(L, t, { n: 24, seed: 1121, cx, cy, speed: 0.42 * S, dir: Math.PI, spread: 0.7, life: 0.45, delay: 0.18, size: 2, col: P.hot, I: 1.5, start: 0.08 })
+    },
+  },
+
+  /* 无垠一剑命中：开天爆裂 —— 超大白金放射 + 双环 + 余柱 */
+  boundlessBurst: {
+    colors: ['#FFF2C0', '#FFFFFF'], frames: 22, fps: 40, bloom: 0.8, exposure: 1.3, energy: 0.8,
+    draw(L, t, S, P) {
+      const cx = S / 2, cy = S / 2
+      const flash = Math.pow(1 - seg(t, 0, 0.2), 2)
+      L.splat(cx, cy, 0.4 * S, P.core, flash * 2.6)
+      L.splat(cx, cy, 0.22 * S, P.hot, flash * 1.8)
+      const star = 1 - seg(t, 0, 0.46)
+      if (star > 0) {
+        for (let i = 0; i < 12; i++) {
+          const a = (i * TAU) / 12, len = (i % 2 ? 0.34 : 0.56) * S * star
+          L.line(cx, cy, cx + Math.cos(a) * len, cy + Math.sin(a) * len, 0.06 * S * star, 0.004 * S, i % 2 ? P.mid : P.core, 2.0 * star)
+        }
+      }
+      for (let i = 0; i < 3; i++) {
+        const p = easeOut(seg(t, 0.02 + i * 0.08, 0.66 + i * 0.08))
+        if (p <= 0 || p >= 1) continue
+        L.ring(cx, cy, (0.08 + p * 0.46) * S, (0.08 - p * 0.06) * S, i % 2 ? P.hot : P.core, Math.pow(1 - p, 1.2) * 2.3)
+      }
+      // 余柱冲天
+      const pil = seg(t, 0.2, 0.5) * (1 - seg(t, 0.6, 1))
+      if (pil > 0) L.line(cx, cy, cx, cy - 0.5 * S * pil, 0.06 * S * (1 - pil * 0.5), 0.01 * S, P.core, 1.8 * pil)
+      burst(L, t, { n: 40, seed: 1123, cx, cy, speed: 0.5 * S, life: 0.7, delay: 0.16, size: 2.6, col: P.hot, I: 1.6 })
+      burst(L, t, { n: 26, seed: 1125, cx, cy, speed: 0.24 * S, gravity: -0.12 * S, life: 0.84, delay: 0.3, size: 1.6, col: P.core, I: 1.3 })
+    },
+  },
+
+  /* 镇崖出手：架盾震地 —— 盾面金环 + 向下震波 + 地尘 */
+  quakeStomp: {
+    colors: ['#FFD86B', '#FFE3B0'], frames: 18, fps: 40, bloom: 0.6, exposure: 1.18,
+    draw(L, t, S, P) {
+      const cx = S * 0.5, ground = S * 0.72
+      // 盾面金环收束
+      const guard = seg(t, 0, 0.24) * (1 - seg(t, 0.3, 0.7))
+      if (guard > 0) {
+        L.ring(cx, S * 0.4, 0.24 * S, 0.05 * S, P.mid, 1.6 * guard)
+        L.ring(cx, S * 0.4, 0.24 * S, 0.02 * S, P.core, 2.2 * guard)
+        L.splat(cx, S * 0.4, 0.12 * S, P.core, 1.6 * guard)
+      }
+      // 向下震波柱
+      const drop = easeIn(seg(t, 0.16, 0.34))
+      const fade = 1 - seg(t, 0.4, 0.92)
+      if (drop > 0 && fade > 0) {
+        const head = lerp(S * 0.4, ground, drop)
+        L.line(cx, S * 0.4, cx, head, 0.1 * S, 0.04 * S, P.mid, 1.3 * fade)
+        L.line(cx, S * 0.4, cx, head, 0.04 * S, 0.015 * S, P.core, 2.0 * fade)
+      }
+      const im = seg(t, 0.3, 0.4) * (1 - seg(t, 0.46, 1))
+      if (im > 0) {
+        L.splat(cx, ground, 0.18 * S, P.core, 2.0 * im)
+        for (let i = 0; i < 2; i++) {
+          const rp = easeOut(seg(t, 0.32 + i * 0.08, 0.86 + i * 0.06))
+          if (rp > 0 && rp < 1) L.ellipse(cx, ground, (0.08 + rp * 0.4) * S, (0.03 + rp * 0.12) * S, (0.05 - rp * 0.035) * S, i ? P.hot : P.core, (1 - rp) * 1.8)
+        }
+      }
+      burst(L, t, { n: 26, seed: 1201, cx, cy: ground, speed: 0.4 * S, dir: -Math.PI / 2, spread: 2.4, gravity: 0.24 * S, life: 0.55, delay: 0.24, size: 2.2, col: P.hot, I: 1.4, start: 0.3 })
+    },
+  },
+
+  /* 断岭出手：崩山重砸 —— 斜向巨岩光刃劈落 + 三层裂地波 */
+  mountainBreak: {
+    colors: ['#FFB04D', '#FFE9B8'], frames: 24, fps: 38, bloom: 0.65, exposure: 1.22,
+    draw(L, t, S, P) {
+      const ground = S * 0.74
+      const drop = easeIn(seg(t, 0, 0.24))
+      const fade = 1 - seg(t, 0.42, 0.95)
+      if (drop > 0 && fade > 0) {
+        // 斜向劈落（区别于 heavySlam 的竖直）
+        const x0 = S * 0.3, y0 = -0.05 * S
+        const hx = lerp(x0, S * 0.56, drop), hy = lerp(y0, ground, drop)
+        L.line(x0, y0, hx, hy, 0.15 * S, 0.05 * S, P.mid, 1.3 * fade)
+        L.line(x0, y0, hx, hy, 0.07 * S, 0.02 * S, P.core, 2.1 * fade)
+      }
+      const im = seg(t, 0.22, 0.32) * (1 - seg(t, 0.44, 1))
+      if (im > 0) {
+        const cx = S * 0.56
+        L.splat(cx, ground, 0.22 * S, P.core, 2.3 * im)
+        for (let i = 0; i < 3; i++) {
+          const rp = easeOut(seg(t, 0.24 + i * 0.07, 0.9 + i * 0.05))
+          if (rp > 0 && rp < 1) L.ellipse(cx, ground, (0.06 + rp * 0.46) * S, (0.025 + rp * 0.16) * S, (0.07 - rp * 0.055) * S, i % 2 ? P.hot : P.core, (1 - rp) * 2.1)
+        }
+        const r = mulberry32(1203)
+        for (let i = 0; i < 10; i++) {
+          const a = Math.PI * (0.05 + (0.9 * i) / 9), len = (0.2 + 0.24 * r()) * S * im
+          L.line(cx, ground, cx + Math.cos(a) * len, ground + Math.sin(a) * len * 0.32, 0.035 * S, 0.003 * S, P.hot, 1.7 * im)
+        }
+      }
+      burst(L, t, { n: 34, seed: 1205, cx: S * 0.56, cy: ground, speed: 0.5 * S, dir: -Math.PI / 2, spread: 2.5, gravity: 0.3 * S, life: 0.62, delay: 0.26, size: 2.5, col: P.hot, I: 1.5, start: 0.22 })
+    },
+  },
+
+  /* 照影出手：镜影三连弧 —— 三重错位弧光叠出"影" */
+  arcEcho: {
+    colors: ['#A8DCFF', '#FFFFFF'], frames: 20, fps: 44, bloom: 0.6, exposure: 1.16,
+    draw(L, t, S, P) {
+      const layers = [
+        { d: 0.0, rot: -0.28, R: 0.88, w: 0.13, a: 1.0 },
+        { d: 0.06, rot: 0.0, R: 0.84, w: 0.1, a: 0.8 },
+        { d: 0.12, rot: 0.28, R: 0.8, w: 0.08, a: 0.62 },
+      ]
+      for (const ly of layers) {
+        const p = easeOut(seg(t, ly.d, ly.d + 0.38))
+        if (p <= 0) continue
+        const fade = (1 - seg(t, ly.d + 0.32, ly.d + 0.8)) * ly.a
+        if (fade <= 0) continue
+        const ccx = S * 0.5, ccy = S * 0.5 + 0.86 * S, R = ly.R * S
+        const A0 = -2.8, A1 = -0.45
+        const head = lerp(A0, A1, p), tail = lerp(A0, A1, Math.max(0, p - 0.55))
+        if (head - tail < 0.03) continue
+        L.arcBand(ccx, ccy, R, tail, head, ly.w * S, P.mid, 1.15 * fade, ly.rot)
+        L.arcBand(ccx, ccy, R, tail, head, ly.w * 0.42 * S, P.core, 2.0 * fade, ly.rot)
+      }
+      L.splat(S * 0.68, S * 0.46, 0.12 * S, P.core, seg(t, 0.2, 0.3) * (1 - seg(t, 0.34, 0.8)) * 1.8)
+      burst(L, t, { n: 24, seed: 1301, cx: S * 0.68, cy: S * 0.46, speed: 0.34 * S, life: 0.42, delay: 0.22, size: 1.8, col: P.hot, I: 1.3, start: 0.18 })
+    },
+  },
+
+  /* 照影命中：镜面三重烙印 —— 同心三痕逐层浮现 */
+  markEcho: {
+    colors: ['#A8DCFF', '#FFFFFF'], frames: 14, fps: 34, bloom: 0.58, exposure: 1.15,
+    draw(L, t, S, P) {
+      const cx = S / 2, cy = S / 2
+      for (let k = 0; k < 3; k++) {
+        const d = k * 0.07
+        const open = easeOut(seg(t, d, d + 0.22)), fade = 1 - seg(t, 0.5 + d, 1)
+        const a = open * fade
+        if (a <= 0) continue
+        const rot = -0.6 + k * 0.6
+        const len = (0.34 - k * 0.07) * S * open
+        const dx = Math.cos(rot) * len, dy = Math.sin(rot) * len
+        L.line(cx - dx, cy - dy, cx + dx, cy + dy, 0.03 * S, 0.002 * S, P.mid, 1.4 * fade)
+        L.line(cx - dx, cy - dy, cx + dx, cy + dy, 0.012 * S, 0.001 * S, P.core, 2.0 * fade)
+        L.splat(cx, cy, 0.05 * S, P.core, 1.2 * a)
+      }
+      const rp = easeOut(seg(t, 0.06, 0.66))
+      if (rp > 0 && rp < 1) L.ring(cx, cy, (0.06 + rp * 0.26) * S, (0.05 - rp * 0.04) * S, P.hot, (1 - rp) * 1.5)
+    },
+  },
+
+  /* 照影命中：镜面炸裂 —— 碎镜菱形四散 + 双环冲击 + 镜面射线（0.82s 全程有画面） */
+  mirrorBurst: {
+    colors: ['#9FD8FF', '#4FB6FF'], frames: 28, fps: 34, bloom: 0.4, exposure: 1.0,
+    draw(L, t, S, P) {
+      const cx = S / 2, cy = S / 2
+      L.splat(cx, cy, 0.085 * S, P.core, Math.pow(1 - seg(t, 0, 0.3), 2) * 1.5)
+      const r1 = easeOut(seg(t, 0, 0.55)), r2 = easeOut(seg(t, 0.06, 0.95))
+      if (r1 > 0 && r1 < 1) L.ring(cx, cy, (0.05 + r1 * 0.36) * S, (0.05 - r1 * 0.036) * S, P.core, (1 - r1) * 2.3)
+      if (r2 > 0 && r2 < 1) L.ring(cx, cy, (0.04 + r2 * 0.52) * S, (0.035 - r2 * 0.026) * S, P.hot, (1 - r2) * 1.6)
+      const rl = seg(t, 0.02, 0.62), rlFade = 1 - seg(t, 0.55, 1)
+      if (rl > 0 && rlFade > 0) {
+        for (let i = 0; i < 5; i++) {
+          const a = -1.35 + i * 0.62, len = (0.22 + 0.26 * (i % 2 ? 0.6 : 1)) * S * easeOut(rl)
+          L.line(cx, cy, cx + Math.cos(a) * len, cy + Math.sin(a) * len, 0.016 * S, 0.0015 * S, P.core, 2.2 * rlFade)
+        }
+      }
+      const r = mulberry32(731)
+      for (let i = 0; i < 18; i++) {
+        const a = r() * TAU, v = (0.18 + 0.3 * r()) * S, d0 = r() * 0.12, lf = 0.72 + 0.26 * r()
+        const sz = (0.04 + 0.055 * r()) * S, spin = (r() - 0.5) * 8, rot0 = r() * TAU
+        const lt = (t - d0) / lf
+        if (lt <= 0 || lt >= 1) continue
+        const e = 1 - Math.pow(1 - lt, 2.4)
+        const x = cx + Math.cos(a) * v * e, y = cy + Math.sin(a) * v * e + 0.1 * S * lt * lt
+        const ang = rot0 + spin * lt, sq = 0.55 + 0.5 * Math.abs(Math.cos(ang * 1.7))
+        const pts = []
+        for (let k = 0; k < 4; k++) {
+          const ka = ang + (k * Math.PI) / 2
+          const rr = k % 2 ? sz * sq * 1.15 : sz * 0.62
+          pts.push([x + Math.cos(ka) * rr, y + Math.sin(ka) * rr])
+        }
+        L.poly(pts, i % 3 ? P.altHot : P.hot, (1 - lt) * 2.6, 1.0)
+        if (i % 2 === 0) L.line(pts[0][0], pts[0][1], pts[1][0], pts[1][1], 0.008 * S, 0.001 * S, P.core, (1 - lt) * 2.2)
+      }
+      burst(L, t, { n: 28, seed: 733, cx, cy, speed: 0.42 * S, life: 0.7, delay: 0.12, size: 2.0, col: P.hot, I: 1.6, start: 0.02 })
+      L.splat(cx, cy, 0.24 * S, P.mid, 0.06 * Math.sin(clamp01(t) * Math.PI))
+    },
+  },
+
+  /* 一线照夜出手：极细一线贯通 —— 细长光丝横贯全场 + 微芒 */
+  lineNight: {
+    colors: ['#DFF4FF', '#FFFFFF'], frames: 18, fps: 46, bloom: 0.62, exposure: 1.2,
+    draw(L, t, S, P) {
+      const y = S * 0.47
+      const p = easeOut(seg(t, 0.02, 0.26))
+      const fade = 1 - seg(t, 0.34, 0.9)
+      if (p > 0 && fade > 0) {
+        const head = lerp(0, S, p), tail = lerp(0, S, Math.max(0, p - 0.86))
+        // 极细一线
+        L.line(tail, y, head, y, 0.018 * S, 0.0015 * S, P.core, 2.6 * fade)
+        L.line(tail, y, head, y, 0.06 * S, 0.02 * S, P.mid, 1.1 * fade)
+        // 线上的细碎光点
+        const r = mulberry32(1303)
+        for (let i = 0; i < 10; i++) {
+          const x = lerp(tail, head, r())
+          L.splat(x, y + (r() - 0.5) * 0.03 * S, (0.006 + 0.01 * r()) * S, P.core, 1.6 * fade)
+        }
+        L.splat(head, y, 0.09 * S, P.hot, 1.8 * fade * (1 - seg(t, 0.26, 0.5)))
+      }
+      burst(L, t, { n: 18, seed: 1305, cx: S * 0.8, cy: y, speed: 0.3 * S, dir: Math.PI, spread: 0.5, life: 0.36, delay: 0.2, size: 1.5, col: P.core, I: 1.4, start: 0.14 })
+    },
+  },
+
+  /* 一线照夜命中：破防断线 —— 横向裂断 + 碎盾片飞散 */
+  breakLine: {
+    colors: ['#DFF4FF', '#FFFFFF'], frames: 16, fps: 38, bloom: 0.62, exposure: 1.2,
+    draw(L, t, S, P) {
+      const cx = S / 2, cy = S / 2
+      const open = easeOut(seg(t, 0, 0.24)), fade = 1 - seg(t, 0.52, 1)
+      const k = open * fade
+      if (k > 0) {
+        const len = 0.44 * S * open
+        L.line(cx - len, cy, cx + len, cy, 0.012 * S, 0.0015 * S, P.core, 2.4 * fade)
+        L.line(cx - len, cy, cx + len, cy, 0.05 * S, 0.02 * S, P.mid, 1.2 * fade)
+        L.splat(cx, cy, 0.12 * S, P.core, 1.9 * k)
+      }
+      // 碎盾片沿断线上下飞散
+      const r = mulberry32(1307)
+      for (let i = 0; i < 10; i++) {
+        const up = i % 2 ? 1 : -1
+        const v = (0.2 + 0.26 * r()) * S, d0 = 0.08 + r() * 0.1, lf = 0.36 + 0.28 * r()
+        const sz = (0.03 + 0.03 * r()) * S, rot0 = r() * TAU
+        const lt = (t - d0) / lf
+        if (lt <= 0 || lt >= 1) continue
+        const e = 1 - Math.pow(1 - lt, 3)
+        const x = cx + (r() - 0.5) * 0.4 * S * e, y = cy + up * v * e
+        L.poly([[x + Math.cos(rot0) * sz, y + Math.sin(rot0) * sz], [x - Math.cos(rot0) * sz, y - Math.sin(rot0) * sz], [x + Math.cos(rot0 + 2) * sz * 0.6, y + Math.sin(rot0 + 2) * sz * 0.6]], i % 2 ? P.hot : P.core, (1 - lt) * 1.6, 1.2)
+      }
+    },
+  },
+
+  /* 万痕归鞘出手：归鞘重斩 —— 大开大合双弧 + 收势气旋 */
+  sheathDraw: {
+    colors: ['#9BD6FF', '#FFF3D0'], frames: 24, fps: 42, bloom: 0.66, exposure: 1.2,
+    draw(L, t, S, P) {
+      const ccx = S * 0.5, ccy = S * 0.52 + 1.0 * S, R = 1.06 * S
+      const p = easeOut(seg(t, 0.02, 0.4))
+      const fade = 1 - seg(t, 0.44, 0.94)
+      if (p > 0 && fade > 0) {
+        // 第一斩
+        const A0 = -3.0, A1 = -0.3
+        const head = lerp(A0, A1, p), tail = lerp(A0, A1, Math.max(0, p - 0.6))
+        if (head - tail > 0.03) {
+          L.arcBand(ccx, ccy, R, tail, head, 0.2 * S, P.mid, 1.2 * fade, -0.2)
+          L.arcBand(ccx, ccy, R, tail, head, 0.1 * S, P.hot, 1.8 * fade, -0.2)
+          L.arcBand(ccx, ccy, R, tail, head, 0.045 * S, P.core, 2.5 * fade, -0.2)
+        }
+        // 第二斩（反向收势）
+        const p2 = easeOut(seg(t, 0.18, 0.62))
+        if (p2 > 0) {
+          const h2 = lerp(A1, A0, p2), t2 = lerp(A1, A0, Math.max(0, p2 - 0.5))
+          if (t2 - h2 > 0.03) {
+            L.arcBand(ccx, ccy, R * 0.88, h2, t2, 0.13 * S, P.hot, 1.5 * fade, 0.32)
+            L.arcBand(ccx, ccy, R * 0.88, h2, t2, 0.05 * S, P.core, 2.2 * fade, 0.32)
+          }
+        }
+      }
+      // 收势气旋
+      const sw = seg(t, 0.6, 0.9) * (1 - seg(t, 0.86, 1))
+      if (sw > 0) {
+        const rp = easeOut(seg(t, 0.6, 0.94))
+        L.ring(S * 0.5, S * 0.5, (0.28 - rp * 0.2) * S, 0.03 * S, P.core, 1.6 * sw)
+      }
+      L.splat(S * 0.72, S * 0.47, 0.15 * S, P.core, seg(t, 0.22, 0.32) * (1 - seg(t, 0.36, 0.82)) * 2.0)
+      burst(L, t, { n: 30, seed: 1309, cx: S * 0.72, cy: S * 0.47, speed: 0.42 * S, life: 0.5, delay: 0.26, size: 2, col: P.hot, I: 1.4, start: 0.2 })
+    },
+  },
+
+  /* 万痕归鞘命中：万痕密刻 —— 密集放射刻痕 + 中心爆点 */
+  myriadMark: {
+    colors: ['#9BD6FF', '#FFF3D0'], frames: 20, fps: 38, bloom: 0.66, exposure: 1.22,
+    draw(L, t, S, P) {
+      const cx = S / 2, cy = S / 2
+      const burstK = Math.pow(1 - seg(t, 0, 0.22), 2)
+      L.splat(cx, cy, 0.2 * S, P.core, burstK * 2.4)
+      L.splat(cx, cy, 0.1 * S, P.hot, burstK * 1.7)
+      const r = mulberry32(1311)
+      for (let i = 0; i < 16; i++) {
+        const a = r() * TAU
+        const d0 = 0.04 + r() * 0.16
+        const len = (0.16 + 0.24 * r()) * S
+        const lt = (t - d0) / 0.34
+        if (lt <= 0 || lt >= 1) continue
+        const e = 1 - Math.pow(1 - lt, 2)
+        const fade = 1 - seg(t, 0.5, 1)
+        const r0 = 0.05 * S + len * e * 0.5
+        const r1 = r0 + len * 0.5
+        L.line(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0, cx + Math.cos(a) * r1, cy + Math.sin(a) * r1, 0.02 * S, 0.002 * S, i % 3 ? P.core : P.hot, 1.6 * fade)
+      }
+      for (let k = 0; k < 2; k++) {
+        const p = easeOut(seg(t, 0.02 + k * 0.1, 0.7 + k * 0.08))
+        if (p > 0 && p < 1) L.ring(cx, cy, (0.08 + p * 0.4) * S, (0.06 - p * 0.05) * S, k ? P.hot : P.core, Math.pow(1 - p, 1.3) * 2.0)
+      }
+      burst(L, t, { n: 34, seed: 1313, cx, cy, speed: 0.46 * S, life: 0.56, delay: 0.14, size: 2.2, col: P.hot, I: 1.5 })
+    },
+  },
+
   /* 普攻命中：小型十字火花（12 帧短促） */
   hit: {
     colors: ['#FFE9A8', '#FF8A3D'], frames: 12, fps: 40, bloom: 0.9, exposure: 1.3, energy: 0.82,
@@ -1353,7 +1946,7 @@ const FX = {
 
 /* ============================ 渲染与输出 ============================ */
 /** 近战特效整体降能量：多张贴图叠加 + 闪白时容易整片冲白 */
-const MELEE = new Set(['slash', 'slashHeavy', 'thrust', 'swordMark', 'frostShatter', 'sheath', 'dashWind', 'skyRend', 'groundCrack', 'guardClang', 'heavySlam'])
+const MELEE = new Set(['slash', 'slashHeavy', 'thrust', 'swordMark', 'frostShatter', 'sheath', 'dashWind', 'dashStep', 'dashSurge', 'skyRend', 'groundCrack', 'guardClang', 'heavySlam', 'slashQuick', 'pierceFrost', 'slashBack', 'sweepWide', 'boundlessSword', 'markDouble', 'shieldBreak', 'snowBurst', 'sweepBurst', 'boundlessBurst', 'quakeStomp', 'mountainBreak', 'arcEcho', 'markEcho', 'mirrorBurst', 'lineNight', 'breakLine', 'sheathDraw', 'myriadMark'])
 const energyOf = (name, def) => (MELEE.has(name) ? 0.66 : 1) * (def.energy ?? 1)
 
 function renderSheet(name, def, size, cols) {

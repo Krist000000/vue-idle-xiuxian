@@ -1,8 +1,10 @@
 <template>
+  <Teleport to="body" :disabled="practice || !controls.cinema">
   <div
     v-if="encounter && encounter.players && encounter.players.length && encounter.enemy"
     class="battle-stage"
-    :class="[battleView, 'quality-' + playerStore.fxQuality, 'tier-' + encounter.enemy.tier, { 'is-boss': isBossFight }]"
+    ref="stageRoot"
+    :class="[battleView, 'quality-' + playerStore.fxQuality, 'tier-' + encounter.enemy.tier, { 'is-boss': isBossFight, 'is-practice': practice, 'is-playing': playing, 'cinema': !practice && controls.cinema }]"
     :style="{ '--enemy-accent': enemyAccent, '--motion-duration-scale': motionDuration(1) }"
   >
 
@@ -54,6 +56,12 @@
     />
 
     <!-- 战斗舞台：俯视演武场（默认） / 圆徽对决 -->
+    <Teleport to="body" :disabled="practice">
+      <HeroFinisher v-if="cutIn" :hero-id="cutIn.actor.heroCombat.id" :name="cutIn.actor.name" :portrait="cutIn.actor.castPortrait"
+        :skill="cutIn.skill" :ultimate="cutIn.ultimate" :signature="Boolean(cutIn.skill)" :quality="effectiveQuality" :speed="encounter.presentation.speed" />
+    </Teleport>
+    <div class="cast-viewport" :class="{tracking: cameraActor}">
+    <div ref="cameraRef" class="cast-camera">
     <div class="battle-field" ref="fieldRef" :class="[beatFrame && `style-${beatFrame.styleId}`, { 'has-pack': enemyActors.length > 1 }]"
       :style="{ '--beat-ms': `${beatFrame?.step || motionDuration(330)}ms` }">
     <BattleResultCinematic
@@ -72,7 +80,7 @@
       :tier-text="tierText"
       :has-pet-assist="hasPetAssist"
       :frame="beatFrame"
-      :quality="playerStore.fxQuality"
+      :quality="effectiveQuality"
       :dynamic-portrait="playerStore.dynamicPortrait"
       :motion-paused="!online"
     />
@@ -178,14 +186,31 @@
       </div>
     </div>
 
-      <BattleImpactLayer :frame="beatFrame" :field="fieldRef" :view="battleView" :quality="playerStore.fxQuality" />
+      <BattleImpactLayer :frame="beatFrame" :field="fieldRef" :view="battleView" :quality="effectiveQuality" />
+      </div>
+      </div>
+      <div v-if="beatFrame?.beat.ultimate && beatFrame.phase !== 'rest' && !beatFrame.reduced && effectiveQuality !== 'low'"
+        :key="beatFrame.key" class="rage-impact" :class="beatFrame.styleId" aria-hidden="true"
+        :style="{ '--ink': beatFrame.style.color, '--duration': `${beatFrame.step}ms` }">
+        <i v-for="n in 16" :key="n" :style="{ '--angle': `${n * 22.5}deg` }"></i>
+        <b>{{ beatFrame.beat.skillName }}</b>
+      </div>
+      <strong v-if="encounter.orbDrop && !playing" class="orb-loot">◆ 得珠 · {{ encounter.orbDrop }}</strong>
+      <div v-if="chainHud && (beatFrame?.beat.chainIndex || (practice && !playing))" class="chain-readout"
+        :class="{ perfect: chainHud.hits === 5 }" :data-step="chainHud.index">
+        <div><b :key="chainHud.count">{{ chainHud.hits || chainHud.count }}</b>{{ chainHud.hits ? '连击' : '式' }}<strong>{{ chainHud.name }}</strong></div>
+        <div class="chain-line"><i v-for="n in chainHud.size" :key="n" :class="chainHud.slots[n-1]"></i></div>
+        <small v-if="chainHud.damage">累计伤害 <em>{{ formatNumber(chainHud.damage) }}</em></small>
+      </div>
     </div>
     <div v-if="isBossFight && encounter.inProgress && bossWarning" class="boss-intent" :class="bossWarning.kind">
       <span>首领意图</span><strong>{{ bossWarning.name }}</strong><small>{{ bossWarning.kind === 'strike' ? '下一回合 · 重击' : '下一回合 · 蓄势' }}</small>
     </div>
     <SkillCinematic :key="sceneKey" :event="spotlight" embedded />
+    <RageBar :players="encounter.players" :resources="displayResources" :playing="playing" :online="online"
+      :practice="practice" :simple="effectiveQuality === 'low'" @ultimate="emit('ultimate', $event)" />
 
-    <div v-if="encounter.players.some(player => player.heroCombat)" class="resource-legend">
+    <div v-if="!practice && encounter.players.some(player => player.heroCombat)" class="resource-legend">
       <span class="shield-key">盾 · 先吸收伤害</span>
       <span class="spirit-key">灵 · 每轮 +{{ BATTLE_SPIRIT_ROUND }}，普攻 +{{ BATTLE_SPIRIT_ATTACK }}</span>
     </div>
@@ -198,11 +223,26 @@
         <strong>{{ beatFrame?.beat.skillName || (beatFrame?.beat.kind === 'hit' ? '普攻' : beatFrame?.beat.kind === 'shield' ? '结盾' : beatFrame?.beat.kind === 'heal' ? '调息' : '临阵') }}</strong>
         <span v-if="beatFrame?.beat.defender && beatFrame.beat.defenderId !== beatFrame.beat.attackerId" class="action-target">› {{ beatFrame.beat.events.length > 1 ? '多名队友' : beatFrame.beat.defender }}</span>
       </div>
-      <div class="battle-log-header">
+      <nav v-if="!practice" class="field-tools" aria-label="战斗控制">
+        <button @click="controls.aim = controls.aim === '自动' ? '残血' : controls.aim === '残血' ? '后排' : '自动'">{{ controls.aim }}集火</button>
+        <button @click="controls.speed = controls.speed === 1 ? 1.5 : controls.speed === 1.5 ? 2 : 1">{{ controls.speed }}×</button>
+        <button :aria-pressed="controls.simple" @click="controls.simple = !controls.simple">简效</button>
+        <button :aria-pressed="statsOpen" @click="statsOpen = !statsOpen">统计</button>
+        <button @click="showFullLog = true">战报</button>
+        <button @click="controls.cinema = !controls.cinema">{{ controls.cinema ? '退出' : '沉浸' }}</button>
+      </nav>
+      <div v-if="statsOpen" class="battle-report">
+        <details v-for="p in encounter.players" :key="p.memberId">
+          <summary>{{ p.name }}　伤 {{ formatNumber(stats(p).playerDamage || 0) }} · 疗 {{ formatNumber(stats(p).playerHeal || 0) }} · 盾 {{ formatNumber(stats(p).shieldAbsorbed || 0) }}</summary>
+          峰值 {{ stats(p).peak || 0 }} · 格挡 {{ stats(p).blocks || 0 }} · 防反伤害 {{ stats(p).retaliation || 0 }} · 眩晕 {{ stats(p).stunCount || 0 }} · 追击珠 {{ stats(p).proc || 0 }}
+          <div v-for="(value,name) in stats(p).skills" :key="name">{{ name }}　{{ formatNumber(value) }}　{{ Math.round(value * 100 / (stats(p).playerDamage || 1)) }}%</div>
+        </details>
+      </div>
+      <div v-if="!practice" class="battle-log-header">
         <span class="battle-log-title"><i class="log-live-dot"></i>实时战报</span>
         <button v-if="!practice" class="view-full-log-btn" @click="showFullLog = true">战报全文</button>
       </div>
-      <div class="battle-log-list">
+      <div v-if="!practice" class="battle-log-list">
         <TransitionGroup :css="!practice" name="log-fade" tag="div" class="battle-log-list-inner">
           <div
             v-for="(log, idx) in battleLogDisplay"
@@ -283,6 +323,7 @@
       </div>
     </teleport>
   </div>
+  </Teleport>
 </template>
 
 <script setup>
@@ -295,23 +336,35 @@ import SkillCinematic from './SkillCinematic.vue'
 import BattleRing from './BattleRing.vue'
 import BattleResourceBars from './BattleResourceBars.vue'
 import TopDownStage from './TopDownStage.vue'
+import HeroFinisher from './HeroFinisher.vue'
+import { CAST_INTRO_MS, CAST_ZOOM_MS, CAST_RETURN_MS, ULTIMATE_HOLD_MS } from '../plugins/battlePresentation.js'
+import RageBar from './RageBar.vue'
 import BattleImpactLayer from './BattleImpactLayer.vue'
 import BattleResultCinematic from './BattleResultCinematic.vue'
 import { useBattleView } from '../composables/useBattleView.js'
 import { useBattleSound } from '../composables/useBattleSound.js'
-import { battleStyles, getBattleStyle, getBattleTiming, makeBattleBeats } from '../plugins/battlePresentation.js'
-import { SWORD_IMPACT, SWORD_RECALL } from '../plugins/swordMotion.js'
+import { battleStyles, getBattleStyle, getBattleTiming, makeBattleBeats, chainCadence, schoolEffects } from '../plugins/battlePresentation.js'
+import { meleePlan } from '../plugins/meleeChoreo.js'
+import { playFxAt, playMeleeChoreo, warmBattleFx } from '../effects/meleeFx.js'
+import { SWORD_IMPACT } from '../plugins/swordMotion.js'
 import { motionDuration } from '../plugins/motionSpeed.js'
 import { isMeleeBeat } from '../plugins/meleeMotion.js'
 import { BATTLE_SPIRIT_ATTACK, BATTLE_SPIRIT_ROUND, snapshotBattleResources } from '../plugins/battleResources.js'
 import { atLeast, normalizeFxQuality } from '../effects/quality.js'
 
+const emit = defineEmits(['playback-end','ultimate'])
 const props = defineProps({
   encounter: { type: Object, default: null },
   practice: { type: Boolean, default: false }
 })
 
 const playerStore = usePlayerStore()
+import { battleControls as controls } from '../plugins/battleControls.js'
+const statsOpen = ref(false)
+const stageRoot=ref(null)
+defineExpose({stageRoot})
+const effectiveQuality=computed(()=>controls.simple && !props.practice?'low':playerStore.fxQuality)
+const stats = p => props.encounter.combatStats?.[p.memberId] || {}
 // 灵宠助战标识：当前出战队伍有灵宠时，给所有队员头像旁加灵光环绕
 // 灵宠非独立队员（属性合并到角色），通过此视觉装饰让玩家感知灵宠助战
 const hasPetAssist = computed(() => !!playerStore.activePet)
@@ -326,6 +379,59 @@ const isUltraQuality = computed(() => normalizeFxQuality(playerStore.fxQuality) 
 const { displayLogs, clearIdleLogs } = useIdleSystem()
 
 const fieldRef = ref(null)
+const cameraRef = ref(null)
+const cameraActor = ref(null)
+const cutIn = ref(null)
+let cameraFrame
+function stopCamera(duration = 0) {
+  cancelAnimationFrame(cameraFrame)
+  cameraActor.value = null
+  if (!cameraRef.value) return
+  cameraRef.value.style.transition = duration ? `transform ${duration}ms ease-out` : ''
+  cameraRef.value.style.transform = ''
+}
+function trackActor(id, duration, targets = []) {
+  const camera = cameraRef.value
+  const locate = actor => {
+    const unit = camera?.querySelector(`[data-battle-actor="${CSS.escape(String(actor))}"]`)
+    return unit?.querySelector('.unit-art, .medallion') || unit
+  }
+  const art = locate(id)
+  if (!art) return
+  cancelAnimationFrame(cameraFrame)
+  const group = [...new Set(targets)].filter(key => key !== id).map(locate).filter(Boolean)
+  cameraActor.value = id
+  camera.style.transition = 'none'
+  const start = performance.now()
+  let x, y, last = start
+  function follow(now) {
+    if (!camera.isConnected || cameraActor.value !== id) return
+    const bounds = camera.getBoundingClientRect(), rect = art.getBoundingClientRect()
+    if (bounds.width && bounds.height) {
+      let u = (rect.left + rect.width / 2 - bounds.left) / bounds.width
+      let v = (rect.top + rect.height * .45 - bounds.top) / bounds.height
+      let limit = 1.62
+      if (group.length) {
+        // Reserve space around the whole volley, including the final impact.
+        const boxes = [rect, ...group.map(el => el.getBoundingClientRect())]
+        const left = Math.min(...boxes.map(r => r.left)), right = Math.max(...boxes.map(r => r.right))
+        const top = Math.min(...boxes.map(r => r.top)), bottom = Math.max(...boxes.map(r => r.bottom))
+        u = ((left + right) / 2 - bounds.left) / bounds.width
+        v = ((top + bottom) / 2 - bounds.top) / bounds.height
+        limit = Math.max(1, Math.min(1.4, bounds.width * .90 / (right-left), bounds.height * .84 / (bottom-top)))
+      }
+      const blend = 1 - Math.exp(-(now-last)/80)
+      x = x == null ? u : x + (u-x)*blend
+      y = y == null ? v : y + (v-y)*blend
+      const zoom = 1 + (limit - 1) * (1 - Math.max(0,1-(now-start)/duration)**3)
+      const shift = n => Math.min(0,Math.max(1-zoom,.5-n*zoom))*100
+      camera.style.transform = `translate(${shift(x)}%,${shift(y)}%) scale(${zoom})`
+    }
+    last = now
+    cameraFrame = requestAnimationFrame(follow)
+  }
+  follow(start)
+}
 const { battleView: preferredView, setBattleView: setPreferredView } = useBattleView()
 const practiceView = ref('arena')
 const battleView = computed(() => props.practice ? practiceView.value : preferredView.value)
@@ -333,7 +439,7 @@ function setBattleView(view) {
   if (props.practice) practiceView.value = view
   else setPreferredView(view)
 }
-const { enabled: soundEnabled, toggle: toggleSound, unlock: unlockSound, play: playSound } = useBattleSound()
+const { enabled: soundEnabled, toggle: toggleSound, unlock: unlockSound, play: playSound, score } = useBattleSound()
 
 // 动画状态
 const activeAttacker = ref('')
@@ -355,12 +461,47 @@ const comboShadows = reactive([])
 const beatFrame = ref(null)
 const spotlight = ref(null)
 const playing = ref(false)
+onUnmounted(score(()=>isBossFight.value,()=>playing.value && effectiveQuality.value!=='low'))
 const displayedRound = ref(0)
 const sceneKey = ref(0)
 const entrance = ref(false)
 const online = ref(navigator.onLine)
 let entranceTimer
 const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)')
+function warmSkills(players, beats) {
+  if (motionPreference.matches || document.hidden || !atLeast(playerStore.fxQuality, 'medium')) return
+  const names = []
+  for (const player of players || []) {
+    const heroId = player.heroCombat?.id
+    if (!heroId) continue
+    const skills = beats ? beats.filter(b => b.attackerId === player.memberId)
+      : player.heroCombat.actives.slice(0, 2).map(s => ({ skillName: s.name, skillId: s.id, element: s.effect?.school, kind: s.category === 'attack' ? 'hit' : s.category }))
+    for (const beat of skills) {
+      if (isMeleeBeat(beat, heroId)) {
+        names.push(...meleePlan({ heroId, skillName: beat.skillName }).fx.map(f => f.name))
+      } else names.push(...schoolEffects(heroId, beat))
+    }
+  }
+  return warmBattleFx(names.slice(0, 16))
+}
+const chainHud = ref(null)
+function registerChain(beat) {
+  if (!beat.chainIndex) return
+  let chain = chainHud.value
+  if (!chain || chain.id !== beat.attackerId) {
+    chain = chainHud.value = { id: beat.attackerId, damage: 0, hits: 0, count: 0, slots: [] }
+  }
+  if (chain.slots[beat.chainIndex - 1]) return
+  chain.count++
+  chain.slots[beat.chainIndex - 1] = beat.isDodged ? 'miss' : 'landed'
+  if (beat.kind === 'hit') {
+    chain.hits = beat.isDodged ? 0 : chain.hits + 1
+    chain.damage += Math.max(0, beat.hpLost ?? beat.damage ?? 0)
+  }
+  chain.name = beat.skillName
+  chain.size = beat.chainSize
+  chain.index = beat.chainIndex
+}
 
 // 正向展示血量：血条绑定这些显示血量，而非实体实时血量
 // 回合开始时设为实体当前血量（上回合结束值），showEvent 中按事件快照逐步推进
@@ -413,8 +554,8 @@ const enemyActors = computed(() => {
     const id = entity.memberId ?? 'enemy'
     const hp = (id === 'enemy' ? displayEnemyHp.value : displayMemberHp[id]) ?? entity.currentHealth
     const max = entity.stats.maxHealth || 1
-    const avatar = entity.isCharacterBoss ? entity.avatar || entity.portrait : getMonsterAvatarSync(entity.name, 'thumbnail')
-    const portrait = entity.isCharacterBoss ? entity.portrait || entity.avatar : getMonsterAvatarSync(entity.name, 'full')
+    const avatar = props.practice ? entity.arena : entity.isCharacterBoss ? entity.avatar || entity.portrait : getMonsterAvatarSync(entity.name, 'thumbnail')
+    const portrait = props.practice ? entity.arena : entity.isCharacterBoss ? entity.portrait || entity.avatar : getMonsterAvatarSync(entity.name, 'full')
     return { id, entity, hp, max, pct: Math.min(100, Math.max(0, hp / max * 100)), avatar, portrait }
   })
 })
@@ -526,12 +667,17 @@ const waitBeat = ms => new Promise(resolve => {
 })
 
 function cancelPlayback() {
+  cutIn.value = null
+  stopCamera()
   playback++
   clearTimeout(waitTimer)
   releaseWait?.()
   releaseWait = null
   meleeAbort?.abort()
   meleeAbort = null
+  clearTimeout(hitStopTimer)
+  fieldRef.value?.classList.remove('is-hitstop')
+  chainHud.value = null
   playing.value = false
   beatFrame.value = null
   spotlight.value = null
@@ -542,7 +688,7 @@ function clearTransient() {
   activeAttacker.value = activeDefender.value = hurtLevel.value = ''
   stunTarget.value = ''
   dodgeTarget.value = null
-  burningTargets.length = healingTargets.length = comboShadows.length = shieldTargets.length = 0
+  poisonTargets.length = burningTargets.length = healingTargets.length = comboShadows.length = shieldTargets.length = 0
   effectBadge.value = null
 }
 
@@ -586,6 +732,7 @@ function applyImpact(beat) {
       }
       if (event.recovered > 0) mark(event.attackerId, '吸血', `+${formatNumber(event.recovered)}`, 'heal')
       if (event.isStun) stunTarget.value = target(event.defenderId)
+      if (event.skillName==='毒蚀') poisonTargets.push(target(event.defenderId))
       if (event.kind === 'dot' && event.skillName?.includes('灼烧')) burningTargets.push(target(event.defenderId))
     }
   }
@@ -607,10 +754,11 @@ function playBeatImpactFx(beat, style) {
   if (!atLeast(playerStore.fxQuality, 'high') || motionPreference.matches || document.hidden) return
   const field = fieldRef.value
   if (!field) return
+  const token = playback
   // 直连子模块（不走 effects 门面）：未用到的特效库不进构建产物
   import('../effects/impactFx.js').then(({ impactFxAllowed, impactHitStop, impactShakeLevel, playImpactFx }) => {
     const fieldEl = fieldRef.value
-    if (!fieldEl) return
+    if (!fieldEl || token !== playback || document.hidden) return
     // 顿帧：暴击/重击瞬间冻结场内 CSS 动画（pixelfx 画布走 rAF 不受影响），制造命中停顿
     const stop = impactHitStop(beat)
     if (stop > 0) {
@@ -623,7 +771,7 @@ function playBeatImpactFx(beat, style) {
     const level = impactShakeLevel(beat)
     if (level) {
       import('../effects/juice.js').then(j => {
-        if (fieldRef.value) j.shake(fieldRef.value, level).catch(() => {})
+        if (fieldRef.value && token === playback) j.shake(fieldRef.value, level).catch(() => {})
       }).catch(() => {})
     }
     if (beat.kind === 'dot' || beat.kind === 'followup') return
@@ -633,51 +781,39 @@ function playBeatImpactFx(beat, style) {
   }).catch(() => {})
 }
 
-// 近战打击感编排：突进破风 → 出手刀光 → 命中（顿帧 + 闪白 + 击退 + 震屏 + 推镜）→ 余势。
-// high 档近战技能接管打击演出（替代 pixelfx 命中管线，避免双重震屏/顿帧）；失败回落 pixelfx。
-// 在前摇起点调用，prep 为距命中瞬间的毫秒数；动态 import 的耗时从 prep 里扣除。
-function playMeleeChoreoFx(frame, prep) {
-  const beat = frame.beat
-  const actor = props.encounter.players.find(p => p.memberId === beat.attackerId)
-  const heroId = actor?.heroCombat?.id
-  const t0 = performance.now()
-  meleeAbort?.abort()
-  const controller = new AbortController()
-  meleeAbort = controller
-  const fallback = () => {
-    if (controller.signal.aborted) return
-    setTimeout(() => {
-      if (!controller.signal.aborted) playBeatImpactFx(beat, frame.style)
-    }, Math.max(0, prep - (performance.now() - t0)))
-  }
-  import('../effects/meleeFx.js').then(({ playMeleeChoreo }) => {
-    const field = fieldRef.value
-    if (!field || controller.signal.aborted) return
-    const handled = playMeleeChoreo(field, beat, {
-      heroId,
-      prep: Math.max(0, prep - (performance.now() - t0)),
-      quality: playerStore.fxQuality,
-      reduced: motionPreference.matches,
-      signal: controller.signal,
-      onImpact: feel => {
-        field.classList.add('is-hitstop')
-        clearTimeout(hitStopTimer)
-        hitStopTimer = setTimeout(() => field.classList.remove('is-hitstop'), feel.hitstop)
-      },
+// 远程招式、治疗与护盾按职业落在实际目标上。
+function playSchoolFx(beat, heroId, signal) {
+  const field = fieldRef.value
+  if (!field || beat.isDodged) return
+  const sheets = schoolEffects(heroId, beat)
+  if (!sheets.length) return
+  const targets = new Set(beat.events.map(event => String(event.defenderId)))
+  const bounds = field.getBoundingClientRect()
+  const scale = bounds.width / field.offsetWidth || 1
+  for (const unit of field.querySelectorAll('[data-battle-actor]')) {
+    if (!targets.has(unit.dataset.battleActor)) continue
+    const rect = unit.querySelector('.unit-art, .medallion')?.getBoundingClientRect()
+    if (!rect?.width) continue
+    const point = { x: (rect.left - bounds.left + rect.width / 2)/scale, y: (rect.top - bounds.top + rect.height * .46)/scale }
+    const size = Math.min(bounds.width * .46, rect.width * 1.55) / scale * (beat.ultimate ? 1.48 : beat.kind === 'dot' || !beat.skillName ? .62 : 1)
+    sheets.forEach((name, i) => {
+      if (i && targets.size > 1 && playerStore.fxQuality === 'medium') return
+      const speed = beat.ultimate ? props.encounter.presentation.speed || 1 : 1
+      playFxAt(field, name, point, { size: i ? size * .78 : size, delay: i * 85 / speed, signal }).catch(() => {})
     })
-    if (!handled) fallback()
-  }).catch(fallback)
+  }
 }
 
 let previousPacket
 watch(() => props.encounter?.enemy, enemy => {
   cancelPlayback()
+  warmSkills(props.encounter?.players)
   previousPacket = null
   shownIntent.value = null
   sceneKey.value++
   clearTimeout(resultHideTimer)
   clearTimeout(entranceTimer)
-  entrance.value = enemy?.tier === 'boss' && props.encounter?.inProgress && !props.encounter?.round && !document.hidden
+  entrance.value = enemy?.tier === 'boss' && props.encounter?.inProgress && !props.encounter?.round && !document.hidden && !motionPreference.matches && atLeast(playerStore.fxQuality, 'medium')
   if (entrance.value) {
     entranceTimer = setTimeout(() => { entrance.value = false }, motionDuration(1300))
     // 首领登场威压：战斗区整体震动（high 档以上）
@@ -710,62 +846,97 @@ watch(() => props.encounter?.presentation, async (packet, prior) => {
   cancelPlayback()
   previousPacket = packet
   displayedRound.value = packet.round
-  if ((prior === undefined && performance.now() - packet.createdAt > 200) || document.hidden || navigator.onLine === false) {
+  if ((prior === undefined && performance.now() - packet.createdAt > (packet.idleSpeed ? 500 : 200)) || document.hidden || navigator.onLine === false) {
     syncPacket(packet.hp, packet.resources)
     shownIntent.value = packet.nextBossIntent
+    emit('playback-end', packet)
     return
   }
   syncPacket(packet.startHp, packet.startResources)
   const token = playback
   const beats = makeBattleBeats(packet.events)
   const reduced = motionPreference.matches
-  const quality = playerStore.fxQuality
-  const swordReturn = beats.find(beat => beat.kind === 'hit' && beat.skillName === '回锋' &&
-    props.encounter.players.some(player => player.memberId === beat.attackerId && player.heroCombat?.id === 'shen-zhaoxue'))
-  const { step, windup, featuredStep } = getBattleTiming(quality, props.encounter.enemy.tier, beats.length, reduced, packet.finished, Boolean(swordReturn))
+  const quality = effectiveQuality.value
+  const simple = reduced || quality === 'low'
+  const speed = packet.speed || (props.practice ? 1 : controls.speed)
+  const shots = simple ? [] : packet.shots || []
+  const idleSteps = !simple && packet.idleSteps
+  const cadence = idleSteps || chainCadence(beats, props.encounter.enemy.tier, packet.finished, simple)
+  if (cadence) entrance.value = false
+  const controller = new AbortController()
+  meleeAbort = controller
   playing.value = true
+  await nextTick()
+  if (token !== playback) return
+  const loading = !simple && warmSkills(props.encounter.players, beats)
+  if (idleSteps && packet.round === 1) await waitBeat(340 / speed)
+  if (loading && props.practice && cadence) await Promise.race([loading, new Promise(resolve => setTimeout(resolve, 420))])
+  if (token !== playback) return
+  const { step, windup } = getBattleTiming(quality, props.encounter.enemy.tier, beats.length, reduced, packet.finished)
   let featured = false
-  for (const beat of beats) {
+  const start = performance.now()
+  let elapsed = 0
+  for (const [index, beat] of beats.entries()) {
     clearTransient()
     const actor = props.encounter.players.find(p => p.memberId === beat.attackerId)
-    const styleId = getBattleStyle(beat.attackerId, actor?.heroCombat?.id, beat.kind)
+    const shot = shots.find(shot => shot.start === index)
+    if (actor && shot) {
+      beatFrame.value = null
+      chainHud.value = null
+      cutIn.value = { actor, skill: shot.skill, ultimate: shot.ultimate }
+      await waitBeat(CAST_INTRO_MS / speed)
+      if (token !== playback) return
+      cutIn.value = null
+      const casts = beats.slice(shot.start, shot.end + 1)
+      const ranged = casts.filter(b => b.kind === 'hit' && !isMeleeBeat(b, actor.heroCombat.id))
+      const targets = ranged.length ? ranged.map(b => b.defenderId) : casts.some(b => isMeleeBeat(b, actor.heroCombat.id)) ? [] : casts.flatMap(b => b.events.map(e => e.defenderId))
+      trackActor(actor.memberId, CAST_ZOOM_MS / speed, targets)
+      await waitBeat(CAST_ZOOM_MS / speed)
+      if (token !== playback) return
+      elapsed = performance.now() - start
+    }
+    const styleId = getBattleStyle(beat.attackerId, actor?.heroCombat?.id, beat.kind, beat.element)
     const style = battleStyles[styleId]
     const key = ++eventSeq.value
-    const move = beat === swordReturn && featuredStep ? 'sword-return' : null
-    const beatStep = move ? featuredStep : step
+    const rageShot = beat.ultimate && shots.find(s => s.ultimate && s.start <= index && index <= s.end)
+    const hold = rageShot ? ULTIMATE_HOLD_MS / (rageShot.end - rageShot.start + 1) : 0
+    const beatStep = ((cadence?.[index] ?? step) + hold) / speed
     const melee = !reduced && atLeast(quality, 'medium') && isMeleeBeat(beat, actor?.heroCombat?.id)
-    const prep = move || melee ? Math.round(beatStep * SWORD_IMPACT) : windup
-    const hasWindup = prep > 0 && ['hit', 'cast', 'shield', 'heal'].includes(beat.kind)
-    const startedAt = performance.now()
-    const sword = move ? { startedAt, step: beatStep } : null
-    const frame = { key, beat, styleId, style, step: beatStep, startedAt, reduced, move, sword, melee }
-    if (!featured && isBossFight.value && actor && beat.skillName && ['hit', 'cast', 'shield', 'heal'].includes(beat.kind)) {
+    const prep = melee ? Math.round(beatStep * SWORD_IMPACT) : cadence && !simple ? Math.round(beatStep * .32) : windup / speed
+    const hasWindup = prep > 0 && ['hit', 'cast', 'shield', 'heal','followup'].includes(beat.kind)
+    const startedAt = Math.max(start + elapsed, performance.now() - beatStep * .2)
+    elapsed += beatStep
+    const frame = { key, beat, styleId, style, step: beatStep, startedAt, reduced, melee, prep, heroId: actor?.heroCombat?.id }
+    if (!simple && !shots.some(shot => shot.start <= index && index <= shot.end) && (!cadence || (idleSteps && !beat.chainIndex)) && !featured && isBossFight.value && actor && beat.skillName && ['hit', 'cast', 'shield', 'heal'].includes(beat.kind)) {
       spotlight.value = {
         isBoss: true, ts: Date.now(), casterId: actor.memberId, casterName: actor.name, portrait: actor.portrait,
         style, skillName: beat.skillName, skillType: beat.kind === 'hit' ? 'skill_attack' : beat.kind === 'cast' ? (enemyActors.value.some(enemy => enemy.id === beat.defenderId) ? 'debuff' : 'buff') : beat.kind
       }
       featured = true
     }
-    // 近战编排从前摇起点接管（突进/出手在命中前播出）；回锋大演出（move）保留原 SVG 刀光管线
-    const meleeChoreo = melee && !move && !beat.isDodged && hasWindup && atLeast(quality, 'high') && !document.hidden
+    const meleeChoreo = melee && !beat.isDodged && hasWindup && !document.hidden && playMeleeChoreo(fieldRef.value, beat, {
+      heroId: actor.heroCombat.id, quality, signal: controller.signal,
+      prep: Math.max(0, startedAt + prep - performance.now()),
+    })
     if (hasWindup) {
       activeAttacker.value = beat.attackerId
       beatFrame.value = { ...frame, phase: 'windup', marks: [], meleeFx: meleeChoreo }
-      if (meleeChoreo) playMeleeChoreoFx(frame, prep)
       await waitBeat(Math.max(0, startedAt + prep - performance.now()))
       if (token !== playback) return
     }
+    registerChain(beat)
     beatFrame.value = { ...frame, phase: 'impact', marks: applyImpact(beat), meleeFx: meleeChoreo }
     // 打击瞬间：近战编排已接管则跳过；其余走 pixelfx impacts 命中特效 + 分级震屏 + 顿帧
-    if (!meleeChoreo) playBeatImpactFx(beat, style)
+    if (!simple && !meleeChoreo) playBeatImpactFx(beat, style)
+    if (!simple && !melee && actor?.heroCombat) playSchoolFx(beat, actor.heroCombat.id, controller.signal)
     playSound(beat, styleId, isBossFight.value)
-    const recallAt = move ? Math.round(beatStep * SWORD_RECALL) : beatStep
-    await waitBeat(Math.max(0, startedAt + recallAt - performance.now()))
+    await waitBeat(Math.max(0, startedAt + beatStep - performance.now()))
     if (token !== playback) return
-    if (move) {
-      beatFrame.value = { ...beatFrame.value, phase: 'recovery' }
-      await waitBeat(Math.max(0, startedAt + beatStep - performance.now()))
+    if (shots.some(shot => shot.end === index)) {
+      stopCamera(CAST_RETURN_MS / speed)
+      await waitBeat(CAST_RETURN_MS / speed)
       if (token !== playback) return
+      elapsed = performance.now() - start
     }
   }
   syncPacket(packet.hp, packet.resources)
@@ -773,6 +944,7 @@ watch(() => props.encounter?.presentation, async (packet, prior) => {
   if (beatFrame.value) beatFrame.value = { ...beatFrame.value, phase: 'rest', marks: [] }
   clearTransient()
   playing.value = false
+  emit('playback-end', packet)
 }, { immediate: true })
 
 function handleVisibility() {
@@ -780,6 +952,7 @@ function handleVisibility() {
   if (!document.hidden && navigator.onLine !== false) return
   cancelPlayback()
   syncPacket(previousPacket?.hp, previousPacket?.resources)
+  emit('playback-end', previousPacket)
   shownIntent.value = previousPacket?.nextBossIntent
   entrance.value = false
 }
@@ -793,7 +966,7 @@ watch([() => props.encounter?.inProgress, playing], ([inProgress, busy]) => {
   if (!encounter?.enemy || !encounter.round || inProgress !== false || busy || lastResultScene === sceneKey.value) return
   lastResultScene = sceneKey.value
   const victory = enemiesDefeated.value
-  if (!isBossFight.value || victory && playerStore.bossKillAnimation || document.hidden) return
+  if (!isBossFight.value || document.hidden || motionPreference.matches || effectiveQuality.value === 'low') return
   if (!victory && encounter.players.some(p => p.currentHealth > 0)) return
   resultCinematic.value = { show: true, type: victory ? 'victory' : 'defeat', key: sceneKey.value }
   resultHideTimer = setTimeout(() => { resultCinematic.value.show = false }, motionDuration(1400))
@@ -3311,6 +3484,19 @@ html.fx-medium .crit-slash-line, html.fx-medium .crit-flash-radial { will-change
   }
 }
 .battle-field { position: relative; isolation: isolate; container-type: inline-size; }
+.cast-viewport { position:relative; overflow:hidden; border-radius:14px; isolation:isolate; }
+.cast-camera { transform-origin:0 0; }
+.rage-impact { position:absolute; inset:0; overflow:hidden; color:var(--ink); pointer-events:none; z-index:17; background:radial-gradient(ellipse,transparent 38%,#04162270); animation:rage-edge var(--duration) both; }
+.rage-impact b { position:absolute; bottom:6%; left:50%; translate:-50%; padding:4px 24px; font:700 19px var(--ui-font-serif,serif); letter-spacing:.25em; white-space:nowrap; text-shadow:0 0 8px currentColor; background:linear-gradient(90deg,transparent,#07131dee 30% 70%,transparent); }
+.rage-impact i { position:absolute; top:50%; left:50%; width:36%; height:2px; background:linear-gradient(90deg,transparent,currentColor,#fff7df); transform-origin:left center; animation:rage-beam var(--duration) both; }
+.rage-impact.medicine i { height:9px; border-radius:100% 0; }
+.rage-impact.fire i { height:6px; clip-path:polygon(0 15%,80% 0,100% 50%,60% 100%); }
+.rage-impact.guard i { height:4px; box-shadow:0 6px 0 currentColor; }
+.rage-impact.array i { height:1px; box-shadow:0 0 6px 1px currentColor; }
+@keyframes rage-edge { 0% { opacity:0 } 34%,72% {opacity:1} 100% {opacity:0} }
+@keyframes rage-beam { from {transform:rotate(var(--angle)) translateX(155%)} 33% {transform:rotate(var(--angle)) translateX(52%)} to {transform:rotate(var(--angle)) translateX(185%)} }
+.tracking .cast-camera { will-change:transform; }
+.tracking::after { content:''; position:absolute; inset:0; pointer-events:none; box-shadow:inset 0 0 38px #06101caa; border-block: 2px solid #ffe5a671; }
 /* 顿帧：暴击/重击瞬间冻结场内 CSS 动画（pixelfx 画布走 rAF 不受影响） */
 .battle-field.is-hitstop *, .battle-field.is-hitstop *::before, .battle-field.is-hitstop *::after { animation-play-state: paused !important; }
 @media (prefers-reduced-motion: reduce) { .battle-field.is-hitstop * { animation-play-state: running; } }
@@ -3480,6 +3666,41 @@ html.fx-medium .crit-slash-line, html.fx-medium .crit-flash-radial { will-change
   text-shadow: 0 0 10px color-mix(in srgb, var(--action-color, #c9a85e) 55%, transparent);
 }
 .battle-stage .action-source { color: #b9b09b; }
+.battle-stage.is-practice .battle-log-zone { padding: 0; margin: 4px 0; border: 0; }
+.battle-stage.is-practice .battle-action-strip { margin: 0; }
+.battle-stage.is-practice .stage-heading { display: none; }
+.battle-stage.is-practice .stage-badges { margin-inline-end: auto; }
+.battle-stage .view-switch-btn { min-height: 32px; font-size: 12px; padding: 5px 9px; }
+.battle-stage .stage-heading { min-width: 0; }
+.battle-stage .stage-header .stage-enemy-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.battle-stage .battle-field { border-radius: 14px; overflow: hidden; }
+@media (max-width: 560px) {
+  .battle-stage.arena { padding: 7px; }
+  .battle-stage .stage-header { padding: 5px 3px; gap: 4px; }
+  .battle-stage .view-switch-btn { padding-inline: 6px; font-size: 11px; }
+  .battle-stage .stage-header .stage-heading { justify-content: center; }
+  .battle-stage .resource-legend { margin: 4px 0; font-size: 10px; }
+  .battle-stage .battle-log-zone .battle-log-list { max-height: 66px; overflow: hidden; }
+}
+.battle-stage .chain-readout {
+  position: absolute; z-index: 20; top: 7px; left: 0; padding: 5px 30px 7px 13px;
+  pointer-events: none; color: #f7ddac; font: 700 13px/1.12 'KaiTi', serif;
+  text-shadow: 0 2px 3px #051419; background: linear-gradient(102deg,#071b23ef 15%,#0b232acf 77%,transparent 78%);
+}
+.chain-readout b { display: inline-block; font: italic 900 29px/1 Georgia,serif; margin-right: 4px; color: #fff4cb; }
+.chain-readout strong { margin-left: 9px; color: #adf6ed; letter-spacing: .1em; }
+.chain-readout small { font: 11px/1.2 system-ui; color: #c1d9d4; }
+.chain-readout em { font: 700 14px/1 Georgia; color: #ffdf96; }
+.chain-readout.perfect b { color: #ffca69; text-shadow: 0 0 11px #ff8b32; }
+.chain-line { display: flex; gap: 4px; margin: 4px 0; transform: skewX(-30deg); }
+.chain-line i { flex: 1; height: 4px; background: #e4f6ef38; }
+.chain-line i.landed { background: #91eee1; box-shadow: 0 0 7px #76ffe79a; }
+.perfect .chain-line i { background: #ffdb89; box-shadow: 0 0 7px #ffd888; }
+.chain-line i.miss { background: #cb756d; }
+@media (prefers-reduced-motion: no-preference) {
+  .battle-stage:not(.quality-low) .chain-readout b { animation: count-hit .19s ease-out; }
+  @keyframes count-hit { from { transform: translateX(-4px) scale(1.48); } }
+}
 
 /* 实时战报 → 卷轴底 + 金色刻线 */
 .battle-stage .battle-log-zone {
@@ -3521,4 +3742,23 @@ html.fx-medium .crit-slash-line, html.fx-medium .crit-flash-radial { will-change
 .battle-stage .boss-intent strong { font-family: 'STKaiti', 'KaiTi', serif; font-size: 14px; letter-spacing: 0.06em; }
 @keyframes boss-intent-pulse { 0%, 100% { box-shadow: 0 0 6px #b3412e99; } 50% { box-shadow: 0 0 14px #ff8a6bcc; } }
 @media (prefers-reduced-motion: reduce) { .battle-stage .boss-intent::before { animation: none; } }
+.orb-loot { position:absolute; z-index:25; top:46%; left:50%; transform:translateX(-50%); color:#ffdf96; padding:10px 20px; white-space:nowrap; background:#051622ef; border-block:1px solid #ecca83; }
+.field-tools { display:grid; grid-template-columns:1.55fr repeat(5,1fr); gap:3px; }
+.field-tools button { color:#ffe5b4; font:600 12px system-ui; min-height:42px; padding:0; background:linear-gradient(165deg,#23464c,#0e2029); border:1px solid #dcb97050; border-radius:5px; }
+.field-tools button[aria-pressed=true] { color:#85ffda; border-color:currentColor; }
+.battle-report { font:13px/1.8 system-ui; color:#e0efe7; max-height:26dvh; overflow:auto; }
+.battle-report summary { padding:8px 0; color:#f5d497; cursor:pointer; }
+.battle-stage.cinema { position:fixed!important; inset:0; background:#07141f; margin:0; z-index:9010; height:100dvh; max-width:none; overflow:auto; padding:max(8px,env(safe-area-inset-top)) 6px max(8px,env(safe-area-inset-bottom)); box-sizing:border-box; }
+.battle-stage.cinema :deep(.td-arena) { height:calc(100dvh - 326px); }
+.battle-stage.cinema { color:#e8d4ae; }
+.battle-stage.cinema :is(.resource-legend,.battle-log-list,.battle-log-header) { display:none; }
+@media (max-width:700px) and (orientation:portrait) {
+ .battle-stage:not(.is-practice) :is(.battle-log-list,.resource-legend,.battle-log-header,.stage-badges) { display:none; }
+ .battle-stage .battle-log-zone { margin:0; padding:4px; }
+ .battle-stage:not(.is-practice) .stage-header { margin-bottom:4px; }
+ .battle-stage .battle-action-strip { margin:0 0 4px; }
+ .battle-stage .chain-readout { top:39%; }
+ .battle-stage .stage-header { flex-wrap:nowrap; }
+ .battle-stage .stage-zone,.battle-stage .stage-dot { display:none; }
+}
 </style>

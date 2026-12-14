@@ -9,13 +9,14 @@
         </div>
         <button type="button" class="btn btn-small" autofocus @click="dialog.close()">关闭</button>
       </header>
-      <p class="chain-tip">点击技能按顺序收入连招（最多 {{ SKILL_CHAIN_MAX }} 式，可重复）。强敌战首回合起按序施放：旧版弟子逐回合依次放出；五主角按连招优先序尝试（仍受冷却 / 灵力 / 技能条件约束，并覆盖本场战意预设）。不编排则沿用常规战斗 AI。</p>
+      <p class="chain-tip">五主角填满 {{ SKILL_CHAIN_MAX }} 格，遇首领或精英时首回合按序连放。重复招式共享冷却，逐式扣灵；条件不足跳过该式。未满五格或后续回合按优先级出招，旧版弟子逐轮施放。</p>
 
       <div v-if="!members.length" class="chain-empty">队伍为空，请先在修炼页编组出战队伍。</div>
       <section v-for="m in members" :key="m.id" class="chain-member" :class="{ focused: m.id === focusMemberId }">
         <header class="member-head">
           <span class="member-name">{{ m.name }}</span>
           <span class="member-school">{{ m.skillSchoolName || m.schoolName || '' }}</span>
+          <button v-if="swordOrder(m)" type="button" class="auto-chain" @click="store.setSkillChain(m.id, swordOrder(m))">填入五连</button>
           <button v-if="chainOf(m.id).length" type="button" class="btn-clear" @click="clearChain(m.id)">清空</button>
         </header>
         <div v-if="!equippedActives(m).length" class="chain-empty-small">尚未装备主动技能，先到修炼页装备技能。</div>
@@ -60,6 +61,14 @@ const members = computed(() => store.getTeamMembersDetail())
 function equippedActives(member) {
   const equipped = member.equippedSkills || []
   return (member.skills || []).filter(sk => sk && sk.type === 'active' && equipped.includes(sk.id))
+}
+function swordOrder(member) {
+  if (member.templateId !== 'shen-zhaoxue') return null
+  const skills = equippedActives(member)
+  const a = skills.find(s => s.name === '点寒')?.id
+  const b = skills.find(s => s.name === '回锋')?.id
+  const c = skills.find(s => s.name === '穿霜')?.id
+  return a && b ? [a, a, c || a, a, b] : null
 }
 function chainOf(memberId) {
   return store.getSkillChain(memberId)
@@ -114,7 +123,8 @@ small { color: #a4c8de; }
   background: #1a2233;
 }
 .chain-member.focused { border-color: #d8b45a; box-shadow: 0 0 0 1px #d8b45a55; }
-.member-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.member-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.auto-chain { background: #223b3a; color: #ffe1a2; padding: 7px 12px; border: 1px solid #bb9b62; border-radius: 7px; cursor: pointer; }
 .member-name { font-weight: 700; font-size: 15px; }
 .member-school { color: #8fa3b8; font-size: 12px; flex: 1; }
 .btn-clear {

@@ -28,6 +28,24 @@ export function loadFxManifest() {
   return manifestPromise
 }
 
+// Keep a bounded set of decoded sheets warm, never the entire library.
+const warm = new Map()
+export async function warmBattleFx(names) {
+  const manifest = await loadFxManifest()
+  await Promise.allSettled([...new Set(names)].map(name => {
+    const src = manifest[name]?.src
+    if (!src) return
+    if (!warm.has(src)) {
+      const img = new Image()
+      img.src = src
+      const ready = img.decode?.()?.catch(() => warm.delete(src))
+      warm.set(src, { img, ready })
+      if (warm.size > 14) warm.delete(warm.keys().next().value)
+    }
+    return warm.get(src).ready
+  }))
+}
+
 /**
  * 在容器内某点播放一张序列帧
  * @param container 需 position:relative/absolute
@@ -37,12 +55,14 @@ export function loadFxManifest() {
  * @param flip      水平镜像（目标在左侧时用）
  */
 export async function playFxAt(container, name, point, { size = 180, flip = false, fps, delay = 0, signal } = {}) {
+  const scheduledAt = performance.now() + delay
   const manifest = await loadFxManifest()
   const meta = manifest[name]
   if (!meta || !container || signal?.aborted) return null
   const start = () => {
     if (signal?.aborted) return null
     return playSpriteSheet(container, {
+      signal, scheduledAt, layer: 14,
       src: meta.src,
       cols: meta.cols,
       rows: meta.rows,
@@ -52,20 +72,22 @@ export async function playFxAt(container, name, point, { size = 180, flip = fals
       x: `${point.x}px`,
       y: `${point.y}px`,
     }).then(handle => {
+      if (handle?.el) handle.el.dataset.battleFx = name
       if (handle?.el && flip) handle.el.style.transform = 'translate(-50%,-50%) scaleX(-1)'
       return handle
     })
   }
-  if (!delay) return start()
-  return new Promise(resolve => setTimeout(() => resolve(start()), delay))
+  const remaining = scheduledAt - performance.now()
+  if (remaining <= 0) return start()
+  return new Promise(resolve => setTimeout(() => resolve(start()), remaining))
 }
 
 /** 顿帧：冻结容器内全部 WAAPI 动画 N 毫秒后恢复（CSS 动画由调用方挂 is-hitstop 类处理） */
 export function hitstop(field, ms = 60) {
   if (!field?.getAnimations || ms <= 0) return
-  const anims = field.getAnimations({ subtree: true })
+  const anims = field.getAnimations({ subtree: true }).filter(a => a.playState === 'running' && !a.effect?.target?.closest('.impact-layer'))
   anims.forEach(a => { try { a.pause() } catch { /* 已结束 */ } })
-  setTimeout(() => anims.forEach(a => { try { a.play() } catch { /* 已结束 */ } }), ms)
+  setTimeout(() => anims.forEach(a => { if (a.playState === 'paused' && a.effect?.target?.isConnected) a.play() }), ms)
 }
 
 /** 震屏：幅度随时间衰减。axis 决定主震方向（斩击走 x，砸地走 y） */
@@ -106,11 +128,7 @@ export function hitFlash(el, { strength = 1.7, duration = 150 } = {}) {
 /** 镜头推近后回弹（用 scale 属性，叠加在容器原有变换之上） */
 export function punchIn(el, { scale = 1.04, duration = 340, origin = '50% 50%' } = {}) {
   if (!el?.animate || scale <= 1) return null
-  const prev = el.style.transformOrigin
-  el.style.transformOrigin = origin
-  const anim = el.animate([{ scale: 1 }, { scale, offset: .22 }, { scale: 1 }], { duration, easing: 'ease-out' })
-  anim.finished?.then(() => { el.style.transformOrigin = prev }).catch(() => {})
-  return anim
+  return el.animate([{ scale: 1, transformOrigin: origin }, { scale, offset: .22 }, { scale: 1, transformOrigin: origin }], { duration, easing: 'ease-out' })
 }
 
 /**
@@ -127,7 +145,7 @@ export async function playMeleeBeat(field, plan, anchors, { attackerEl, defender
   const { feel } = plan
   const sizeOf = k => Math.max(120, targetSize * k)
   const tasks = plan.fx.map(item => {
-    const point = anchors[item.anchor] || anchors.target
+    const point = (item.at > 0 && item.anchor === 'attacker' ? anchors.strike : anchors[item.anchor]) || anchors.target
     if (!point) return null
     return playFxAt(field, item.name, point, {
       size: sizeOf(item.size),
@@ -142,12 +160,15 @@ export async function playMeleeBeat(field, plan, anchors, { attackerEl, defender
     if (signal?.aborted) return
     hitstop(field, feel.hitstop)
     onImpact?.(feel)
-    if (defenderEl) {
-      hitFlash(defenderEl, { strength: feel.flash })
-      knockback(defenderEl, { distance: feel.knock, direction })
-    }
-    shake(field, { intensity: feel.shake, duration: feel.shakeMs, axis: feel.shakeAxis })
-    punchIn(field, { scale: feel.zoom, origin: `${direction > 0 ? 62 : 38}% 50%` })
+    const animations = [
+      hitFlash(defenderEl, { strength: feel.flash }),
+      knockback(defenderEl, { distance: feel.knock, direction, duration: Math.min(280, feel.shakeMs) }),
+      shake(field, { intensity: feel.shake, duration: feel.shakeMs, axis: feel.shakeAxis }),
+      punchIn(field, { scale: feel.zoom, duration: Math.min(340, feel.shakeMs), origin: `${direction > 0 ? 62 : 38}% 50%` }),
+    ].filter(Boolean)
+    const cancel = () => animations.forEach(a => a.cancel())
+    signal?.addEventListener('abort', cancel, { once: true })
+    Promise.allSettled(animations.map(a => a.finished)).then(() => signal?.removeEventListener('abort', cancel))
   }, Math.max(0, impactDelay))
 
   await Promise.allSettled(tasks)
@@ -163,9 +184,22 @@ export async function playMeleeBeat(field, plan, anchors, { attackerEl, defender
  */
 export function playMeleeChoreo(field, beat, { heroId, prep = 0, quality = 'high', reduced = false, signal, onImpact } = {}) {
   if (!field || !beat) return false
-  const plan = meleePlan({ heroId, skillName: beat.skillName, crit: Boolean(beat.isCrit), heavy: beat.emphasis === 'heavy', quality, reduced })
+  const plan = meleePlan({ heroId, skillName: beat.skillName, crit: Boolean(beat.isCrit), heavy: beat.emphasis === 'heavy' || beat.chainIndex === 5, quality, reduced })
   if (!plan) return false
+  const linking = beat.chainIndex && beat.chainIndex < beat.chainSize
+  if (quality === 'medium' || linking) {
+    const f = plan.feel
+    f.shake = Math.min(linking ? 3 : 6, f.shake)
+    f.zoom = Math.min(linking ? 1.014 : 1.045, f.zoom)
+    f.knock = Math.min(linking ? 7 : 16, f.knock)
+    f.shakeMs = Math.min(linking ? 155 : 265, f.shakeMs)
+    f.hitstop = Math.min(linking ? 32 : 72, f.hitstop)
+    if (quality === 'medium') plan.fx = plan.fx.filter(item => item.name !== 'crit' || item.at === 0)
+  }
+  if (beat.chainIndex > 1) plan.fx = plan.fx.filter(item => item.anchor !== 'attacker' || item.at > 0)
+  if (linking) for (const item of plan.fx) if (item.at > 0) item.at = Math.min(item.at, 95)
   const bounds = field.getBoundingClientRect()
+  const scale = bounds.width / field.offsetWidth || 1
   const locate = id => {
     const key = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(String(id)) : String(id)
     const el = field.querySelector(`[data-battle-actor="${key}"]`)
@@ -175,10 +209,10 @@ export function playMeleeChoreo(field, beat, { heroId, prep = 0, quality = 'high
     if (!rect.width) return null
     return {
       el,
-      x: rect.left - bounds.left + rect.width / 2,
-      y: rect.top - bounds.top + rect.height * .45,
-      w: rect.width,
-      bottom: rect.bottom - bounds.top,
+      x: (rect.left - bounds.left + rect.width / 2) / scale,
+      y: (rect.top - bounds.top + rect.height * .45) / scale,
+      w: rect.width / scale,
+      bottom: (rect.bottom - bounds.top) / scale,
     }
   }
   const from = locate(beat.attackerId)
@@ -188,12 +222,12 @@ export function playMeleeChoreo(field, beat, { heroId, prep = 0, quality = 'high
   const anchors = {
     attacker: { x: from.x, y: from.y },
     target: { x: to.x, y: to.y },
-    strike: { x: from.x + (to.x - from.x) * .72, y: to.y },
+    strike: { x: to.x - direction * Math.min(to.w * .28, Math.abs(to.x - from.x) * .4), y: to.y },
     ground: { x: to.x, y: to.bottom - 18 },
   }
   playMeleeBeat(field, plan, anchors, {
     attackerEl: from.el, defenderEl: to.el, direction,
-    targetSize: to.w, impactDelay: prep, signal, onImpact,
+    targetSize: Math.min(field.offsetWidth * .36, to.w), impactDelay: prep, signal, onImpact,
   })
   return true
 }

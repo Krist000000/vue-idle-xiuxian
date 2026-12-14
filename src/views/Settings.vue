@@ -96,23 +96,20 @@
           </p>
         </div>
 
-        <!-- 击杀BOSS立绘突入动画 -->
+        <!-- 保留旧开关键，沿用玩家的演出偏好 -->
         <div class="setting-row">
-          <label class="setting-label">击杀BOSS动画</label>
+          <label class="setting-label">五式、绝式与怒气大招特写</label>
           <div class="setting-input-group">
             <button
               class="btn"
               :class="playerStore.bossKillAnimation ? 'btn-success' : 'btn-outline'"
               @click="toggleBossKillAnimation"
             >
-              {{ playerStore.bossKillAnimation ? '已开启（击杀BOSS时立绘突入演出）' : '已关闭' }}
+              {{ playerStore.bossKillAnimation ? '已开启（立绘与跟拍）' : '已关闭' }}
             </button>
           </div>
           <p class="setting-hint">
-            击杀BOSS时，最后一击者的立绘从左下突入、中心旋转、右上消失，纯CSS动画对挂机性能无负担。
-          </p>
-          <p class="setting-hint">
-            立绘选择：在「人物」页点击任意角色立绘打开欣赏弹窗，切换到喜欢的皮肤后点「设为击杀动画立绘」即可固定使用该立绘；不设置则默认跟随斩杀者（最后一击者）。
+            五式、指定绝式和满怒大招先显示角色立绘，再拉近镜头跟拍。简效、低画质或减少动态效果时跳过。
           </p>
         </div>
 
@@ -818,7 +815,7 @@
     playerStore.saveData()
   }
 
-  // 击杀BOSS动画开关
+  // 五连击演出开关
   const toggleBossKillAnimation = () => {
     playerStore.bossKillAnimation = !playerStore.bossKillAnimation
     localStorage.setItem('bossKillAnimation', playerStore.bossKillAnimation)

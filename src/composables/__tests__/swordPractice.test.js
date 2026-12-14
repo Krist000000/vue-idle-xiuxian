@@ -3,7 +3,8 @@ import { createSwordPractice } from '../../plugins/swordPractice.js'
 import { createHeroRoster } from '../../plugins/heroProgression.js'
 import { getBattleTiming } from '../../plugins/battlePresentation.js'
 import { isMeleeBeat, meleeKeyframes, meleeStop } from '../../plugins/meleeMotion.js'
-import { sampleSwordSlash, swordFrameAt, SWORD_IMPACT, SWORD_RECALL, SWORD_RELEASE } from '../../plugins/swordMotion.js'
+import { swordFrameAt, SWORD_IMPACT, SWORD_RELEASE } from '../../plugins/swordMotion.js'
+import { meleePlan } from '../../plugins/meleeChoreo.js'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -30,19 +31,14 @@ it('plays 回锋 with the actual level-one loadout, without borrowing later skil
   expect(replay.step().presentation).toMatchObject({ round: 1, hp: first.hp })
 })
 
-it('holds the completed slash through impact and fades it only once during recovery', () => {
+it('回锋按完整动作帧收势，不循环短挥斩', () => {
   expect(swordFrameAt(0)).toBe(0)
   expect(swordFrameAt(SWORD_RELEASE)).toBe(7)
   expect(swordFrameAt(SWORD_IMPACT)).toBe(8)
   expect(swordFrameAt(1)).toBe(17)
-  expect(sampleSwordSlash(SWORD_RELEASE)).toMatchObject({ reveal: 0, opacity: 0 })
-  expect(sampleSwordSlash(SWORD_IMPACT)).toMatchObject({ reveal: 1, opacity: 1 })
-  expect(sampleSwordSlash(.72)).toMatchObject({ reveal: 1, opacity: 1, body: 1 })
-  expect(sampleSwordSlash(SWORD_RECALL).opacity).toBe(1)
-  for (let t = 72; t < 100; t++) {
-    expect(sampleSwordSlash((t + 1) / 100).opacity).toBeLessThanOrEqual(sampleSwordSlash(t / 100).opacity)
-  }
-  expect(sampleSwordSlash(1).opacity).toBe(0)
+  const frames = Array.from({length: 101}, (_, i) => swordFrameAt(i / 100))
+  expect([...new Set(frames)]).toEqual(Array.from({length: 18}, (_, i) => i))
+  expect(frames).toEqual([...frames].sort((a, b) => a - b))
   expect(getBattleTiming('medium', 'normal', 2, false, false, true)).toEqual({ step: 590, featuredStep: 1860, windup: 194 })
   expect(getBattleTiming('high', 'normal', 2, true, false, true).featuredStep).toBe(0)
 })
@@ -59,4 +55,10 @@ it('stops a melee attack next to its target at impact and returns to the origina
   const frames = meleeKeyframes(stop.x - 70, stop.y - 100, true)
   expect(frames[0].transform).toBe(frames.at(-1).transform)
   expect(frames.find(frame => frame.offset === SWORD_IMPACT).transform).toBe(frames.find(frame => frame.offset === .29).transform)
+})
+
+it('回锋使用重斩与碎冰命中', () => {
+  const plan = meleePlan({ heroId: 'shen-zhaoxue', skillName: '回锋', quality: 'medium' })
+  expect(plan.fx.map(f => f.name)).toEqual(['dashSurge', 'slashHeavy', 'frostShatter', 'sheath'])
+  expect(plan.feel.knock).toBeGreaterThan(0)
 })

@@ -136,7 +136,7 @@ playUnitFx(fieldEl, unitArtEl, pickDeathFx(tier), { color: deathColor(tier), fit
 
 **单位级实装覆盖（2026-12，全部 pixelfx/tsParticles/party.js，直连子模块动态 import）**：
 - 怪物死亡（TopDownStage）：杂兵 `spawn/soul-rise` 魂魄升天 → 精英 `explosions/small-explosion` → 首领 `explosions/big-explosion`，按阶级配色放大；我方倒下播魂魄离体。按 hp 跃变(>0→≤0)触发。
-- 怪物入场（TopDownStage）：换一场战斗时敌方 `spawn/summon-rise` 错峰升起（120ms + i×160ms）。
+- 怪物入场（TopDownStage）：换一场战斗时杂兵 `impacts/ground-slam` 砸地落定、精英/首领 `nature/quake` 震裂地面，错峰（120ms + i×160ms）；不用召唤阵（召唤阵仅留给抽卡）。
 - 首领灵气（TopDownStage，仅极致档）：首领立绘常驻 `shadow/soul-drain` 循环魂绕，敌方主色调色板，切换/卸载即清理。
 - 持续状态（BattleStatusFx）：眩晕/冰冻/灼烧/中毒/流血 + 新增感电 `lightning/ball-lightning`、护盾 `holy/blessing`（均循环，高/极致档）。
 - 首领击杀（BossKillCinematic）：斩杀瞬间 tsParticles 金色纸屑三波 + party.js 灵光，叠加在原 CSS 立绘演出上。

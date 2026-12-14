@@ -35,7 +35,7 @@
                   @click="handleMenuClick(item.key)"
                 >
                   <n-icon class="nav-icon">
-                    <component :is="item.icon" />
+                    <DaoIcon :name="item.key"><component :is="item.icon" /></DaoIcon>
                   </n-icon>
                   <span class="nav-label">{{ item.label }}</span>
                 </div>
@@ -60,14 +60,14 @@
               </div>
               <div class="resource-bar">
                 <div class="resource-item crystal">
-                  <n-icon class="resource-icon"><StarOutlined /></n-icon>
+                  <n-icon class="resource-icon"><DaoIcon name="crystal" /></n-icon>
                   <div class="resource-content">
                     <span class="resource-label">幻灵结晶</span>
                     <span class="resource-value">{{ formatNumber(animatedCrystals) }}</span>
                   </div>
                 </div>
                 <div class="resource-item gold">
-                  <n-icon class="resource-icon"><DollarOutlined /></n-icon>
+                  <n-icon class="resource-icon"><DaoIcon name="gold" /></n-icon>
                   <div class="resource-content">
                     <span class="resource-label">灵石</span>
                     <span class="resource-value">{{ formatNumber(animatedStones) }}</span>
@@ -104,13 +104,7 @@
                 </span>
                 <span class="cultivation-text">{{ formatNumber(animatedCultivation) }}</span>
               </div>
-              <div class="cultivation-progress">
-                <div class="progress-bar">
-                  <div class="progress-fill cultivation-pool-fill" style="width: 100%">
-                    <div class="progress-shimmer"></div>
-                  </div>
-                </div>
-              </div>
+              <div class="qi-trail" aria-hidden="true"></div>
             </div>
 
             <!-- 主内容区 -->
@@ -125,9 +119,9 @@
             </main>
 
             <!-- 底部导航栏 -->
-            <nav class="bottom-nav">
+            <nav class="bottom-nav mobile-dock" aria-label="主要功能">
               <div class="bottom-nav-inner">
-                <div
+                <button
                   v-for="item in visibleMenuItems"
                   :key="item.key"
                   class="nav-item"
@@ -135,17 +129,21 @@
                   @click="handleMenuClick(item.key)"
                 >
                   <n-icon class="nav-icon">
-                    <component :is="item.icon" />
+                    <DaoIcon :name="item.key"><component :is="item.icon" /></DaoIcon>
                   </n-icon>
                   <span class="nav-label">{{ item.label }}</span>
-                </div>
+                </button>
+                <button class="nav-item" :class="{ active: moreOpen || secondaryMenuItems.some(item => item.key === currentMenuKey) }" :aria-expanded="moreOpen" @click="moreOpen = !moreOpen">
+                  <n-icon class="nav-icon"><DaoIcon name="more" /></n-icon>
+                  <span class="nav-label">{{ moreOpen ? '收起' : '更多' }}</span>
+                </button>
               </div>
             </nav>
 
             <!-- 第二排导航栏 -->
-            <nav class="bottom-nav bottom-nav-secondary">
+            <nav v-if="moreOpen" class="bottom-nav mobile-sheet" aria-label="更多功能" @click.self="moreOpen=false">
               <div class="bottom-nav-inner">
-                <div
+                <button
                   v-for="item in secondaryMenuItems"
                   :key="item.key"
                   class="nav-item"
@@ -153,18 +151,16 @@
                   @click="handleMenuClick(item.key)"
                 >
                   <n-icon class="nav-icon">
-                    <component :is="item.icon" />
+                    <DaoIcon :name="item.key"><component :is="item.icon" /></DaoIcon>
                   </n-icon>
                   <span class="nav-label">{{ item.label }}</span>
-                </div>
+                </button>
                 <!-- 底部存档按钮：保存至当前所在存档槽 -->
                 <SaveButton />
               </div>
             </nav>
             </div>
 
-            <!-- 击杀BOSS立绘演出：全局挂载，任意页面挂机/挑战击杀BOSS都能弹出 -->
-            <BossKillCinematic />
             <!-- 人物 BOSS 入场演出：立绘从上而下在屏幕中间展示后从下方滑出 -->
             <CharacterBossIntro />
             <!-- 突破境界演出：全局挂载，监听 breakthroughCount 变化自动触发 -->
@@ -250,7 +246,6 @@
     HomeOutlined,
     SmileOutlined,
     ArrowUpOutlined,
-    DollarOutlined,
     StarOutlined,
     FireOutlined,
     ShoppingOutlined
@@ -261,9 +256,9 @@ import { useDebugLog, exportLogs, clearLogs } from './composables/useDebugLog'
 import { initCharacterDefs } from './plugins/characters'
 import { loadSharedPetPortraits, loadPetSkinsManifest } from './plugins/pets'
 import SaveButton from './components/SaveButton.vue'
+import DaoIcon from './components/DaoIcon.vue'
 // 演出组件改为异步组件：它们依赖 useIdleSystem（约 280KB 单体模块），
 // 异步化后整块从首屏主 chunk 拆出，仅在 BOSS 击杀/突破等演出发生时按需加载
-const BossKillCinematic = defineAsyncComponent(() => import('./components/BossKillCinematic.vue'))
 const CharacterBossIntro = defineAsyncComponent(() => import('./components/CharacterBossIntro.vue'))
 const BreakthroughEffect = defineAsyncComponent(() => import('./components/BreakthroughEffect.vue'))
 
@@ -543,13 +538,10 @@ const BreakthroughEffect = defineAsyncComponent(() => import('./components/Break
     })
   })
 
-  const visibleMenuItems = computed(() => {
-    return filteredMenuItems.value.slice(0, Math.ceil(filteredMenuItems.value.length / 2))
-  })
-
-  const secondaryMenuItems = computed(() => {
-    return filteredMenuItems.value.slice(Math.ceil(filteredMenuItems.value.length / 2))
-  })
+  const moreOpen = ref(false)
+  const dockKeys = ['cultivation', 'exploration', 'alchemy', 'inventory']
+  const visibleMenuItems = computed(() => filteredMenuItems.value.filter(item => dockKeys.includes(item.key)))
+  const secondaryMenuItems = computed(() => filteredMenuItems.value.filter(item => !dockKeys.includes(item.key)))
 
   const allMenuItems = computed(() => filteredMenuItems.value)
 
@@ -613,6 +605,7 @@ const BreakthroughEffect = defineAsyncComponent(() => import('./components/Break
   // 玩家按 ESC 关闭当前最表层弹窗
   const handleEscKey = (e) => {
     if (e.key !== 'Escape') return
+    if (moreOpen.value) { moreOpen.value = false; return }
     e.preventDefault()
     e.stopPropagation()
     // 1) 找到页面上所有可见的弹窗/遮罩/对话框
@@ -690,6 +683,7 @@ const BreakthroughEffect = defineAsyncComponent(() => import('./components/Break
   const currentMenuKey = computed(() => route.path.slice(1))
 
   const handleMenuClick = key => {
+    moreOpen.value = false
     router.push(`/${key}`)
   }
 
@@ -1189,9 +1183,14 @@ const BreakthroughEffect = defineAsyncComponent(() => import('./components/Break
     border-top: 1px solid rgba(201, 168, 94, 0.18);
   }
 
-  .bottom-nav-secondary {
-    border-top: none;
+  .mobile-dock {
     padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .bottom-nav button.nav-item { font:inherit; background:transparent; border:none; padding:0; }
+  @media(max-width:1023px) {
+    #app .mobile-sheet { position:fixed; inset:0 0 calc(54px + env(safe-area-inset-bottom, 0px)); z-index:101; display:flex; align-items:end; background:#020c177a; }
+    .mobile-sheet .bottom-nav-inner { display:grid; grid-template-columns:repeat(4,1fr); width:100%; height:auto; padding:12px; max-height:85%; overflow:auto; background:var(--dao-surface); border-top:1px solid var(--dao-edge); }
+    .mobile-sheet .bottom-nav-inner .nav-item { height:64px; width:100%; max-width:none; margin:0; }
   }
 
   .bottom-nav-inner {

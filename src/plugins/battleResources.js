@@ -22,6 +22,7 @@ export function restoreBattleSpirit(actor, amount) {
 export function getBattleResources(actor) {
   return {
     shield: getCombatShield(actor),
+    ...(actor?.rage && { rage: actor.rage.value }),
     spirit: actor?.currentHealth > 0 ? actor.battleSpirit : undefined
   }
 }

@@ -548,7 +548,7 @@ function generateGear() {
   const item = buildGear(gear)
   if (gear.target === 'bag') store.addEquipment(item)
   else if (gear.target === 'account') { const old = store.equippedArtifacts[gear.slot]; if (old) store.items.push(old); store.equippedArtifacts[gear.slot] = item; store.recomputeAttributes() }
-  else { const m = store.sectMembers.find(x => x.id === gear.heroId) || store.sectMembers[0]; store.equipCharacterArtifact(m.id, item, gear.slot) }
+  else { const m = store.sectMembers.find(x => x.id === gear.heroId) || store.sectMembers[0]; store.items.push(item); store.equipCharacterArtifact(m.id, item, gear.slot) }
   store.queueSave(); flash(gearMsg, `已生成 ${item.name} +${item.enhanceLevel}`)
 }
 async function gearAllHeroes() {
