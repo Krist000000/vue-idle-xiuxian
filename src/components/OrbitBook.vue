@@ -6,10 +6,16 @@
     <nav><button v-for="t in ['宝珠','经脉','流派']" :key="t" :class="{lit:tab===t}" @click="tab=t">{{t}}</button></nav>
     <p role="status">{{notice || `宗门 ${book.wins} 胜 · ${book.last?'最近获得 '+book.last:'首胜必得御剑术'}`}}</p>
     <section v-if="tab==='宝珠'">
-     <div class="slots"><button v-for="i in 5" :key="i" :class="{lit:slot===i-1}" @click="slot=i-1; pick=null" @dragover.prevent @drop.prevent="slot=i-1; equip()">{{skill(i-1)?.name||'＋'}}</button></div>
-     <div class="thread"><button class="core" @click="filter='主动'">{{current?.name || '选主珠'}}</button><button v-for="i in 5" :key="i" :disabled="i>capacity(hero)" @click="wired[i-1]?unlink(i-1):filter='辅助'">{{gemMap[wired[i-1]]?.name || (i>capacity(hero)?'锁':'＋')}}</button></div>
-      <small>下场探索生效。自动战斗优先使用连珠技和主动珠，手动编排优先。每 5 胜或突破一境多一孔，最多五孔。仅直击技能可连珠，点已连宝珠卸下。</small>
-     <nav><button v-for="t in ['主动','辅助','触发','传说']" :key="t" :class="{lit:filter===t}" @click="filter=t;pick=null">{{t}}</button></nav>
+     <div class="slots"><button v-for="i in 5" :key="i" :class="{lit:slot===i-1}" @click="slot=i-1; selectSocket(0)" @dragover.prevent @drop.prevent="slot=i-1; socket=0; equip()">{{skill(i-1)?.name||'＋'}}</button></div>
+     <div class="thread">
+      <button class="core" :aria-pressed="socket===0" @click="selectSocket(0)">{{current?.name || '选主珠'}}</button>
+      <button v-for="i in 5" :key="i" :disabled="i>capacity(hero)" :aria-pressed="socket===i"
+        :aria-label="`第${i}孔 · ${gemMap[wired[i-1]]?.name || (i>capacity(hero)?'未解锁':'空孔')}`"
+        @click="selectSocket(i)">{{gemMap[wired[i-1]]?.name || (i>capacity(hero)?'锁':'＋')}}</button>
+     </div>
+     <button v-if="selectedGem" class="remove-gem" @click="unlink">取下第 {{socket}} 孔的「{{selectedGem.name}}」</button>
+     <small>下场探索生效。自动战斗优先使用连珠技和主动珠，手动编排优先。每 5 胜或突破一境多一孔，最多五孔。仅直击技能可连珠，点圆孔选中后可取下宝珠。</small>
+     <nav><button v-for="t in ['主动','辅助','触发','传说']" :key="t" :class="{lit:filter===t}" @click="t==='主动'?selectSocket(0):switchFilter(t)">{{t}}</button></nav>
      <div v-if="pick" class="card"><b>{{pick.name}} · {{book.ranks[pick.id]||0}}阶 × {{book.counts[pick.id]||0}}</b><p>{{pick.description}} <span v-if="pick.spiritCost"> · {{pick.spiritCost}}灵 / 冷却{{pick.cooldown}}轮</span></p>
       <nav v-if="book.ranks[pick.id]"><button class="lit" @click="equip">{{pick.type==='active'?'装入当前槽':'连入当前技能'}}</button><button v-if="pick.id.includes(':') && gemMap[pick.id]" :disabled="!canUpgrade" @click="upgrade">合成升阶</button><button :disabled="!(book.counts[pick.id]>1)" @click="salvage">回收</button></nav>
       <button v-else-if="!gemMap[pick.id]" @click="equip">装入本命技能</button>
@@ -55,6 +61,9 @@ const store=usePlayerStore(),book=store.orbBook,dlg=ref(),tab=ref('宝珠'),slot
 const heroes=computed(()=>store.sectMembers.filter(m=>m.heroProgression)),who=ref(props.memberId||heroes.value[0]?.id),hero=computed(()=>heroes.value.find(m=>m.id===who.value))
 const skill=i=>hero.value.skills.find(s=>s.id===hero.value.equippedSkills[i]),current=computed(()=>skill(slot.value))
 const wired=computed(()=>hero.value.orbit.links[current.value?.id]||[])
+// 0 是主珠，1–5 对应右侧五个珠孔。
+const socket=ref(0)
+const selectedGem=computed(()=>gemMap[wired.value[socket.value-1]])
 const shown=computed(()=>[...hero.value.skills.filter(s=>s.type==='active'&&!s.effect.orb),...gems].filter(g=>g.type===(filter.value==='主动'?'active':filter.value)).sort((a,b)=>Number(!!book.ranks[b.id])-Number(!!book.ranks[a.id])))
 const price=computed(()=>({传说:25,触发:10}[filter.value]||5)),canUpgrade=computed(()=>book.counts[pick.value.id]>=3 && book.ranks[pick.value.id]<5 && !['restore','trigger'].includes(pick.value.key))
 function save(t){notice.value=t;store.queueSave()}
@@ -63,17 +72,36 @@ function refresh(){heroes.value.forEach(sync);save('图鉴已更新')}
 function upgrade(){if(!canUpgrade.value)return;book.counts[pick.value.id]-=2;book.ranks[pick.value.id]++;refresh()}
 function salvage(){if(book.counts[pick.value.id]>1){book.counts[pick.value.id]--;book.dust++;save('星砂 +1')}}
 function craft(){if(book.dust>=price.value){book.dust-=price.value;book.ranks[pick.value.id]=1;book.counts[pick.value.id]=1;refresh()}}
-function unlink(i){wired.value.splice(i,1);save('宝珠已取下')}
+function switchFilter(type){
+ filter.value=type
+ pick.value=null
+}
+function selectSocket(i){
+ socket.value=i
+ switchFilter(i ? selectedGem.value?.type || '辅助' : '主动')
+ notice.value=i?`已选中第 ${i} 孔 · ${selectedGem.value?.name || '空孔'}`:`已选中主珠 · ${current.value?.name || '空槽'}`
+}
+function unlink(){
+ const ids=wired.value
+ ids[socket.value-1]=null
+ while(ids.length && !ids.at(-1))ids.pop()
+ save(`第 ${socket.value} 孔 · 宝珠已取下`)
+}
 function equip(){
  const m=hero.value,g=pick.value
  if(!g || (gemMap[g.id]&&!book.ranks[g.id]))return
  if(g.type==='active'){
   const result=store.equipSkill(m.id,slot.value,g.id)
-   notice.value=result.message;return
+    socket.value=0;notice.value=result.message;return
  }
  if(current.value?.category!=='attack')return notice.value='请先选中直击类主动技能'
- if(wired.value.includes(g.id)||wired.value.length>=capacity(m))return notice.value='已连接或珠孔已满'
- m.orbit.links[current.value.id]=[...wired.value,g.id];save(g.name+' · 已连接')
+  const free=i=>i<=capacity(m) && !wired.value[i-1]
+  const target=socket.value && free(socket.value) ? socket.value : [1,2,3,4,5].find(free)
+  if(wired.value.includes(g.id)||!target)return notice.value='已连接或珠孔已满'
+  const next=[...wired.value]
+  next[target-1]=g.id
+  m.orbit.links[current.value.id]=next
+  socket.value=target;save(`${g.name} · 已连接第 ${target} 孔`)
 }
 const selected=ref(0),node=computed(()=>nodes[selected.value]),active=computed(()=>hero.value.orbit.nodes),path=computed(()=>route(hero.value,selected.value)),lit=i=>active.value.includes(i)||path.value.includes(i)
 const cx=ref(0),cy=ref(0),scale=ref(1),query=ref('')
@@ -94,15 +122,26 @@ function undo(){active.value.pop();save('已退回末点')}
 const copy=o=>JSON.parse(JSON.stringify(o))
 function preset(i,write){const m=hero.value;m.presets||={}
  if(write)m.presets[i]=copy({label:m.equippedSkills.map((_,i)=>skill(i)?.name).filter(Boolean).join(' · '),orbit:m.orbit,skills:m.equippedSkills,chain:store.getSkillChain(m.id)})
- else{const p=copy(m.presets[i]);m.orbit=p.orbit;m.equippedSkills=p.skills;store.setSkillChain(m.id,p.chain)}
+  else{const p=copy(m.presets[i]);m.orbit=p.orbit;m.equippedSkills=p.skills;store.setSkillChain(m.id,p.chain);socket.value=0}
  save(write?'构筑已保存':'构筑已切换')
 }
-watch(hero,m=>{if(m){sync(m);center(rootOf(m));pick.value=null;slot.value=0;notice.value=''}},{immediate:true})
+watch(hero,m=>{if(m){sync(m);center(rootOf(m));pick.value=null;slot.value=0;socket.value=0;filter.value='主动';notice.value=''}},{immediate:true})
 onMounted(()=>dlg.value.showModal())
 </script>
 <style scoped>
 .atlas{margin:auto;padding:16px;box-sizing:border-box;width:min(100vw,640px);height:94dvh;max-height:100dvh;max-width:100vw;overflow:auto;overscroll-behavior:contain;border:1px solid #ad945c;border-radius:16px;color:#eee3c7;background:linear-gradient(#071922df,#08151efc),url('/jade-valley.webp') center/cover;font:14px/1.55 system-ui;scrollbar-width:thin}
 .atlas::backdrop{background:#020913d9}header,nav,.slots,.thread{display:flex;align-items:center;gap:5px;margin:9px 0}header{position:sticky;top:-16px;background:#091d28;z-index:2;justify-content:space-between;padding:8px 0}strong{font:26px Wendao,serif;color:#ffdb99}button,select,input{font:inherit;min-width:0;min-height:42px;cursor:pointer;color:#f9e0ab;border:1px solid #a28c605e;background:#112831;border-radius:7px;padding:4px 7px;touch-action:manipulation}nav>*,.slots>*{flex:1}.slots button{padding:2px;font-size:13px}.lit,.core{border-color:#e4bc74;color:#fff6d3;background:linear-gradient(140deg,#396560,#183639);box-shadow:inset 0 0 12px #ffda8429}button:disabled,.locked{opacity:.48}p,small{color:#acc8c5;margin:7px 0}small{font-size:12px}.thread{justify-content:space-around;background:linear-gradient(transparent 48%,#caa569 49% 51%,transparent 52%);padding:9px 0}.thread button{border-radius:50%;width:15%;aspect-ratio:1;padding:1px;font-size:12px;line-height:1.15;background:radial-gradient(circle at 30% 20%,#32615e,#0c1824);border-color:#f4ca80}.thread .core{color:#fff1c8;box-shadow:0 0 14px #ffc47066}.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}.grid small{display:block;margin:0}.card{background:#11242ce8;padding:12px;border-left:2px solid #deb777;margin:10px 0}.card b{color:#f2d69d}svg{width:100%;display:block;touch-action:none;background:radial-gradient(#17414a88,#06111c);border:1px solid #947441;cursor:grab}svg text{user-select:none}nav input{flex:2.5}
 @media(max-width:640px){.atlas{height:100dvh;border-radius:0;padding:max(12px,env(safe-area-inset-top)) 12px max(22px,env(safe-area-inset-bottom))}.grid button{padding:3px;font-size:13px}}
+.remove-gem{display:block;margin:0 auto 6px}
+.thread .core:not([aria-pressed="true"]){box-shadow:none}
+.thread button[aria-pressed="true"]{
+ position:relative;z-index:1;font-weight:700;color:#35200b;border-color:#fff7ce;
+ background:radial-gradient(circle at 35% 25%,#fff6ca,#ffcf70 60%,#c88530);
+ box-shadow:0 0 0 2px #372713,0 0 0 4px #ffe19c,0 0 16px 4px #ffbd4773;
+}
+.thread button[aria-pressed="true"]::after{
+ content:'✓';position:absolute;top:-6px;right:-3px;width:16px;line-height:16px;
+ border-radius:50%;background:#184844;border:1px solid #ffe19c;color:#fff5c3;font-size:12px;
+}
 svg text{pointer-events:none}
 </style>
