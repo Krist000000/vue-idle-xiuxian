@@ -58,7 +58,8 @@
     <!-- 战斗舞台：俯视演武场（默认） / 圆徽对决 -->
     <Teleport to="body" :disabled="practice">
       <HeroFinisher v-if="cutIn" :hero-id="cutIn.actor.heroCombat.id" :name="cutIn.actor.name" :portrait="cutIn.actor.castPortrait"
-        :skill="cutIn.skill" :ultimate="cutIn.ultimate" :signature="Boolean(cutIn.skill)" :quality="effectiveQuality" :speed="encounter.presentation.speed" />
+        :skill="cutIn.skill" :ultimate="cutIn.ultimate" :signature="Boolean(cutIn.skill)" :quality="effectiveQuality" :speed="encounter.presentation.speed"
+        :remote-target="cutIn.remoteTarget" :target-name="cutIn.targetName" :target-portrait="cutIn.targetPortrait" />
     </Teleport>
     <div class="cast-viewport" :class="{tracking: cameraActor}">
     <div ref="cameraRef" class="cast-camera">
@@ -897,7 +898,16 @@ watch(() => props.encounter?.presentation, async (packet, prior) => {
     if (actor && shot) {
       beatFrame.value = null
       chainHud.value = null
-      cutIn.value = { actor, skill: shot.skill, ultimate: shot.ultimate }
+      const shotBeats = beats.slice(shot.start, shot.end + 1)
+      const targetId = shotBeats.flatMap(item => item.events || [item]).find(item => item.defenderId)?.defenderId
+      const targetActor = enemyActors.value.find(enemy => enemy.id === targetId)
+      const targetMember = props.encounter.players.find(player => player.memberId === targetId)
+      const remoteTarget = Boolean(shot.ultimate && shotBeats.some(item => !isMeleeBeat(item, actor.heroCombat?.id)))
+      cutIn.value = {
+        actor, skill: shot.skill, ultimate: shot.ultimate, remoteTarget,
+        targetName: targetActor?.entity?.name || targetMember?.name || (enemyActors.value.length > 1 ? '敌方列阵' : ''),
+        targetPortrait: targetActor?.portrait || targetMember?.portrait || targetMember?.avatar || ''
+      }
       await waitBeat(CAST_INTRO_MS / speed)
       if (token !== playback) return
       cutIn.value = null
@@ -922,9 +932,14 @@ watch(() => props.encounter?.presentation, async (packet, prior) => {
     elapsed += beatStep
     const frame = { key, beat, styleId, style, step: beatStep, startedAt, reduced, melee, prep, heroId: actor?.heroCombat?.id }
     if (!simple && !shots.some(shot => shot.start <= index && index <= shot.end) && (!cadence || (idleSteps && !beat.chainIndex)) && !featured && isBossFight.value && actor && beat.skillName && ['hit', 'cast', 'shield', 'heal'].includes(beat.kind)) {
+      const targetActor = enemyActors.value.find(enemy => enemy.id === beat.defenderId)
+      const targetMember = props.encounter.players.find(player => player.memberId === beat.defenderId)
       spotlight.value = {
         isBoss: true, ts: Date.now(), casterId: actor.memberId, casterName: actor.name, portrait: actor.portrait,
-        style, skillName: beat.skillName, skillType: beat.kind === 'hit' ? 'skill_attack' : beat.kind === 'cast' ? (enemyActors.value.some(enemy => enemy.id === beat.defenderId) ? 'debuff' : 'buff') : beat.kind
+        style, skillName: beat.skillName, skillType: beat.kind === 'hit' ? 'skill_attack' : beat.kind === 'cast' ? (enemyActors.value.some(enemy => enemy.id === beat.defenderId) ? 'debuff' : 'buff') : beat.kind,
+        targetName: targetActor?.entity?.name || targetMember?.name || '',
+        targetPortrait: targetActor?.portrait || targetMember?.portrait || targetMember?.avatar || '',
+        isRemoteUltimate: Boolean(beat.ultimate && !isMeleeBeat(beat, actor.heroCombat?.id))
       }
       featured = true
     }

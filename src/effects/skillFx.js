@@ -20,6 +20,25 @@ export const SKILL_PIXEL_MAP = {
   star: 'holy/sunburst',            // 光系：圣光爆发
   impact: 'impacts/crit-hit',       // 战系：重击
   hexagram: 'arcane/magic-circle-cast', // 阵法：施法法阵
+  // 高阶技能专用演出。保留与属性系不同的动作轮廓，让后期技能有明确辨识度。
+  slashHeavy: 'melee/spin-slash',
+  thrust: 'melee/sword-slash',
+  skyRend: 'weather/god-rays',
+  frostShatter: 'ice/ice-spikes',
+  sheath: 'arcane/portal',
+  dashWind: 'nature/tornado',
+  swordMark: 'arcane/rune-circle',
+  guardClang: 'impacts/parry',
+  heavySlam: 'impacts/ground-slam',
+  groundCrack: 'nature/quake',
+  meteor: 'fire/meteor',
+  thunderclap: 'lightning/thunderclap',
+  starFall: 'arcane/star-fall',
+  bigExplosion: 'explosions/big-explosion',
+  blackHole: 'shadow/black-hole',
+  leafStorm: 'nature/leaf-storm',
+  whirlpool: 'water/whirlpool',
+  holyPillar: 'holy/holy-pillar',
 }
 
 function hexToRgb(hex) {

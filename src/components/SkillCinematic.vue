@@ -2,8 +2,19 @@
   <!-- 技能释放特写演出：嵌入 BattleStage 内，按技能类型分方位（攻击/debuff靠敌方，治疗/buff靠我方） -->
   <!-- pixelfx 开源代码特效 canvas：独立于 .skill-cinematic 的 v-if，定位/尺寸由播放运行时设置 -->
   <canvas ref="pixelCanvasRef" class="pixel-fx-canvas"></canvas>
-  <div v-if="show" class="skill-cinematic" :class="[sideClass, { 'in-battle': liveSpotlight }]" aria-hidden="true">
-      <template v-if="!liveSpotlight">
+  <div v-if="show" class="skill-cinematic" :class="[sideClass, { 'in-battle': liveSpotlight, 'is-remote-ultimate': remoteUltimate }]" :style="{ '--skill-color': skillColor }" aria-hidden="true">
+      <div v-if="remoteUltimate" class="live-focus-frame">
+        <div class="focus-target focus-target-left">
+          <div class="focus-target-label">{{ casterName }}</div>
+          <div v-if="casterAvatar" class="focus-target-art" :style="{ backgroundImage: `url(${casterAvatar})` }"></div>
+        </div>
+        <div class="focus-divider"><span>VS</span><i></i></div>
+        <div class="focus-target focus-target-right">
+          <div v-if="targetPortrait" class="focus-target-art" :style="{ backgroundImage: `url(${targetPortrait})` }"></div>
+          <div class="focus-target-label">{{ targetName || '敌方首领' }}</div>
+        </div>
+      </div>
+      <template>
       <!-- 极致档专属：暗场压暗 + 体积光 + 速度线 -->
       <div v-if="isUltra" :key="`dim-${animKey}`" class="cinematic-dim"></div>
       <div v-if="isUltra" :key="`rays-${animKey}`" class="cinematic-rays" :style="{ '--ray-color': skillColor }"></div>
@@ -144,6 +155,7 @@ const { skillCastEvent } = useIdleSystem()
 const props = defineProps({ event: Object, embedded: Boolean, lab: Boolean })
 const playerStore = usePlayerStore()
 const liveSpotlight = ref(false)
+const remoteUltimateFlag = ref(false)
 // 演出档位：ultra=暗场+体积光+慢镜头；high=全量；medium=去震屏灵光；low=仅横幅
 const isUltra = computed(() => normalizeFxQuality(playerStore.fxQuality) === 'ultra')
 
@@ -164,9 +176,12 @@ const skillName = ref('')
 const casterName = ref('')
 // 施法者全身立绘：从当前宗门成员中按名字匹配，展示"静美立绘"技能演出
 const casterAvatar = ref('')
+const targetName = ref('')
+const targetPortrait = ref('')
 const animKey = ref(0)
 const skillColor = ref('#DAA520')
 const skillFx = ref('star')
+const pixelFxType = ref('star')
 const flashBg = ref('rgba(255, 215, 0, 0.4)')
 const glowBg = ref('radial-gradient(circle, rgba(255, 215, 0, 0.5) 0%, transparent 70%)')
 // 当前技能类型（决定方位）与对应的 CSS class
@@ -264,6 +279,26 @@ function resolveSkillColor(name) {
   return DEFAULT_COLOR
 }
 
+// 高阶技能采用独立动作轮廓。属性色仍由基础系决定，避免同色技能看起来完全一样。
+const SKILL_FX_OVERRIDES = [
+  { keys: ['无垠一剑', '万痕归鞘', '天隙斩'], fx: 'skyRend' },
+  { keys: ['万灯照劫', '天炉封印', '百灯焚', '封炉'], fx: 'meteor' },
+  { keys: ['太一巡天', '星河倒卷', '百宿朝元'], fx: 'starFall' },
+  { keys: ['返照金丹', '万脉同春', '清微渡世'], fx: 'holyPillar' },
+  { keys: ['不动金关', '断岭', '山河壁'], fx: 'heavySlam' },
+  { keys: ['一线照夜', '照影'], fx: 'swordMark' },
+  { keys: ['幽', '冥', '万魂', '黑洞'], fx: 'blackHole' },
+  { keys: ['风暴', '龙卷'], fx: 'dashWind' },
+  { keys: ['潮', '海', '渊'], fx: 'whirlpool' },
+]
+
+function resolvePixelFx(name, base) {
+  const override = SKILL_FX_OVERRIDES.find(entry => entry.keys.some(key => name?.includes(key)))
+  return override?.fx || base || 'star'
+}
+
+const remoteUltimate = computed(() => liveSpotlight.value && remoteUltimateFlag.value)
+
 // ===== 同名去重：避免同一角色同名技能连续重复触发 =====
 // 上游 useIdleSystem 已修复：每回合最多触发 1 条事件 + 跨回合清理定时器
 // 此处再兜底：用 Map 记录所有 skillKey 的最后播放时间，挡住交替重复（A→B→A 序列）
@@ -316,6 +351,9 @@ watch(() => props.event || skillCastEvent.value, async (evt) => {
 
   skillName.value = evt.skillName || ''
   casterName.value = evt.casterName || ''
+  targetName.value = evt.targetName || ''
+  targetPortrait.value = evt.targetPortrait || ''
+  remoteUltimateFlag.value = Boolean(evt.isRemoteUltimate)
   // 按名字匹配施法者，取全身立绘用于横幅（找不到则只显示文字，不影响演出）
   try {
     const member = (playerStore.sectMembers || []).find(m => m && (evt.casterId ? m.id === evt.casterId : m.name === casterName.value))
@@ -326,6 +364,7 @@ watch(() => props.event || skillCastEvent.value, async (evt) => {
   const c = evt.style || resolveSkillColor(evt.skillName)
   skillColor.value = c.color
   skillFx.value = c.fx || 'star'
+  pixelFxType.value = resolvePixelFx(evt.skillName, skillFx.value)
   flashBg.value = c.flash
   glowBg.value = c.glow
   // 按技能类型决定方位：攻击/debuff/control 靠敌方一侧，其余靠我方一侧
@@ -334,11 +373,7 @@ watch(() => props.event || skillCastEvent.value, async (evt) => {
   animKey.value++
   show.value = true
   // 极致档延长演出并放慢特效（慢镜头）
-  scheduleAutoHide(liveSpotlight.value ? 920 : isUltra.value ? 3400 : 3000)
-  if (liveSpotlight.value) {
-    usePixelFxFlag.value = false
-    return
-  }
+  scheduleAutoHide(liveSpotlight.value ? (remoteUltimate.value ? 1650 : 1320) : isUltra.value ? 3400 : 3000)
 
   // pixelfx 开源代码特效（核心视觉）：13 系映射 + 属性色自动调色板
   // 2D canvas 绘制，无 WebGL 依赖，高/中画质通用；低画质与减弱动画只留横幅
@@ -348,11 +383,11 @@ watch(() => props.event || skillCastEvent.value, async (evt) => {
     try {
       const { playSkillPixelFx } = await import('../effects/skillFx.js')
       const stageH = pixelCanvasRef.value.parentElement?.clientHeight || 380
-      const pct = fxSide.value === 'left' ? '23%' : fxSide.value === 'right' ? '85%' : '50%'
-      const handle = await playSkillPixelFx(pixelCanvasRef.value, c.fx, c.color, {
-        fitHeight: Math.min(260, Math.round(stageH * 0.6)),
+      const pct = remoteUltimate.value ? '58%' : fxSide.value === 'left' ? '23%' : fxSide.value === 'right' ? '85%' : '50%'
+      const handle = await playSkillPixelFx(pixelCanvasRef.value, pixelFxType.value, c.color, {
+        fitHeight: Math.min(remoteUltimate.value ? 420 : 260, Math.round(stageH * (remoteUltimate.value ? 0.82 : 0.6))),
         x: pct, y: '50%', once: true,
-        timeScale: isUltra.value ? 0.62 : 1,
+        timeScale: remoteUltimate.value ? 0.78 : isUltra.value ? 0.62 : 1,
       })
       currentPixelHandle = handle
       usePixelFxFlag.value = true
