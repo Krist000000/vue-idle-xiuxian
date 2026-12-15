@@ -3,8 +3,8 @@
     <div class="rage-head">
       <strong>怒气 · 大招</strong>
       <span>{{ practice ? '蓄满后点击释放' : '满怒可预约下回合' }}</span>
-      <button v-if="!practice" type="button" :aria-pressed="controls.autoRage" @click="controls.autoRage = !controls.autoRage">
-        {{ controls.autoRage ? '自动释放' : '手动释放' }}
+      <button v-if="!practice" type="button" :aria-label="`切换大招策略：${controls.rageMode}`" @click="controls.rageMode = rageModes[(rageModes.indexOf(controls.rageMode)+1)%rageModes.length]">
+        {{ controls.rageMode }} ↻
       </button>
     </div>
     <div class="rage-slots">
@@ -23,7 +23,7 @@
 
 <script setup>
 import { computed } from 'vue'
-import { battleControls as controls } from '../plugins/battleControls.js'
+import { battleControls as controls, rageModes } from '../plugins/battleControls.js'
 import { RAGE_MAX, ultimates } from '../plugins/rage.js'
 
 const props = defineProps({ players: Array, resources: Object, playing: Boolean, practice: Boolean, online: Boolean, simple: Boolean })

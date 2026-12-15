@@ -51,6 +51,29 @@ describe('怒气独立结算', () => {
     expect(member.rage).toBeUndefined()
   })
 
+  it('智能留怒打强敌、避免普攻可收尾的目标，并允许危急救治和手动插队', () => {
+    const actors=[0,1,2].map(i=>idle.prepareDummyPractice(schoolTrial(i)).players[0])
+    const enemy=idle.prepareDummyPractice(schoolTrial(0)).enemy
+    for (const p of actors) p.rage.value=100
+    enemy.currentHealth=1e10
+    enemy.tier='normal';enemy.elite=false
+    expect(chooseUltimate(actors,'智能释放',enemy)).toBeFalsy()
+    expect(chooseUltimate(actors,'全力输出',enemy)).toBe(actors[0])
+    enemy.tier='elite'
+    expect(chooseUltimate(actors,'智能释放',enemy)).toBe(actors[0])
+    expect(chooseUltimate(actors,'仅限首领',enemy)).toBeFalsy()
+    enemy.tier='boss'
+    expect(chooseUltimate(actors,'仅限首领',enemy)).toBe(actors[0])
+    enemy.currentHealth=1
+    expect(chooseUltimate(actors,'智能释放',enemy)).toBeFalsy()
+    actors[0].currentHealth=1
+    expect(chooseUltimate(actors,'智能释放',enemy)).toBe(actors[2])
+    expect(chooseUltimate(actors,'手动释放',enemy)).toBeFalsy()
+    actors[1].rage.queued=true
+    expect(chooseUltimate(actors,'智能释放',enemy)).toBe(actors[1])
+    expect(chooseUltimate(actors,'手动释放',enemy)).toBe(actors[1])
+  })
+
   it('手动优先，眩晕和阵亡保留怒气但不能出招', () => {
     const actors = [0,1,2].map(i => idle.prepareDummyPractice(schoolTrial(i)).players[0])
     for (const p of actors) p.rage.value = 100

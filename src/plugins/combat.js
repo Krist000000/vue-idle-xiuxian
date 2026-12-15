@@ -403,6 +403,7 @@ class CombatManager {
         defenderId: defender.memberId ?? null,
         skillName: action?.skill?.name || special?.name || attacker._skillName,
         ...(action?.skill && { skillId: action.skill.id }),
+        ...(action?.spiritGain && { spiritGain: action.spiritGain }),
         ...(action?.skill?.links?.names?.length && { linkedOrbs: action.skill.links.names }),
         ...(action?.chainIndex && { chainIndex: action.chainIndex, chainSize: slot.total }),
         emphasis: special?.kind === 'strike' ? 'heavy' : undefined,

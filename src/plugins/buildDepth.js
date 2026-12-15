@@ -45,7 +45,7 @@ export const SIGILS_EXT = {
   comrade: { name: '同袍', tag: '辅', desc: '对队友治疗与护盾+6%，对自身-3%。' },
   startrack: { name: '星轨', tag: '节奏', desc: '星标记与协击阵同在时协击伤害+20%。' },
   bloodthirst: { name: '渴血', tag: '攻', desc: '直击吸血5%。' },
-  return: { name: '归元', tag: '节奏', desc: '普攻回灵8→16点。' }
+  return: { name: '归元', tag: '节奏', desc: '普攻回灵 +8 点。' }
 }
 // 50参悟（每技能甲乙两线互斥），mod 同 getSupportMods 形
 const I = (hero, skill, aName, aMods, bName, bMods) => ({ hero, skill, a: { name: aName, mods: aMods }, b: { name: bName, mods: bMods } })

@@ -429,29 +429,7 @@
               <span v-for="(fx, i) in idleDashboard.enemy.effects" :key="i" class="enemy-effect" :class="fx.type">{{ fx.name }}</span>
             </div>
           </div>
-          <!-- 最近获得的装备（即时显示） -->
-          <div v-if="idleDashboard.recentEquipment && idleDashboard.recentEquipment.length" class="dash-equipment">
-            <div class="dash-equipment-title">
-              <span class="dash-equip-emoji">⚔️</span>
-              最近获得装备（点击查看）
-            </div>
-            <div class="dash-equipment-list">
-              <div
-                v-for="eq in idleDashboard.recentEquipment"
-                :key="eq.id + '_' + eq.time"
-                class="dash-equipment-item"
-                :class="getDashEqEffect(eq.rarity)"
-                :style="{ borderColor: eq.color, color: eq.color }"
-                @click="showDashEquipment(eq)"
-              >
-                <img :src="getEquipIcon(eq.type || eq.slot)" class="eq-icon" :alt="eq.name" loading="lazy" decoding="async" />
-                <span class="eq-name">{{ eq.name }}<span v-if="eq.enhanceLevel > 0" class="eq-enhance">+{{ eq.enhanceLevel }}</span></span>
-                <span class="eq-slot">{{ eq.slotName }}</span>
-                <span class="eq-rarity">{{ eq.rarityName }}</span>
-                <span class="eq-score" v-if="eq.score">评分 {{ formatEquipmentScore(eq.score) }}</span>
-              </div>
-            </div>
-          </div>
+          <HarvestPanel :data="idleDashboard.harvest" @equipment="showDashEquipment" />
         </div>
       </div>
     </div>
@@ -499,6 +477,7 @@
         <button class="btn-view-full-log" @click="showSummaryLog = true">📜 查看完整日志</button>
       </div>
 
+      <HarvestPanel :data="lastSummary.harvest" summary @equipment="showDashEquipment" />
       <!-- 挂机统计 -->
       <div class="idle-summary">
         <div class="summary-item">
@@ -1190,6 +1169,7 @@ import CharacterPortraitModal from './CharacterPortraitModal.vue'
 import SkillChainEditor from './SkillChainEditor.vue'
 import DummyPractice from './DummyPractice.vue'
 import OrbitBook from './OrbitBook.vue'
+import HarvestPanel from './HarvestPanel.vue'
 const orbitOpen=ref(false)
 import { calculateEquipmentScore, formatEquipmentScore } from '../plugins/buildSystem'
 import { qualityTierLabel, qualityTierClass } from '../utils/affixQuality'
@@ -1640,22 +1620,10 @@ const selectZone = (zone) => {
 const showDashEqModal = ref(false)
 const dashEqDetail = ref(null)
 const showDashEquipment = (eq) => {
-  dashEqDetail.value = eq
+  dashEqDetail.value = {...eq,score:getEquipScore(eq),slotName:getEquipSlotName(eq),rarityName:eq.qualityInfo?.name || eq.rarity,color:eq.qualityInfo?.color}
   showDashEqModal.value = true
 }
 
-// 最近获得装备：按稀有度映射发光/渐变流光特效档位（稀有及以上保留宝物高亮提示）
-const DASH_EQ_EFFECT = {
-  rare: 'is-rare',
-  epic: 'is-epic',
-  legendary: 'is-legendary',
-  mythic: 'is-mythic',
-  spiritual: 'is-rare',
-  mystic: 'is-epic',
-  celestial: 'is-legendary',
-  divine: 'is-mythic'
-}
-const getDashEqEffect = (rarity) => DASH_EQ_EFFECT[rarity] || ''
 
 // 队伍选择相关
 const showTeamModal = ref(false)

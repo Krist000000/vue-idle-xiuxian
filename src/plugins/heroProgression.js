@@ -231,7 +231,7 @@ export const heroSigils = {
   comrade: { name: '同袍', description: '对队友的治疗与护盾加 6%，对自身降 3%。' },
   startrack: { name: '星轨', description: '星标记与协击阵同时存在时协击伤害加 20%。' },
   bloodthirst: { name: '渴血', description: '直击吸血 5%。' },
-  return: { name: '归元', description: '普攻回灵由 8 点提高至 16 点。' }
+  return: { name: '归元', description: '普攻额外恢复 8 点灵力。' }
 }
 
 export function getHeroSigilSlots(progress) {

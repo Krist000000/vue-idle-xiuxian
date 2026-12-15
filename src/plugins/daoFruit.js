@@ -21,7 +21,7 @@ export const DAO_FRUIT_TREE = [
   { id: 'changchun', school: '辅', name: '长春', cost: 2, tier: 'adv', exclusive: 'tonglu', desc: '持续治疗跳数+1', mods: { burnTicksDelta: 1 } },
   { id: 'yaowang', school: '辅', name: '药王', cost: 3, tier: 'final', desc: '治疗溢出的20%转为护盾', mods: { flags: { overflowToShield: 0.2 } } },
   // 缘
-  { id: 'juling', school: '缘', name: '聚灵', cost: 1, tier: 'base', desc: '灵力回复每轮+1', mods: { spiritRegenAdd: 1 } },
+  { id: 'juling', school: '缘', name: '聚灵', cost: 1, tier: 'base', desc: '普攻回灵+1', mods: { spiritRegenAdd: 1 } },
   { id: 'fuyuan', school: '缘', name: '福缘', cost: 1, tier: 'base', desc: '掉落率+2%', mods: { dropRateAdd: 0.02 } },
   { id: 'tianming', school: '缘', name: '天命', cost: 2, tier: 'adv', exclusive: 'jiyuan', desc: '天命奖励倍率+10%', mods: { omenRewardMult: 1.10 } },
   { id: 'jiyuan', school: '缘', name: '机缘', cost: 2, tier: 'adv', exclusive: 'tianming', desc: '机缘高收益选项出现率+10个百分点', mods: { encounterHighBias: 0.10 } },

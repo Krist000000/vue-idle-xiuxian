@@ -36,7 +36,6 @@ export function createSwordPractice() {
     if (!encounter.inProgress) return encounter
     const startHp = snapshotHp()
     const actors = [...players, ...enemies]
-    hero.restoreRoundSpirit()
     const startResources = snapshotBattleResources(actors)
     const events = []
     const impact = hit => recordBattleEvent(events, actors, battleImpact(hit))

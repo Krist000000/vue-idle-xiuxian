@@ -14,6 +14,22 @@ const store = usePlayerStore(), idle = useIdleSystem()
 afterEach(() => vi.restoreAllMocks())
 
 describe('探索实装', () => {
+  it.each([[0,18],[1,30],[2,28],[3,15],[4,26]])('角色 %i 普攻一次回灵，换怪继承，新挂机重置', async (index,gain) => {
+    vi.spyOn(Math,'random').mockReturnValue(.99)
+    const member=createHeroRoster()[index]
+    idle.teamMemberStates.value=[{memberId:member.id,battleSpirit:0}]
+    const state=idle.teamMemberStates.value[0]
+    const hero=createMemberCombatEntity(member,state)
+    const enemy=new CombatEntity('守卫',1,{maxHealth:1000000,damage:1,speed:1})
+    idle.currentEncounter.value={players:[hero],enemy,round:0,inProgress:true,combatLog:[],combatStats:{}}
+    await idle.executeRound({})
+    const gains=idle.currentEncounter.value.presentation.events.filter(e=>e.spiritGain)
+    expect(gains.map(e=>e.spiritGain)).toEqual([gain])
+    expect(createMemberCombatEntity(member,state).battleSpirit).toBe(gain)
+    expect(createMemberCombatEntity(member,{memberId:member.id}).battleSpirit).toBe(100)
+    idle.teamMemberStates.value=[]
+  })
+
   it('末槽装珠首战直击、回响、双飞剑和战报对应实际扣血，换珠保留五式', async () => {
     vi.spyOn(store, 'queueSave').mockImplementation(() => {})
     vi.spyOn(Math, 'random').mockReturnValue(.99)
@@ -32,6 +48,8 @@ describe('探索实装', () => {
     const attacks=enc.presentation.events.filter(e=>e.attackerId===m.id)
     expect(attacks.map(e=>e.skillName)).toEqual(['御剑术','珠·回响','珠·飞剑','珠·飞剑'])
     expect(attacks[1].hpLost).toBe(Math.floor(attacks[0].hpLost*.35))
+    expect(attacks.every(e=>!e.spiritGain)).toBe(true)
+    expect(hero.battleSpirit).toBeLessThan(100)
     expect(enc.combatStats[m.id].proc).toBe(3)
     expect(1000000-enemy.currentHealth).toBe(attacks.reduce((n,h)=>n+h.hpLost,0))
     store.setSkillChain(m.id,Array(5).fill(id))

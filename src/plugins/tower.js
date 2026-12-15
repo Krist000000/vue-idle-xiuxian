@@ -146,7 +146,6 @@ export function resolveTowerBattle(players, floorCfg, mods = {}, deps = {}) {
     if (!alivePlayers.length || !aliveEnemies.length) break
     manager.state = 'in_progress'
     manager.executeTurn(alivePlayers, aliveEnemies, alivePlayers, ctx, null)
-    ctx.restoreRoundSpirit()
     rounds++
   }
   return { win: enemies.every(e => e.currentHealth <= 0) && players.some(p => p.currentHealth > 0), rounds }

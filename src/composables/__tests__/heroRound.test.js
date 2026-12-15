@@ -32,7 +32,7 @@ function entity(member) {
 afterEach(() => vi.restoreAllMocks())
 
 describe('五主角接入真实回合', () => {
-  it('灵力不足改用普攻，普攻和下一轮回灵各计一次', async () => {
+  it('灵力不足仅在实际普攻时回灵，下一轮不自动回复', async () => {
     vi.spyOn(Math, 'random').mockReturnValue(.99)
     const sword = entity(createHeroRoster()[0])
     const enemy = new CombatEntity('沙袋', 1, { maxHealth: 9999, speed: 1, damage: 1 })
@@ -41,14 +41,14 @@ describe('五主角接入真实回合', () => {
     idle.currentEncounter.value = { players: [sword], enemy, round: 0, inProgress: true, combatStats: {}, combatLog: [] }
     await idle.executeRound({})
     const first = idle.currentEncounter.value.presentation
-    expect(first.startResources[sword.memberId].spirit).toBe(12)
+    expect(first.startResources[sword.memberId].spirit).toBe(0)
     expect(first.events[0].skillName).toBeUndefined()
-    expect(first.events[0].resources[sword.memberId].spirit).toBe(20)
+    expect(first.events[0].spiritGain).toBe(18)
     await idle.executeRound({})
     const second = idle.currentEncounter.value.presentation
-    expect(second.startResources[sword.memberId].spirit).toBe(32)
-    expect(second.events[0]).toMatchObject({ skillName: '点寒', resources: { [sword.memberId]: { spirit: 16 } } })
-    expect(first.events[0].resources[sword.memberId].spirit).toBe(20)
+    expect(second.startResources[sword.memberId].spirit).toBe(18)
+    expect(second.events[0]).toMatchObject({ skillName: '点寒', resources: { [sword.memberId]: { spirit: 2 } } })
+    expect(first.events[0].resources[sword.memberId].spirit).toBe(18)
     expect(second.resources.enemy.spirit).toBeUndefined()
   })
 
@@ -202,7 +202,7 @@ describe('五主角接入真实回合', () => {
     expect(silent.result.victory).toBe(true)
     expect(silent.packet).toBeUndefined()
     expect(visible.packet).toMatchObject({ finished: true, startHp: { enemy: 1 }, hp: { enemy: 0 } })
-    expect(visible.packet.events.at(-1)).toMatchObject({ hpLost: 1, defenderHP: 0, skillName: '点寒' })
+    expect(visible.packet.events.at(-1)).toMatchObject({ hpLost: 1, defenderHP: 0, skillName: undefined })
   })
 
   it('三只同名杂兵各自行动，前卫倒下后换目标，只在全灭时判胜', async () => {

@@ -1,7 +1,17 @@
 export const HERO_SHIELD_CAP = .35
 export const BATTLE_SPIRIT_MAX = 100
-export const BATTLE_SPIRIT_ROUND = 12
-export const BATTLE_SPIRIT_ATTACK = 8
+const attackSpirit = { 'shen-zhaoxue':18, 'pei-zhenyue':15, 'zhu-hongling':30, 'wen-qingheng':28, 'xie-guanxing':26 }
+
+export function basicSpirit(actor) {
+  const base = attackSpirit[actor.heroCombat?.id] ?? 18
+  const bonus = actor.heroCombat?.sigils?.includes('return') ? 8 : 0
+  return Math.max(1, base + bonus + (actor.spiritRegenDelta || 0) + (actor.spiritRegenBonus || 0) - (actor.spiritPenalty || 0))
+}
+
+export function basicCanFinish(actor, target) {
+  const attack = actor.getEffectiveStat('damage') * (1 + (actor.stats.combatBoost || 0))
+  return target.currentHealth + getCombatShield(target) <= Math.floor(target.stats.calculateDamageReduction(attack))
+}
 
 export function getCombatShield(actor) {
   if (!actor || actor.currentHealth <= 0) return 0

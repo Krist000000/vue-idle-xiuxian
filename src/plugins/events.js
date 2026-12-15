@@ -116,7 +116,10 @@ export const events = [
       const count = Math.min(4, 1 + Math.floor(mult / 2))
       for (let i = 0; i < count; i++) {
         const randomRecipe = pillRecipes[Math.floor(Math.random() * pillRecipes.length)]
-        if (randomRecipe) s.gainPillFragment(randomRecipe.id)
+        if (randomRecipe) {
+          s.gainPillFragment(randomRecipe.id)
+          ctx.drop?.({type:'pill_fragment',name:randomRecipe.name+'丹方残页',amount:1})
+        }
       }
       ctx.showMessage('success', `[丹方残页]获得 ${count} 张丹方残页`)
     }
@@ -132,7 +135,10 @@ export const events = [
       const count = Math.min(6, 2 + Math.floor(mult / 2))
       for (let i = 0; i < count; i++) {
         const herb = getRandomHerb({ difficulty: mult })
-        if (herb) s.gainMaterial(herb)
+        if (herb) {
+          s.gainMaterial(herb)
+          ctx.drop?.({...herb,type:'herb',amount:1})
+        }
       }
       ctx.showMessage('success', `[灵草秘园]采得 ${count} 株灵草`)
     }

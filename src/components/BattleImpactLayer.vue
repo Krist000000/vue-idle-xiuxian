@@ -172,6 +172,7 @@ watch(() => props.field, field => {
 .impact-number.crit small, .impact-number.combo small { padding: 1px 5px; border-radius: 3px; background: #7a3b12b0; color: #ffe9c2; }
 .impact-number.dot { font-size: .84em; opacity: .92; }
 .impact-number.heal { color: #9ef0b9; }
+.impact-number.spirit { color:#66e4ff; font-size:clamp(15px,3.2vw,22px); }
 .impact-number.shield { color: #a9d9ff; }
 .impact-number.dot { color: #ffab7e; }
 .impact-number.dodge { color: #cbd7e8; font-style: italic; }

@@ -84,7 +84,8 @@ export function schoolEffects(heroId, beat) {
     const fx = orbEffects[beat.element]?.[beat.skillId.split(':')[2]]
     if (fx) return fx
   }
-  if (kind === 'followup' && heroId === 'xie-guanxing') return ['lightning','star']
+  if (skillName==='霜痕归锋·弱点') return ['swordMark','skyRend','frostShatter']
+  if (skillName==='落枢·协击') return ['hexagram','lightning','star']
   if (Object.hasOwn(signatureEffects, skillName)) return signatureEffects[skillName]
   if (/反击|防反/.test(skillName)) return ['guardClang','quakeStomp','groundCrack']
   if (skillName==='毒蚀') return ['cloud']
@@ -94,6 +95,7 @@ export function schoolEffects(heroId, beat) {
   if (skillName==='珠·扩散' || skillName==='珠·击杀爆散') return ['sweepBurst','groundCrack']
   if (skillName==='珠·护体') return ['crystal']
   if (skillName?.startsWith('珠·')) return ['star','hit']
+  if (kind === 'followup' && heroId === 'xie-guanxing') return ['lightning','star']
   if (beat.element!=null) return [['slashHeavy','frostShatter'],['flames','vortex'],['vines','waves'],['mountainBreak','quakeStomp'],['hexagram','lightning']][beat.element]
   if (heroId === 'zhu-hongling') {
     if (skillName === '引燃' || skillName === '霜火淬刃') return ['flames', 'crit']

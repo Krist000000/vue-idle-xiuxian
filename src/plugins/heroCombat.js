@@ -1,4 +1,4 @@
-import { BATTLE_SPIRIT_ATTACK, BATTLE_SPIRIT_ROUND, HERO_SHIELD_CAP, getCombatShield, initBattleSpirit, restoreBattleSpirit } from './battleResources.js'
+import { basicSpirit, basicCanFinish, HERO_SHIELD_CAP, getCombatShield, initBattleSpirit, restoreBattleSpirit } from './battleResources.js'
 import { evaluateIntentCondition } from './combatIntent.js'
 import { tacticScore, tacticHints } from './heroTactics.js'
 import { COMBO_MAP, getTeamCombos } from './combos.js'
@@ -162,6 +162,7 @@ export function createHeroCombat(players, opponents, report = {}) {
   function beginRound() {
     round++
     const results = []
+    for (const player of heroStates.keys()) player.spiritPenalty = spiritSeal ? 4 : 0
     if (round === 1) {
       for (const player of heroStates.keys()) {
         if (passive(player, '立足')) shield(player, player, player.heroCombat.branch ? .13 : .07)
@@ -202,6 +203,7 @@ export function createHeroCombat(players, opponents, report = {}) {
       const triggered = checkBossPhase(enemy)
       if (triggered) report.phase?.(enemy, triggered)
       const m = enemy.bossPhase.mods
+      if (m.spiritDown) for (const player of heroStates.keys()) player.spiritPenalty += m.spiritDown
       // 灼烧光环：我方每轮受气血持续伤害
       if (m.auraDot) for (const player of heroStates.keys()) {
         if (player.currentHealth <= 0) continue
@@ -209,8 +211,6 @@ export function createHeroCombat(players, opponents, report = {}) {
         player.currentHealth = Math.max(0, player.currentHealth - dot)
         report.damage?.(enemy, player, dot, '灼烧光环')
       }
-      // 噬魂：我方灵力回复每轮减5
-      if (m.spiritDown) for (const player of heroStates.keys()) player.spiritRegenDelta = (player.spiritRegenDelta || 0) - m.spiritDown
       // 怒涛/天罚周期重击
       if (m.periodicStrike) {
         const targets = m.periodicStrike.aoe ? [...heroStates.keys()] : [[...heroStates.keys()].find(p => p.currentHealth > 0)].filter(Boolean)
@@ -531,11 +531,15 @@ export function createHeroCombat(players, opponents, report = {}) {
     const starAssist = Boolean(mark && mark.source !== player)
     let defenseMultiplier = (brokenDefense.has(target) ? .88 : 1) * (starAssist ? .85 : 1)
     if (!state) return { defenseMultiplier }
+    const basic = () => {
+      const before = player.battleSpirit
+      restoreBattleSpirit(player, basicSpirit(player))
+      return { defenseMultiplier, spiritGain: player.battleSpirit - before }
+    }
     // 七星阵：首回合禁用主动技能，强制普攻回灵
     // 演武场的强制施放与连招演示除外，否则玩家在木桩首回合永远只看到普攻
     if (player._forceBasic || (player.qixingFirstRound && round === 1 && !player._forceSkillId && !player._dummyFulfill)) {
-      restoreBattleSpirit(player, BATTLE_SPIRIT_ATTACK)
-      return { defenseMultiplier }
+      return basic()
     }
     // 演武场连招演示：每回合补满前置资源，让编排的每一式都能真正出招
     if (player._dummyFulfill) {
@@ -596,8 +600,7 @@ export function createHeroCombat(players, opponents, report = {}) {
         }
         player.battleSpirit += spiritCost
       }
-      restoreBattleSpirit(player, BATTLE_SPIRIT_ATTACK)
-      return { defenseMultiplier }
+      return basic()
     }
     const intent = player.heroCombat.intent
     const priority = intent?.mode === 'priority' && intent.order?.length
@@ -605,6 +608,12 @@ export function createHeroCombat(players, opponents, report = {}) {
     const ruleBySkill = priority ? Object.fromEntries((intent.rules || []).map(r => [r.skillId, r])) : null
     const rotation = Array.from({ length: skills.length }, (_, k) => (state.cursor + k) % skills.length)
     const hero = player.heroCombat.id
+    const automatic = !slot && !priority
+    const urgent = (hero === 'wen-qingheng' && (pct(wounded) <= .35 || cleanseTarget)) ||
+      (hero === 'pei-zhenyue' && allies(player).some(a => pct(a) < .45 && !shieldTotal(a))) ||
+      (target.bossIntent?.kind === 'strike' && hero !== 'shen-zhaoxue' && hero !== 'zhu-hongling')
+    const minor = !target.elite && !['elite','boss'].includes(target.tier)
+    if (automatic && !urgent && basicCanFinish(player,target)) return basic()
     if (!slot && !priority && tacticHints[hero] && rotation.length > 1) {
       const fuel = burns.filter(b => b.source === player && b.target === target && b.ignitable && b.ticks > 0)
       const situation = {
@@ -620,9 +629,6 @@ export function createHeroCombat(players, opponents, report = {}) {
     // attacks a turn before routine AI choices, but keep emergency responses,
     // explicit chains and conditional priorities ahead of auto selection.
     if (!slot && !priority && skills.length > 1) {
-      const urgent = (hero === 'wen-qingheng' && (pct(wounded) <= .35 || cleanseTarget)) ||
-        (hero === 'pei-zhenyue' && allies(player).some(a => pct(a) < .45 && !shieldTotal(a))) ||
-        (target.bossIntent?.kind === 'strike' && hero !== 'shen-zhaoxue' && hero !== 'zhu-hongling')
       if (!urgent) {
         const rank = skill => state.casts?.has(skill.id) ? 0 : skill.links?.names?.length ? 2 : skill.effect?.orb ? 1 : 0
         rotation.sort((a,b) => rank(skills[b]) - rank(skills[a]))
@@ -634,6 +640,11 @@ export function createHeroCombat(players, opponents, report = {}) {
       ? [...new Set([...intent.order.map(id => skills.findIndex(s => s.id === id)).filter(i => i >= 0), ...rotation])]
       : rotation
     const spiritMult = player.formationSpiritMult || 1
+    const reserveSkill = automatic && skills.find(s =>
+      (hero==='wen-qingheng' && s.category==='heal') || (hero==='pei-zhenyue' && s.category==='shield') ||
+      (hero==='shen-zhaoxue' && state.marks && s.name==='回锋'))
+    const reserve = reserveSkill ? costOf(player,reserveSkill) : 0
+    const pack = minor && enemies.filter(e=>e.currentHealth>0).length>1
     for (const index of indices) {
       const skill = skills[index]
       if (!skill) continue
@@ -648,6 +659,16 @@ export function createHeroCombat(players, opponents, report = {}) {
       if (!repeat && (state.cooldowns.get(skill.id) || 0) > round) continue
       if (slot && player._dummyFulfill) player.battleSpirit = Math.max(player.battleSpirit, spiritCost)
       if (player.battleSpirit < spiritCost) continue
+      if (automatic && !urgent && skill.category==='attack') {
+        if (skill!==reserveSkill && player.battleSpirit-spiritCost<reserve) continue
+        // Keep one basic attack's worth of spirit before spending heavily on a minor foe.
+        // At high spirit even an all-expensive loadout can take a turn.
+        if (minor && skill!==reserveSkill) {
+          const expensive = spiritCost > (pack ? 26 : 20)
+          if (expensive && player.battleSpirit < Math.min(100,spiritCost + reserve + basicSpirit(player))) continue
+          if (player.battleSpirit < 25 && spiritCost > 16) continue
+        }
+      }
       report.startCast?.()
       // Support skills can emit multiple effects inside useSkill; each must
       // snapshot the same post-cast balance. Ineligible skills spend nothing.
@@ -684,8 +705,14 @@ export function createHeroCombat(players, opponents, report = {}) {
       return prepare(action,defenseMultiplier)
     }
     if (slot && (slot.index + 1 < slot.total || slot.chain.casts)) return { skipAttack: true }
-    restoreBattleSpirit(player, BATTLE_SPIRIT_ATTACK)
-    return { defenseMultiplier }
+    return basic()
+  }
+
+  function costOf(player, skill) {
+    return Math.ceil((skill.spiritCost || 0) * (player.formationSpiritMult || 1) * modsFor(player,skill.id).spiritMult)
+  }
+  function openerCost(player,order) {
+    return order.reduce((sum,id)=>sum+costOf(player,player.heroCombat.actives.find(s=>s.id===id)),0)
   }
 
   function prepare(action,defenseMultiplier) {
@@ -1003,7 +1030,7 @@ export function createHeroCombat(players, opponents, report = {}) {
   return {
     beginRound, plan, afterHit, control, unleash,
     completeCast(player) { report.completeCast?.(player) },
-    restoreRoundSpirit() { for (const player of heroStates.keys()) { const regen = Math.max(0, BATTLE_SPIRIT_ROUND - (spiritSeal ? 4 : 0) + (player.spiritRegenDelta || 0) + (player.spiritRegenBonus || 0)); restoreBattleSpirit(player, regen) } },
+    openerCost,
     reportTo(callbacks) { report = callbacks }
   }
 }

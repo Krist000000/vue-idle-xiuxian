@@ -5,7 +5,7 @@ import { CombatManager, CombatEntity, isBattleOver } from '../plugins/combat'
 import { getAllResonanceEffects, applyResonanceToCombatStats } from '../plugins/schoolResonance'
 import { getRandomHerb, getRandomOre, getRandomLiquid, getRandomCore, getRandomSpecial, getRandomZoneMaterial, characterInnerPillList } from '../plugins/materials'
 import { getExclusiveMultiplier } from '../plugins/exclusiveEquipment'
-import { getAffixesForSlot, setBonuses, rarityConfig, calculateEquipmentScore, getEquipmentDropLevel, getEquipmentRequiredLevel } from '../plugins/buildSystem'
+import { getAffixesForSlot, setBonuses, rarityConfig, getEquipmentDropLevel, getEquipmentRequiredLevel } from '../plugins/buildSystem'
 import { buildHeroCombatStats } from '../plugins/heroEquipment'
 import { craftCurrencies, pickCraftCurrency, CRAFT_DROP_CHANCE_BY_ZONE } from '../plugins/craftCurrency'
 import { getSocketsByRarity, getRandomRune } from '../plugins/runes'
@@ -34,6 +34,7 @@ import { resolveTowerBattle, generateTowerFloor, aggregateBlessings } from '../p
 import { battleImpact, battleSupport, recordBattleEvent, makeBattleBeats, idleCadence, castShots, castExtraTime } from '../plugins/battlePresentation'
 import { getCombatShield, initBattleSpirit, snapshotBattleResources } from '../plugins/battleResources.js'
 import { chargeRage, chooseUltimate, ultimates } from '../plugins/rage.js'
+import { recordDrops, harvestSnapshot } from '../plugins/harvest.js'
 import { motionDuration } from '../plugins/motionSpeed.js'
 import { getInitialSkills, deduplicateSkills, getSkillSchoolByCharacter, getSkillsForBreakthrough } from '../plugins/skills'
 import { getMonsterAvatarSync } from '../plugins/monsters'
@@ -181,6 +182,14 @@ const treasureFlash = ref({ show: false, tier: '', title: '', desc: '', icon: ''
 const characterBossIntro = ref({ show: false, characterId: null, name: '', portrait: '', star: 0, theme: null, isDefeated: false })
 const runStats = ref({ victories: 0, defeats: 0, spiritStones: 0, cultivation: 0, equipment: 0, exp: 0, healAmount: 0, buffCount: 0, shieldAmount: 0, damageBoost: 0, phantomCrystals: 0, totalDamageDealt: 0, totalDamageTaken: 0, totalShieldAbsorbed: 0, bossTickets: 0, bossMaterials: 0, characterInnerPills: 0 })
 const foundEquipment = ref([])       // 本次挂机获得的装备列表
+const harvest = ref(new Map())
+const sessionHarvest = computed(()=>harvestSnapshot(harvest.value,runStats.value))
+function awardRunOrb(tier) {
+  const s=store()
+  const orb=s.awardOrb?.(tier)
+  if (orb) recordDrops(harvest.value,[{type:'orb',name:orb.name,orb,first:s.orbBook?.counts?.[orb.id]===1 && s.orbBook?.ranks?.[orb.id]===1}])
+  return orb
+}
 const currentEncounterSummary = ref(null) // 实时显示当前最新结算画面
 const currentIdleEnemy = ref(null) // 实时显示当前挂机遭遇的怪物（用于挂机仪表盘怪物状态面板）
 const battlePlayback = ref(null)   // 战斗回放数据：每场遭遇后设置，驱动 BattleStage 组件播放动画
@@ -276,6 +285,7 @@ const MATERIAL_DISPLAY = {
 // fortune 类型特殊处理：累计到 r.materialKind（即 pickItem.kind）下，让结算栏展示真实素材
 function accumulateMaterials(rewards) {
   if (!rewards || !rewards.length) return
+  recordDrops(harvest.value,rewards)
   const next = { ...sessionMaterials.value }
   for (const r of rewards) {
     // fortune 类型按其 materialKind（pickItem.kind）累计到对应类别
@@ -2232,6 +2242,7 @@ async function runBossChallenge(zoneId, bossId, count) {
   runStats.value = { victories: 0, defeats: 0, spiritStones: 0, cultivation: 0, equipment: 0, exp: 0, healAmount: 0, buffCount: 0, shieldAmount: 0, damageBoost: 0, phantomCrystals: 0, totalDamageDealt: 0, totalDamageTaken: 0, totalShieldAbsorbed: 0, bossTickets: 0, bossMaterials: 0, characterInnerPills: 0 }
   sessionMaterials.value = {}
   foundEquipment.value = []
+  harvest.value = new Map()
   logs.value = []
   currentEncounterSummary.value = null
   idleCombatLog.value = []
@@ -2342,7 +2353,7 @@ async function runBossChallenge(zoneId, bossId, count) {
 
     if (victory) {
       result.victories++
-      store().awardOrb?.('boss')
+      awardRunOrb('boss')
       // 发出击杀事件：触发立绘突入动画（手动 BOSS 挑战路径）
       // 修复：原用 typeof players !== 'undefined' 检查，但 players 在本作用域未定义，
       // 永远走 null 分支。改为直接读 currentEncounter.value.players（与挂机路径一致）
@@ -2370,10 +2381,11 @@ async function runBossChallenge(zoneId, bossId, count) {
       const challengeDrops = grantBossChallengeDrops(zoneId, bossId)
       for (const d of challengeDrops) {
         rewards.push({ type: d.type, name: d.name, amount: d.amount || 1, ...d })
+        if (d.type === 'boss_material') runStats.value.bossMaterials += d.amount || 1
+        if (d.type === 'boss_ticket') runStats.value.bossTickets += d.amount || 1
       }
       result.drops.push(...challengeDrops)
       accumulateMaterials(rewards)
-      accumulateMaterials(challengeDrops)
       runStats.value.victories++
       // 装备掉落也累计到 foundEquipment（仪表盘「最近装备」展示）
       rewards.forEach(r => {
@@ -2454,6 +2466,7 @@ async function runBossChallenge(zoneId, bossId, count) {
     bossResult: null,
     logs: [...logs.value],
     equipmentList: [...foundEquipment.value],
+    harvest: sessionHarvest.value,
     materialSummary: buildMaterialSummary(),
     teamStates: [...teamMemberStates.value]
   }
@@ -2570,6 +2583,7 @@ async function runCharacterBossChallenge(characterId, count) {
   runStats.value = { victories: 0, defeats: 0, spiritStones: 0, cultivation: 0, equipment: 0, exp: 0, healAmount: 0, buffCount: 0, shieldAmount: 0, damageBoost: 0, phantomCrystals: 0, totalDamageDealt: 0, totalDamageTaken: 0, totalShieldAbsorbed: 0, bossTickets: 0, bossMaterials: 0, characterInnerPills: 0 }
   sessionMaterials.value = {}
   foundEquipment.value = []
+  harvest.value = new Map()
   logs.value = []
   currentEncounterSummary.value = null
   idleCombatLog.value = []
@@ -2678,7 +2692,7 @@ async function runCharacterBossChallenge(characterId, count) {
 
     if (victory) {
       result.victories++
-      store().awardOrb?.('boss')
+      awardRunOrb('boss')
       // 击杀事件（人物 BOSS 击杀立绘演出）
       // 50% 真实最后一击者 + 50% 存活随机，并去重避免连续同一角色刷屏
       const killer = pickBossKillKiller(currentEncounter.value.players, roundResult.lastPlayerAttacker)
@@ -2794,6 +2808,7 @@ async function runCharacterBossChallenge(characterId, count) {
     bossResult: null,
     logs: [...logs.value],
     equipmentList: [...foundEquipment.value],
+    harvest: sessionHarvest.value,
     materialSummary: buildMaterialSummary(),
     teamStates: [...teamMemberStates.value]
   }
@@ -2866,19 +2881,19 @@ function grantReward(effectiveZone, isIdleMode = false, isBoss = false) {
         s.spiritStones += final
         runStats.value.spiritStones += final
         rewards.push({ type: 'spirit_stone', amount: final, name: '灵石' })
-      } else if (rw.type === 'herb') {
-        // 挂机素材大幅削减：应用 IDLE_MATERIAL_NERF（10%），避免被 rewardMultiplier 放大后单场掉落过多
+      } else if (isMaterialType) {
         const matAmount = Math.max(1, Math.floor(multiplied * IDLE_MATERIAL_NERF))
-        for (let i = 0; i < matAmount; i++) { const h = getRandomHerb(effectiveZone); if (h) s.gainMaterial(h) }
-        rewards.push({ type: 'herb', amount: matAmount, name: '灵草' })
-      } else if (rw.type === 'ore') {
-        const matAmount = Math.max(1, Math.floor(multiplied * IDLE_MATERIAL_NERF))
-        for (let i = 0; i < matAmount; i++) { const o = getRandomOre(effectiveZone); if (o) s.gainMaterial(o) }
-        rewards.push({ type: 'ore', amount: matAmount, name: '矿料' })
-      } else if (rw.type === 'liquid') {
-        const matAmount = Math.max(1, Math.floor(multiplied * IDLE_MATERIAL_NERF))
-        for (let i = 0; i < matAmount; i++) { const l = getRandomLiquid(effectiveZone); if (l) s.gainMaterial(l) }
-        rewards.push({ type: 'liquid', amount: matAmount, name: '灵液' })
+        const draw = {herb:getRandomHerb,ore:getRandomOre,liquid:getRandomLiquid}[rw.type]
+        const grouped = new Map()
+        for (let i=0;i<matAmount;i++) {
+          const material=draw(effectiveZone)
+          if (!material) continue
+          s.gainMaterial(material)
+          const key=JSON.stringify([material.name,material.quality])
+          if (!grouped.has(key)) grouped.set(key,{type:rw.type,name:material.name,material,amount:0})
+          grouped.get(key).amount++
+        }
+        rewards.push(...grouped.values())
       } else if (rw.type === 'fortune') {
         // 奇遇奖励：从高难素材池中随机抽一个（定灵珠/天玄碎片/灵草/矿料/灵液）
         // 累计到 buildMaterialSummary 时按 pickItem.kind 分类，让结算栏能展示真实素材
@@ -3443,6 +3458,7 @@ function createMemberCombatEntity(member, memberState) {
   entity.heroCombat = getHeroCombatLoadout(member)
   if (ultimates[entity.heroCombat?.id] && memberState?.memberId === member.id) {
     entity.rage = memberState.rage ||= { value: 0, queued: false }
+    entity.battleSpirit = memberState.battleSpirit
   }
   initBattleSpirit(entity)
   entity.memberId = member.id
@@ -3764,6 +3780,8 @@ async function executeRound(effectiveZone, { animate = true, encounter: encounte
   const boss = enemies.length === 1 && enemies[0]?.tier === 'boss' ? enemies[0] : null
   if (boss) boss.bossIntent = encounter.nextBossIntent || bossIntent(encounter.round, boss)
   const roundLog = []
+  const hasHeroes = players.some(player => player.heroCombat)
+  const heroContext = hasHeroes ? (encounter.heroContext ||= createHeroCombat(players, enemies)) : null
   if (intruderLog) roundLog.push(intruderLog)
   // 连招编排：强敌遭遇首回合注入玩家编排的技能序列（可不编排；详见 plugins/skillChain.js）
   const openers = new Map()
@@ -3783,8 +3801,13 @@ async function executeRound(effectiveZone, { animate = true, encounter: encounte
           if (encounter.isDummyPractice) p._dummyFulfill = true
           const preview = encounter.isDummyPractice && encounter.previewChains
           if ((order.length === SKILL_CHAIN_MAX || preview) && (!p.qixingFirstRound || encounter.isDummyPractice)) {
-            openers.set(p, order)
-            roundLog.push(`📜 ${p.name}连招发动（${order.length}式连放）`)
+            const cost = heroContext.openerCost(p,order)
+            if (!encounter.isDummyPractice && p.battleSpirit < cost) {
+              roundLog.push(`📜 ${p.name}连招需${cost}灵，改为逐式施放`)
+            } else {
+              openers.set(p, order)
+              roundLog.push(`📜 ${p.name}连招发动（${order.length}式连放）`)
+            }
           } else roundLog.push(`📜 ${p.name}连招发动（${order.length}式优先序）`)
         }
       } else {
@@ -3799,9 +3822,6 @@ async function executeRound(effectiveZone, { animate = true, encounter: encounte
   }
   const events = animate ? [] : null
   const actors = [...players, ...enemies]
-  const hasHeroes = players.some(player => player.heroCombat)
-  const heroContext = hasHeroes ? (encounter.heroContext ||= createHeroCombat(players, enemies)) : null
-  heroContext?.restoreRoundSpirit()
   const startResources = events && snapshotBattleResources(actors)
   const snapshotHp = () => Object.fromEntries(actors.map(actor => [actor.memberId ?? 'enemy', actor.currentHealth]))
   const startHp = events && snapshotHp()
@@ -3895,12 +3915,13 @@ async function executeRound(effectiveZone, { animate = true, encounter: encounte
   })
   const heroResults = heroContext?.beginRound() || []
   const front = enemies.find(actor => actor.currentHealth > 0)
-  const caster = front && heroContext && chooseUltimate(players, !encounter.isDummyPractice && battleControls.autoRage)
+  const focus = front && chooseFocus(enemies,front)
+  const caster = front && heroContext && chooseUltimate(players, !encounter.isDummyPractice && battleControls.rageMode, focus)
   if (caster) {
     const skill = ultimates[caster.heroCombat.id]
     const start = events?.length
     roundLog.push(`怒气爆发 · ${caster.name}施展「${skill.name}」`)
-    heroContext.unleash(caster, chooseFocus(enemies, front), heroResults)
+    heroContext.unleash(caster, focus, heroResults)
     if (events) {
       if (start === events.length) recordEvent(battleSupport('cast', caster, caster, 0, skill.name))
       for (const event of events.slice(start)) Object.assign(event, {
@@ -4178,6 +4199,7 @@ async function executeRound(effectiveZone, { animate = true, encounter: encounte
       }
 
       // 战斗日志文本
+      if (r.spiritGain) roundLog.push(`${r.attacker}普攻回灵 +${r.spiritGain}`)
       const skillName = r.skillName || (isPlayerAttacker && attackerPlayer?._skillName)
       if (r.isDodged) {
         roundLog.push(`💨 ${r.attacker}${skillName ? '施展「' + skillName + '」' : '攻击'}${r.defender}被闪避`)
@@ -4271,8 +4293,9 @@ async function executeRound(effectiveZone, { animate = true, encounter: encounte
     // 同步血量回 teamMemberStates
     for (const p of players) {
       const ms = teamMemberStates.value.find(m => m.memberId === p.memberId)
-      if (ms) {
+      if (ms && !encounterOverride) {
         ms.hp = Math.max(0, Math.round(p.currentHealth))
+        if (p.heroCombat) ms.battleSpirit = p.battleSpirit
       }
       const cs = encounter.combatStats[p.memberId]
       if (cs) {
@@ -4561,7 +4584,7 @@ async function runIdleEncounter() {
       // 导致大量随机 BOSS 击杀时立绘不弹出。
       const isBossEnemy = bossSpawned.value || enemy?.tier === 'boss'
       if (victory) {
-        const drop = store().awardOrb?.(isBossEnemy ? 'boss' : enemy?.tier)
+        const drop = awardRunOrb(isBossEnemy ? 'boss' : enemy?.tier)
         if (drop) {
           encounter.orbDrop = drop.name
           idleCombatLog.value.push(`◆ 万法宝珠 · ${drop.name}`)
@@ -4612,9 +4635,19 @@ async function runIdleEncounter() {
         // 深度玩法 P1：机缘触发（每10场）+ 天命奖励倍率
         s.encounters = s.encounters || { sinceLast: 0 }
         s.encounters.sinceLast = (s.encounters.sinceLast || 0) + 1
-        if (s.encounters.sinceLast >= 10 && !isBossEncounter && typeof s.runEncounter === 'function') s.runEncounter(Math.max(1, effectiveZone.difficulty))
+        if (s.encounters.sinceLast >= 10 && !isBossEncounter && typeof s.runEncounter === 'function') {
+          const marks=s.omens?.marks || 0
+          const grants=s.runEncounter(Math.max(1,effectiveZone.difficulty))?.result?.grants || {}
+          runStats.value.spiritStones+=Math.floor(grants.stone||0)
+          runStats.value.cultivation+=Math.floor(grants.exp||0)
+          runStats.value.phantomCrystals+=Math.floor(grants.crystal||0)
+          for (const [type,name] of Object.entries({insightPage:'悟道残章',daoShadowTicket:'道影挑战券',comboPage:'合击残页',herb:'灵草'})) {
+            if (grants[type]) rewards.push({type,name,amount:Math.floor(grants[type])})
+          }
+          if (s.omens?.marks>marks) rewards.push({type:'omen',name:'天命印记',amount:s.omens.marks-marks})
+        }
         const omenReward = s.getOmenReward ? s.getOmenReward() : {}
-        if (omenReward.omenMark) s.gainOmenMarks(omenReward.omenMark)
+        if (omenReward.omenMark) rewards.push({type:'omen',name:'天命印记',amount:s.gainOmenMarks(omenReward.omenMark) || 0})
         const omenStoneMult = 1 + (omenReward.stone || 0)
         const omenExpMult = 1 + (omenReward.exp || 0)
         const recoverRatio = Math.max(0.3, 0.8 - effectiveZone.difficulty * 0.06)
@@ -4631,13 +4664,22 @@ async function runIdleEncounter() {
         if (count % 10 === 0 && Math.random() < 0.7) {
           const eventCtx = {
             zone: effectiveZone,
+            drop: r=>rewards.push(r),
             showMessage: (severity, text) => {
               const logType = severity === 'error' ? 'warning' : (severity === 'success' ? 'fortune' : 'scene')
               addLog(logType, text)
             }
           }
+          const before = [s.spiritStones,s.cultivationPool,s.phantomCrystals,s.reinforceStones,s.refinementStones,s.spirit]
           const triggered = triggerRandomEvent(s, eventCtx)
           if (triggered) {
+            const gain = (v,i)=>Math.max(0,(v||0)-(before[i]||0))
+            runStats.value.spiritStones+=gain(s.spiritStones,0)
+            runStats.value.cultivation+=gain(s.cultivationPool,1)
+            runStats.value.phantomCrystals+=gain(s.phantomCrystals,2)
+            for (const [type,name,amount] of [['reinforce','强化石',gain(s.reinforceStones,3)],['refine','洗炼石',gain(s.refinementStones,4)],['spirit','宗门灵力',gain(s.spirit,5)]]) {
+              if (amount) rewards.push({type,name,amount})
+            }
             rewards.push({ type: 'fortune', amount: 1, name: `奇遇·${triggered.name}` })
           }
         }
@@ -5101,6 +5143,7 @@ function startIdle(durationMinutes) {
   refreshCharacterBosses()
   runStats.value = { victories: 0, defeats: 0, spiritStones: 0, cultivation: 0, equipment: 0, exp: 0, healAmount: 0, buffCount: 0, shieldAmount: 0, damageBoost: 0, phantomCrystals: 0, totalDamageDealt: 0, totalDamageTaken: 0, totalShieldAbsorbed: 0, bossTickets: 0, bossMaterials: 0, characterInnerPills: 0 }
   foundEquipment.value = []
+  harvest.value = new Map()
   logs.value = []
   currentEncounterSummary.value = null
   idleBuffs.value = []
@@ -5198,6 +5241,7 @@ function finishIdle({ save = true } = {}) {
     bossResult,
     logs: [...logs.value],
     equipmentList: [...foundEquipment.value],
+    harvest: sessionHarvest.value,
     materialSummary: buildMaterialSummary(),
     teamStates: [...teamMemberStates.value]
   }
@@ -5264,6 +5308,7 @@ const canStartIdle = computed(() => {
 const idleDashboard = computed(() => {
   const s = store()
   return {
+    harvest: sessionHarvest.value,
     victories: runStats.value.victories,
     defeats: runStats.value.defeats,
     winRate: (runStats.value.victories + runStats.value.defeats) > 0
@@ -5303,22 +5348,6 @@ const idleDashboard = computed(() => {
       hp: ms.hp,
       maxHP: ms.maxHP,
       hpPercent: ms.maxHP > 0 ? ((ms.hp / ms.maxHP) * 100).toFixed(0) + '%' : '0%'
-    })),
-    // 最近获得的装备（按时间倒序，最多展示 6 件），即时反映到仪表盘
-    // score 用记忆化缓存避免每次 dashboard 重算都重复调用 calculateEquipmentScore
-    recentEquipment: (foundEquipment.value || []).slice(-6).reverse().map(eq => ({
-      id: eq.id,
-      name: eq.name,
-      slot: eq.slot || eq.type,
-      slotName: ({head:'头部',body:'衣服',legs:'裤子',feet:'鞋子',shoulder:'肩甲',hands:'手套',wrist:'护腕',necklace:'项链',ring1:'戒指1',ring2:'戒指2',belt:'腰带',artifact:'法宝'})[eq.slot || eq.type] || (eq.slot || eq.type),
-      rarity: eq.rarity,
-      rarityName: (eq.qualityInfo && eq.qualityInfo.name) || eq.rarity || '',
-      color: (eq.qualityInfo && eq.qualityInfo.color) || '#9e9e9e',
-      score: eq._cachedScore ?? (eq._cachedScore = calculateEquipmentScore(eq)),
-      enhanceLevel: eq.enhanceLevel || 0,
-      stats: eq.stats,
-      affixes: eq.affixes,
-      time: eq._pickedAt || Date.now()
     })),
     // 当前挂机遭遇的怪物状态（挂机仪表盘怪物状态面板）
     enemy: currentIdleEnemy.value || null

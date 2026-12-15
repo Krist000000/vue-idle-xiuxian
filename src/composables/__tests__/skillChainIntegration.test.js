@@ -79,6 +79,21 @@ describe('连招编排：真实链路（真实仓库 + 演武遭遇）', () => {
     expect(enc.presentation.events.some(e => e.chainIndex)).toBe(false)
   })
 
+  it('五式总费用不足只施放单式，不透支也不额外回灵', async () => {
+    const hero=store.sectMembers[0]
+    store.teamMembers=[hero.id]
+    store.setSkillChain(hero.id,Array(5).fill(hero.equippedSkills[0]))
+    const enc=idle.prepareDummyPractice()
+    enc.isDummyPractice=false
+    setDummyStrongMode(enc,true)
+    enc.players[0].battleSpirit=35
+    await idle.executeRound({}, {encounter:enc})
+    const hits=enc.presentation.events.filter(e=>e.kind==='hit' && e.attackerId===hero.id)
+    expect(hits.map(e=>e.skillName)).toEqual(['点寒'])
+    expect(hits[0].chainIndex).toBeFalsy()
+    expect(enc.players[0].battleSpirit).toBe(19)
+  })
+
   it('实战缺剑痕跳过该式，七星阵禁技只普攻一次，离线同样结算', async () => {
     const hero = store.sectMembers[0]
     store.teamMembers = [hero.id]

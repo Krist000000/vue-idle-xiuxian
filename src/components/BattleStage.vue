@@ -212,7 +212,7 @@
 
     <div v-if="!practice && encounter.players.some(player => player.heroCombat)" class="resource-legend">
       <span class="shield-key">盾 · 先吸收伤害</span>
-      <span class="spirit-key">灵 · 每轮 +{{ BATTLE_SPIRIT_ROUND }}，普攻 +{{ BATTLE_SPIRIT_ATTACK }}</span>
+      <span class="spirit-key">普攻回灵 · {{ encounter.players.filter(p=>p.heroCombat).map(p=>`${p.name}+${basicSpirit(p)}`).join(' / ') }}</span>
     </div>
 
     <!-- 实时日志（最多3条） -->
@@ -349,7 +349,7 @@ import { playFxAt, playMeleeChoreo, warmBattleFx } from '../effects/meleeFx.js'
 import { SWORD_IMPACT } from '../plugins/swordMotion.js'
 import { motionDuration } from '../plugins/motionSpeed.js'
 import { isMeleeBeat } from '../plugins/meleeMotion.js'
-import { BATTLE_SPIRIT_ATTACK, BATTLE_SPIRIT_ROUND, snapshotBattleResources } from '../plugins/battleResources.js'
+import { basicSpirit, snapshotBattleResources } from '../plugins/battleResources.js'
 import { atLeast, normalizeFxQuality } from '../effects/quality.js'
 
 const emit = defineEmits(['playback-end','ultimate'])
@@ -714,6 +714,7 @@ function applyImpact(beat) {
   const target = id => enemyActors.value.some(actor => actor.id === id) ? id : `member-${id}`
   for (const event of beat.events) {
     syncPacket({ [event.attackerId]: event.attackerHP, [event.defenderId]: event.defenderHP }, event.resources)
+    if (event.spiritGain) mark(event.attackerId,'灵力',`+${event.spiritGain}`,'spirit')
     if (event.kind === 'heal') {
       mark(event.defenderId, '回春', `+${formatNumber(event.amount)}`, 'heal')
       healingTargets.push(target(event.defenderId))
@@ -782,10 +783,19 @@ function playBeatImpactFx(beat, style) {
 }
 
 // 远程招式、治疗与护盾按职业落在实际目标上。
-function playSchoolFx(beat, heroId, signal) {
+function playSchoolFx(beat, heroId, signal, melee = false) {
   const field = fieldRef.value
   if (!field || beat.isDodged) return
-  const sheets = schoolEffects(heroId, beat)
+  const sheets = melee ? [] : [...schoolEffects(heroId, beat)]
+  // 直击给实际连入的属性铺底；回响、飞剑等仍由独立追击事件播放。
+  const layered = atLeast(effectiveQuality.value,'high') && beat.kind==='hit' && beat.linkedOrbs?.length
+  if (layered) {
+    const names = beat.linkedOrbs
+    if (names.some(n=>['灼炎','燎原','薪火不灭'].includes(n))) sheets.push('flames')
+    if (names.some(n=>['流毒','淬毒','万毒'].includes(n))) sheets.push('cloud')
+    if (names.some(n=>n.startsWith('应·'))) sheets.push('hexagram')
+    if (names.some(n=>['破甲','锋芒'].includes(n))) sheets.push('groundCrack')
+  }
   if (!sheets.length) return
   const targets = new Set(beat.events.map(event => String(event.defenderId)))
   const bounds = field.getBoundingClientRect()
@@ -796,10 +806,14 @@ function playSchoolFx(beat, heroId, signal) {
     if (!rect?.width) continue
     const point = { x: (rect.left - bounds.left + rect.width / 2)/scale, y: (rect.top - bounds.top + rect.height * .46)/scale }
     const size = Math.min(bounds.width * .46, rect.width * 1.55) / scale * (beat.ultimate ? 1.48 : beat.kind === 'dot' || !beat.skillName ? .62 : 1)
-    sheets.forEach((name, i) => {
+    const styles = [...new Set(sheets)].slice(0,4)
+    styles.forEach((name, i) => {
       if (i && targets.size > 1 && playerStore.fxQuality === 'medium') return
       const speed = beat.ultimate ? props.encounter.presentation.speed || 1 : 1
-      playFxAt(field, name, point, { size: i ? size * .78 : size, delay: i * 85 / speed, signal }).catch(() => {})
+      const ground = ['hexagram','groundCrack'].includes(name)
+      const high = ['flames','lightning','cloud'].includes(name)
+      const pos = {x:point.x + (i && high ? size*.12 : 0), y:point.y + size*(ground ? .23 : high ? -.16 : 0)}
+      playFxAt(field, name, pos, { size:size*(ground ? 1.42 : i ? .86 : 1), delay: i * 65 / speed, signal }).catch(() => {})
     })
   }
 }
@@ -928,7 +942,7 @@ watch(() => props.encounter?.presentation, async (packet, prior) => {
     beatFrame.value = { ...frame, phase: 'impact', marks: applyImpact(beat), meleeFx: meleeChoreo }
     // 打击瞬间：近战编排已接管则跳过；其余走 pixelfx impacts 命中特效 + 分级震屏 + 顿帧
     if (!simple && !meleeChoreo) playBeatImpactFx(beat, style)
-    if (!simple && !melee && actor?.heroCombat) playSchoolFx(beat, actor.heroCombat.id, controller.signal)
+    if (!simple && actor?.heroCombat) playSchoolFx(beat, actor.heroCombat.id, controller.signal, melee)
     playSound(beat, styleId, isBossFight.value)
     await waitBeat(Math.max(0, startedAt + beatStep - performance.now()))
     if (token !== playback) return
