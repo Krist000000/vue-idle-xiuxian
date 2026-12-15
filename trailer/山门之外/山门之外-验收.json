@@ -1,0 +1,22 @@
+{
+  "seconds": 82,
+  "frames": 4920,
+  "audioSamples": 3936256,
+  "repeatedBattleFrames": 0,
+  "bytes": 68722811,
+  "sha256": "25931299ba5609701e71b3d7700320953962270d8a0de35f25b9795f7bc71671",
+  "stats": {
+    "fusion0": {
+      "hits": 47,
+      "damage": 3424879,
+      "peakLayers": 9,
+      "framesWithFourDistinctEffects": 509
+    },
+    "final0": {
+      "hits": 26,
+      "damage": 6882803,
+      "peakLayers": 9,
+      "framesWithFourDistinctEffects": 283
+    }
+  }
+}

@@ -20,9 +20,10 @@ describe('探索实装', () => {
     idle.teamMemberStates.value=[{memberId:member.id,battleSpirit:0}]
     const state=idle.teamMemberStates.value[0]
     const hero=createMemberCombatEntity(member,state)
-    const enemy=new CombatEntity('守卫',1,{maxHealth:1000000,damage:1,speed:1})
+    const enemy=new CombatEntity('守卫',1,{maxHealth:1,damage:1,speed:1})
     idle.currentEncounter.value={players:[hero],enemy,round:0,inProgress:true,combatLog:[],combatStats:{}}
-    await idle.executeRound({})
+    const result=await idle.executeRound({})
+    expect(result.finished).toBe(true)
     const gains=idle.currentEncounter.value.presentation.events.filter(e=>e.spiritGain)
     expect(gains.map(e=>e.spiritGain)).toEqual([gain])
     expect(createMemberCombatEntity(member,state).battleSpirit).toBe(gain)
