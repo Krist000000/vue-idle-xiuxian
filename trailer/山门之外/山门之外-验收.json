@@ -3,8 +3,8 @@
   "frames": 4920,
   "audioSamples": 3936256,
   "repeatedBattleFrames": 0,
-  "bytes": 68722811,
-  "sha256": "25931299ba5609701e71b3d7700320953962270d8a0de35f25b9795f7bc71671",
+  "bytes": 68736380,
+  "sha256": "c9255a9f741d9ac98a9eca012f79be2a3cb38664f8b1f1092b848762b793b89e",
   "stats": {
     "fusion0": {
       "hits": 47,
@@ -18,5 +18,7 @@
       "peakLayers": 9,
       "framesWithFourDistinctEffects": 283
     }
-  }
+  },
+  "narration": "none",
+  "onScreenExplanations": 12
 }

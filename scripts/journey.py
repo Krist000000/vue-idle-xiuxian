@@ -8,7 +8,18 @@ src=Path('.tools/journey');old=Path('.tools/breakthrough');out=Path('trailer/山
 sys.path.insert(0,str(old/'lib'))
 import qrcode
 ff=imageio_ffmpeg.get_ffmpeg_exe();movie=out/'修仙问道-山门之外-竖屏60fps.mp4'
-lines=runpy.run_path('scripts/journey-voice.py')['lines']
+# Screen text explains the systems and combat. There is intentionally no narration.
+lines=[(1,'从青萝林出发，沿地图探索八方秘境。'),(6,'地图定方向，队伍由你来选。'),
+       (11,'五位同门，各有所长。三人组队，彼此照应。'),
+       (19,'自动战斗：盾卫护队，剑修近身破敌。'),
+       (26,'探索收获：灵石、修为、装备与宝珠。'),
+       (30,'点选回锋的珠孔，装入辅助珠。'),
+       (34,'霜痕归锋四件套：回锋留痕，穿霜追击。'),
+       (43,'灼炎、回响、飞剑与应击，在同一轮交错触发。'),
+       (55,'灵力由普攻恢复，职业各有不同。怒气独立积累。'),
+       (60,'回锋五式连续出招，连珠追击与套装弱点接续。'),
+       (72,'满怒后释放绝技；策略可切换智能、全力、首领或手动。'),
+       (77,'进入试玩，亲自搭配队伍与宝珠。')]
 W,H=720,1280
 gold='#ffe4a4';jade='#adfaea';white='#fff8e7';blue='#a8e7ff';red='#ffb577'
 ink=Image.new('RGB',(W,H),'#05141c')
@@ -128,14 +139,19 @@ def action(key,n):
             label(im,1081,caption,26,color,1);label(im,1148,f'{damage:,}',72,gold,2)
     return im
 
-# Bring the last voice cue to the end card. Short lines are subtitled verbatim.
-lines[-1]=(77,lines[-1][1]);lines[7]=(35.8,lines[7][1]);lines[8]=(44.8,lines[8][1]);lines[9]=(57.9,lines[9][1])
 def render(k,i,count,j):
     t,key,start=cuts[k];u=i/count
     im=action(key,i+start) if key in states else plate(key,i,u)
     for a,(sec,txt) in enumerate(lines):
-        if sec<=j/60<min(sec+3.95,lines[a+1][0]-.15 if a+1<len(lines) else duration) and a!=10:
-            label(im,1220,txt,30,white,1);break
+        if sec<=j/60<min(sec+5.1,lines[a+1][0]-.15 if a+1<len(lines) else duration):
+            # Two concise lines remain legible on a phone in the lower safe area.
+            if len(txt)>19:
+                split=max(txt.rfind('，',0,20),txt.rfind('。',0,20),txt.rfind('、',0,20))
+                if split<8:split=18
+                label(im,1194,txt[:split+1],27,white,1)
+                label(im,1232,txt[split+1:],27,white,1)
+            else:label(im,1214,txt,29,white,1)
+            break
     fade=1-min(1,i/(15 if k else 40),(duration*60-j)/27)
     if fade>0 and key not in ['first1','final1']:im=Image.blend(im,ink,fade*.85)
     return im
@@ -155,14 +171,7 @@ def soundtrack():
             pitch={'珠·回响':1174,'珠·飞剑':1568,'珠·应击':880}[event[0]]
             note=np.sin(2*np.pi*pitch*t)*np.exp(-19*t)*np.minimum(1,t*500)
             mix[s:s+len(t)]+=note[:,None]*([.062,.032] if frame%3 else [.032,.062])
-    audio=[src/f'voice{i}.mp3' for i in range(len(lines))];voiced=all(p.exists() and p.stat().st_size>3000 for p in audio)
-    if voiced:
-        for j,((sec,txt),p) in enumerate(zip(lines,audio)):
-            buf=subprocess.check_output([ff,'-v','error','-i',str(p),'-ar',str(sr),'-ac','1','-f','f32le','-'])
-            v=np.frombuffer(buf,'<f');v=v[np.argmax(abs(v)>.004):];start=int(sec*sr);limit=int((lines[j+1][0]-.18 if j+1<len(lines) else duration-.4)*sr)-start
-            if len(v)>limit:v=np.interp(np.linspace(0,len(v)-1,limit),np.arange(len(v)),v)
-            a=mix[start:start+len(v)];a*=.46;a+=v[:,None]*(.78/max(.01,abs(v).max()))
-    print('Narration:',voiced,flush=True)
+    print('Narration: disabled; soundtrack and on-screen system explanations only.',flush=True)
     with wave.open(str(src/'mix.wav'),'wb') as f:
         f.setparams((2,2,sr,0,'NONE',''));f.writeframes((np.tanh(mix*1.25)*31300).astype('<i2').tobytes())
 
@@ -199,6 +208,7 @@ def verify():
     report=dict(seconds=duration,frames=frames,audioSamples=samples,repeatedBattleFrames=repeats,bytes=movie.stat().st_size,sha256=hashlib.sha256(movie.read_bytes()).hexdigest(),stats={})
     for k,lo,hi in [('fusion0',3,993),('final0',232,553)]:
         samples=states[k][lo:hi];report['stats'][k]=dict(hits=len(hits[k]),damage=sum(e[1] for _,e in hits[k]),peakLayers=max(len(v[4]) for v in samples),framesWithFourDistinctEffects=sum(len(set(v[4]))>=4 for v in samples))
+    report['narration']='none';report['onScreenExplanations']=len(lines)
     (out/'山门之外-验收.json').write_text(json.dumps(report,indent=2),encoding='utf8');print(report)
     assert repeats==0, 'Repeated battle frames'
 if __name__=='__main__':
