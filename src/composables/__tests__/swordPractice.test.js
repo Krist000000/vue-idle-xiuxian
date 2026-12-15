@@ -22,7 +22,8 @@ it('plays 回锋 with the actual level-one loadout, without borrowing later skil
   const hit = second.events.find(event => event.skillName === '回锋')
   expect(hit.hpLost).toBeGreaterThan(0)
   expect(second.startHp.enemy - second.hp.enemy).toBeCloseTo(hit.hpLost)
-  expect(hit.resources['hero:shen-zhaoxue'].spirit).toBe(70)
+  // 点寒与回锋之间没有自然回灵。
+  expect(hit.resources['hero:shen-zhaoxue'].spirit).toBe(100 - 16 - 26)
   const starter = createHeroRoster()[0]
   expect(starter.skills.filter(skill => skill.type === 'active').map(skill => skill.name)).toEqual(['点寒', '回锋'])
   expect(practice.encounter.players[0].heroCombat.actives.map(skill => skill.id)).toEqual(starter.equippedSkills)
