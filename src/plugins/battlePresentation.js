@@ -1,4 +1,5 @@
 import { motionDuration } from './motionSpeed.js'
+import { SKILL_MOTION_SCALE } from './skillCasts.js'
 import { snapshotBattleResources } from './battleResources.js'
 import { ultimates } from './rage.js'
 
@@ -40,6 +41,7 @@ const heroStyles = {
 }
 
 const signatureEffects = {
+  '回锋': ['slashBack','frostShatter'], '穿霜': ['pierceFrost','shieldBreak'],
   '朱签': ['flames', 'markEcho'], '百灯焚': ['vortex','flames'], '封炉': ['hexagram','flames'],
   '引烛': ['tornado','markDouble'], '飞烛': ['dashWind','flames'], '照炉': ['star','vortex'],
   '朱门夜火': ['lineNight','flames'], '劫灰回火': ['flames','tornado','impact'],
@@ -152,34 +154,52 @@ const signatureSkills = {
   'xie-guanxing': new Set(['太一巡天', '九霄神雷']),
 }
 
-export function castShots(beats, players) {
+export function castShots(beats, players, casts = {}, preludes = {}) {
   const shots = fiveCastShots(beats, players)
   const heroes = new Map(players.filter(actor => actor.castPortrait)
     .map(actor => [actor.memberId, actor.heroCombat?.id]))
   for (const [index, beat] of beats.entries()) {
-    if (!heroes.has(beat.attackerId) || !beat.skillId || (!beat.ultimate && !signatureSkills[heroes.get(beat.attackerId)]?.has(beat.skillName))) continue
+    if (preludes[index] || !heroes.has(beat.attackerId) || !beat.skillId || (!beat.ultimate && !signatureSkills[heroes.get(beat.attackerId)]?.has(beat.skillName))) continue
     if (shots.some(shot => shot.start <= index && index <= shot.end)) continue
     let end = index
     while (beat.castEvent != null && beats[end + 1]?.attackerId === beat.attackerId &&
       beats[end + 1].castEvent === beat.castEvent) end++
     shots.push({ start: index, end, id: beat.attackerId, skill: beat.skillName, ...(beat.ultimate && { ultimate: true }) })
   }
-  return shots.sort((a, b) => a.start - b.start)
+  return shots.filter(shot=>![...Object.keys(casts), ...Object.keys(preludes)].some(i=>i>=shot.start && i<=shot.end)).sort((a, b) => a.start - b.start)
 }
 
-export const CAST_INTRO_MS = 2450
-export const CAST_ZOOM_MS = 380
-export const CAST_RETURN_MS = 330
-export const ULTIMATE_HOLD_MS = 720
-export const castExtraTime = packet => packet?.shots?.reduce((total, shot) => total + CAST_INTRO_MS + CAST_ZOOM_MS + CAST_RETURN_MS +
-  (shot.ultimate ? ULTIMATE_HOLD_MS : 0), 0) || 0
+export function planUltimatePreludes(beats, players) {
+  const heroes = new Map(players.map(actor => [actor.memberId, actor.heroCombat?.id]))
+  const preludes = {}
+  for (const [index, beat] of beats.entries()) {
+    const heroId = heroes.get(beat.attackerId)
+    if (beat.ultimate && Object.hasOwn(ultimates, heroId) && beat.skillId === `rage:${heroId}`) {
+      preludes[index] = { heroId, skill: beat.skillName || ultimates[heroId].name }
+    }
+  }
+  return preludes
+}
+
+export const CAST_INTRO_MS = 2450 * SKILL_MOTION_SCALE
+export const CAST_ZOOM_MS = 380 * SKILL_MOTION_SCALE
+export const CAST_RETURN_MS = 330 * SKILL_MOTION_SCALE
+export const ULTIMATE_PRELUDE_MS = 3600 * SKILL_MOTION_SCALE
+export const ULTIMATE_PRELUDE_LOAD_MS = 3600
+export const ULTIMATE_HOLD_MS = 720 * SKILL_MOTION_SCALE
+export const castExtraTime = packet => (packet?.shots?.reduce((total, shot) => total + CAST_INTRO_MS + CAST_ZOOM_MS + CAST_RETURN_MS +
+  (shot.ultimate ? ULTIMATE_HOLD_MS : 0), 0) || 0) + Object.values(packet?.casts || {}).reduce((ms,cast)=>ms+cast.duration,0) +
+  Object.keys(packet?.preludes || {}).length * (ULTIMATE_PRELUDE_MS + ULTIMATE_PRELUDE_LOAD_MS)
 
 export function makeBattleBeats(events) {
   const beats = []
   for (const event of events) {
-    const previous = beats.at(-1)
-    // A multi-target ward/heal is one visual beat. Damage always retains real order.
-    if (previous && ['heal', 'shield'].includes(event.kind) && previous.kind === event.kind &&
+    const previous = beats[beats.length - 1]
+    // Keep all sub-events in settlement order, sharing a single release timeline.
+    if (previous?.ultimate && event.ultimate && event.castEvent != null && previous.castEvent === event.castEvent &&
+        previous.attackerId === event.attackerId && previous.skillId === event.skillId) {
+      previous.events.push(event)
+    } else if (previous && ['heal', 'shield'].includes(event.kind) && previous.kind === event.kind &&
       event.attackerId === previous.attackerId && event.skillName === previous.skillName &&
       event.chainIndex === previous.chainIndex && event.castEvent === previous.castEvent) {
       previous.events.push(event)

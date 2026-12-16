@@ -866,6 +866,7 @@
                   <span class="summary-label">获得装备</span>
                   <span class="summary-value">{{ bossChallengeSummary.totalEquipment }}</span>
                 </div>
+                <HarvestPanel v-if="bossChallengeSummary.harvest" :data="bossChallengeSummary.harvest" summary @equipment="showDashEquipment" />
                 <div class="summary-item" v-if="bossChallengeSummary.totalBossTickets > 0">
                   <span class="summary-label">🎟️ 挑战券</span>
                   <span class="summary-value" style="color:#FF8C00">+{{ bossChallengeSummary.totalBossTickets }}</span>
@@ -989,6 +990,7 @@
                       </div>
                     </div>
                   </div>
+                  <GearSeek v-if="getHeroBoss(selectedCharBossTarget.characterId)" :boss="getHeroBoss(selectedCharBossTarget.characterId)" />
                   <!-- 挑战次数选择 -->
                   <div class="boss-count-selector">
                     <label class="count-label">挑战次数：</label>
@@ -1170,6 +1172,7 @@ import SkillChainEditor from './SkillChainEditor.vue'
 import DummyPractice from './DummyPractice.vue'
 import OrbitBook from './OrbitBook.vue'
 import HarvestPanel from './HarvestPanel.vue'
+import GearSeek from './GearSeek.vue'
 const orbitOpen=ref(false)
 import { calculateEquipmentScore, formatEquipmentScore } from '../plugins/buildSystem'
 import { qualityTierLabel, qualityTierClass } from '../utils/affixQuality'
@@ -1179,6 +1182,7 @@ import { characterList, characterDefMap } from '../plugins/characters'
 import { getHeroBoss, heroBosses } from '../plugins/heroBosses'
 import { getHeroArt } from '../plugins/heroArt'
 import { getIconUrl } from '../plugins/icons'
+import { equipmentIcon, mediaUrl } from '../plugins/workshopMedia.js'
 import BattleStage from './BattleStage.vue'
 
 // 装备槽位中文映射（结算栏装备展示用）
@@ -1765,8 +1769,9 @@ const getRewardIcon = (rw) => {
   const type = rw.type
   // 装备类：优先用 slot 系列图标，回退到通用装备图标
   if (type === 'equipment') {
-    return getEquipIcon(rw.slot)
+    return equipmentIcon(rw.item || rw, getEquipIcon(rw.slot))
   }
+  if (rw.id && mediaUrl(`material/${rw.id}`)) return mediaUrl(`material/${rw.id}`)
   return REWARD_TYPE_ICON_MAP[type] || getIconUrl('reward_eq_default.png')
 }
 

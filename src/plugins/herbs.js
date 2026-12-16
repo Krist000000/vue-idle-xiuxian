@@ -1,3 +1,4 @@
+import { tuneRows } from './balance.js'
 // 灵草品质等级
 export const herbQualities = {
   common: { name: '普通', value: 1 },
@@ -199,6 +200,7 @@ export const herbs = [
 ]
 
 // 根据品质获取灵草实际价值
+tuneRows('herbs',herbs,{name:{},description:{},baseValue:{integer:true},chance:{max:1}})
 export const getHerbValue = (herb, quality) => {
   return Math.floor(herb.baseValue * herbQualities[quality].value)
 }

@@ -1,6 +1,8 @@
+import { tune } from './balance.js'
 export const HERO_SHIELD_CAP = .35
 export const BATTLE_SPIRIT_MAX = 100
 const attackSpirit = { 'shen-zhaoxue':18, 'pei-zhenyue':15, 'zhu-hongling':30, 'wen-qingheng':28, 'xie-guanxing':26 }
+for (const id of Object.keys(attackSpirit)) attackSpirit[id] = tune('heroes',id,'regen',attackSpirit[id],{min:1,max:100,integer:true})
 
 export function basicSpirit(actor) {
   const base = attackSpirit[actor.heroCombat?.id] ?? 18

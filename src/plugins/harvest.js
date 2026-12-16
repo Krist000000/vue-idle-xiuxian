@@ -13,10 +13,10 @@ export function recordDrops(ledger, rewards) {
     const id = unique ? `item:${ledger.size}` : JSON.stringify([type,name,rarity,r.currencyId,r.orb?.id])
     const prev = ledger.get(id)
     const important = ['legendary','mythic','celestial','divine'].includes(rarity) || r.item?.isExclusive || r.item?.legendaryEffect || r.orb?.type==='传说'
-    const priority = important ? 3 : type==='orb' || type==='pet' || ['rare','epic','mystic'].includes(rarity) ? 2 :
+    const priority = r.item?.firstGear || r.gearHint ? 4 : important ? 3 : type==='orb' || type==='pet' || ['rare','epic','mystic'].includes(rarity) ? 2 :
       ['boss_material','boss_ticket','character_inner_pill','special','pill_recipe','rune'].includes(type) ? 1 : 0
     if (prev) ledger.delete(id)
-    ledger.set(id,{id,name,type,rarity,priority,amount:(prev?.amount||0)+amount,label:labels[type] || '材料',item:r.item,orb:r.orb,first:prev?.first||r.first})
+    ledger.set(id,{id,name,type,rarity,priority,amount:(prev?.amount||0)+amount,label:labels[type] || '材料',item:r.item,orb:r.orb,first:prev?.first||r.first||r.item?.firstGear,gearHint:r.gearHint})
   }
 }
 

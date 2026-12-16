@@ -1,3 +1,4 @@
+import { tuneRows } from './balance.js'
 export const schools = ['shen-zhaoxue','zhu-hongling','wen-qingheng','pei-zhenyue','xie-guanxing']
 export const paths = '无双剑圣 御剑仙尊 冰魄剑仙 焚天法尊 红莲妖姬 天符真君 青莲医仙 万毒圣手 枯荣道主 玄武尊者 破军武圣 撼天力士 星辰道君 天机阵师 御灵天尊'.split(' ')
 const traits = ['连击率','攻击','眩晕率','暴伤','攻击','速度','气血','攻击','吸血率','防御','防御','眩晕率','暴击率','速度','攻击']
@@ -19,7 +20,7 @@ export function route(member,to,active=member.orbit?.nodes||[]) {
   if (active.includes(to)) return []
   const seen=new Set(active), q=active.length?active.map(i=>[i]):[[rootOf(member)]]
   for(const seq of q){
-    const id=seq.at(-1)
+     const id=seq[seq.length-1]
     if(id===to) return active.length?seq.slice(1):seq
     seen.add(id)
     for(const next of nodes[id].links) if(!seen.has(next)){seen.add(next); q.push([...seq,next])}
@@ -50,6 +51,13 @@ const supports=[['回响','echo',35,'追击'],['多重投射','multi',22,'双弹
 export const triggers=['暴击','连击','敌血低于半数','气血低于半数','击杀溅射','命中护盾','首轮','偶数轮','敌方首领','己方有盾','每三轮','满血']
 const legends=[['不动明王','counter',100,'施展后本战防反增伤（不叠加）'],['万剑归宗','multi',58,'双弹各'],['薪火不灭','fire',55,'三跳灼烧每跳'],['生生不息','ward',14,'气血转盾'],['星河倒卷','area',95,'溅射'],['噬天','leech',30,'吸血'],['霜狱','stun',42,'眩晕'],['虚空','pierce',90,'忽略防御'],['千机','echo',100,'追击'],['万毒','poison',63,'三跳毒伤每跳']]
 export const links=[...supports,...triggers.map((t,i)=>['应·'+t,'trigger',65,t+'时追加',i]),...legends].map(([name,key,value,text,when],i)=>({id:'link:'+i,name,key,value,when,type:i<30?'辅助':i<42?'触发':'传说',description:text+value+(key==='restore'?'点':'%')}))
+tuneRows('orbs',activeOrbs,{cooldown:{min:1,max:99,integer:true},spiritCost:{min:1,max:100,integer:true},'effect.damagePercent':{min:.01,max:20}})
+for (const orb of activeOrbs) orb.description=orb.description.replace(/^\d+%/,`${+(orb.effect.damagePercent*100).toFixed(2)}%`)
+for (const link of links.filter(l=>l.key!=='trigger')) {
+  const previous=link.value
+  tuneRows('links',[link],{value:{min:1,max:100,integer:true}})
+  link.description=link.description.replace(`${previous}${link.key==='restore'?'点':'%'}`,`${link.value}${link.key==='restore'?'点':'%'}`)
+}
 export const gems=[...activeOrbs,...links]
 export const gemMap=Object.fromEntries(gems.map(g=>[g.id,g]))
 export function linkMods(m,id){

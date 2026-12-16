@@ -1,3 +1,4 @@
+import { tuneNumbers,tuneRows } from './balance.js'
 // 丹药品阶
 export const pillGrades = {
   grade1: { name: '一品', difficulty: 1, successRate: 0.9 },
@@ -451,6 +452,12 @@ export const pillRecipes = [
   }
 ]
 
+tuneRows('grades',pillGrades,{successRate:{max:1}})
+tuneRows('pills',pillRecipes,{name:{},description:{},fragmentsNeeded:{integer:true}})
+for(const recipe of pillRecipes) {
+  tuneNumbers('pills',recipe.id,recipe.baseEffect,{value:{},percent:{max:1}},'baseEffect.')
+  tuneNumbers('pills',recipe.id,recipe.materials,{count:{min:1,integer:true}},'materials.')
+}
 export const pillZoneMapping = {
   forest_edge: ['spirit_gathering', 'wash_marrow_pill', 'heal_pill', 'minor_foundation_pill'],
   misty_valley: ['cultivation_boost', 'spirit_recovery', 'forge_bone_pill', 'cleanse_pill', 'enlightenment_pill', 'foundation_pill'],

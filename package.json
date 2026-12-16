@@ -14,6 +14,7 @@
     "gen:assets": "node scripts/gen-assets-manifest.mjs",
     "predev": "node scripts/gen-portraits-manifest.mjs && node scripts/gen-monsters-manifest.mjs && node scripts/gen-skins-manifest.mjs && node scripts/gen-assets-manifest.mjs",
     "dev": "vite --open --port 2025",
+    "studio": "node scripts/start-studio.mjs",
     "dev:api": "wrangler pages dev --port 8788 --proxy 2025",
     "db:init": "wrangler d1 execute xiuxian --local --file=./migrations.sql",
     "prebuild": "node scripts/gen-portraits-manifest.mjs && node scripts/gen-monsters-manifest.mjs && node scripts/gen-skins-manifest.mjs && node scripts/gen-assets-manifest.mjs",

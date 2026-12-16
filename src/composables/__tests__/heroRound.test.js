@@ -89,6 +89,8 @@ describe('五主角接入真实回合', () => {
     expect(log.filter(line => line.includes('灼烧'))).toHaveLength(1)
     expect(idle.currentEncounter.value.presentation.events.map(event => event.kind)).toContain('dot')
     await idle.executeRound({})
+    expect(log.filter(line => line.includes('穿霜'))).toHaveLength(1)
+    await idle.executeRound({})
     expect(log.filter(line => line.includes('点寒'))).toHaveLength(2)
   })
 
@@ -149,6 +151,8 @@ describe('五主角接入真实回合', () => {
     const [member] = createHeroRoster()
     promote(member)
     member.equippedPassives = []
+    // 单独测试截锋叠痕，排除刚加入元婴轮询的穿霜。
+    member.equippedSkills = ['shen-zhaoxue:0','shen-zhaoxue:1','shen-zhaoxue:extra']
     const sword = entity(member)
     const enemy = new CombatEntity('沙袋', 1, { maxHealth: 99999, speed: 1, damage: 1 })
     idle.teamMemberStates.value = []
@@ -295,10 +299,11 @@ describe('五主角接入真实回合', () => {
     expect(getEquipmentDropLevel('ice_palace', 8)).toBeGreaterThan(getEquipmentDropLevel('ice_palace', 5))
   })
 
-  it('五人元婴各有两主动、两被动；金仙各有十一主动和二十被动；转生保留三个符印槽', () => {
+  it('元婴与转生均保留初始主动；金仙各有十一主动和二十被动；转生保留三个符印槽', () => {
     for (const member of createHeroRoster()) {
-      expect(member.skills.filter(skill => skill.type === 'active')).toHaveLength(2)
-      expect(member.equippedSkills).toHaveLength(2)
+      const count = ({'shen-zhaoxue':3, 'zhu-hongling':4})[member.templateId] ?? 2
+      expect(member.skills.filter(skill => skill.type === 'active')).toHaveLength(count)
+      expect(member.equippedSkills).toHaveLength(count)
       for (let realm = 1; realm < 10; realm++) promote(member)
       expect(member.skills.filter(skill => skill.type === 'active')).toHaveLength(11)
       expect(member.skills.filter(skill => skill.type === 'passive')).toHaveLength(20)
@@ -307,8 +312,8 @@ describe('五主角接入真实回合', () => {
       gainHeroExperience(member.heroProgression, 10_000_000)
       expect(ascendGoldenImmortal(member.heroProgression, 'left')).toBe(true)
       syncHeroSkills(member)
-      expect(member.skills.filter(skill => skill.type === 'active')).toHaveLength(2)
-      expect(member.skills).toHaveLength(4)
+      expect(member.skills.filter(skill => skill.type === 'active')).toHaveLength(count)
+      expect(member.skills).toHaveLength(count+2)
       expect(getHeroSigilSlots(member.heroProgression)).toBe(3)
       expect(member.heroProgression.sigils).toEqual(['aid', 'force'])
     }
@@ -318,8 +323,7 @@ describe('五主角接入真实回合', () => {
     const roster = createHeroRoster()
     for (const member of roster) {
       const starter = member.equippedSkills.slice()
-      const extra = starter[1]
-      member.skills = member.skills.filter(skill => skill.id !== extra)
+      member.skills = member.skills.filter(skill => skill.type !== 'active' || skill.id === starter[0])
       member.equippedSkills = [starter[0]]
       syncHeroSkills(member, 0)
       expect(member.equippedSkills).toEqual(starter)

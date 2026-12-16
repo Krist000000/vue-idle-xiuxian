@@ -149,7 +149,8 @@ export async function playPixelFx(canvas, nameOrMod, {
   }
   const tick = now => {
     if (stopped) return
-    const dt = Math.min((now - last) / 1000, 0.1) * timeScale
+    // 首帧时间戳可能早于初始化时的 performance.now()，负步长会让灼烧特效读取 scorch[-1]。
+    const dt = Math.max(0, Math.min((now - last) / 1000, 0.1)) * timeScale
     last = now
     instance.update(dt)
     if (once && meta.loop && instance.t >= (meta.duration ?? 1)) instance.stop()

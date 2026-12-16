@@ -1,3 +1,5 @@
+import { defaultFxQuality } from '../utils/device.js'
+
 /**
  * 画质档位等级序工具（零依赖，供战斗呈现层与特效调用处使用）
  *
@@ -36,7 +38,7 @@ export function isFxQuality(value) {
  */
 export function normalizeFxQuality(value) {
   if (isFxQuality(value)) return value
-  return (typeof window !== 'undefined' && window.innerWidth <= 768) ? 'medium' : 'high'
+  return typeof window !== 'undefined' ? defaultFxQuality(window) : 'high'
 }
 
 /** 同步到 <html> 的 class 名（CSS 用 html.fx-low / fx-medium / fx-high / fx-ultra 控制降级） */

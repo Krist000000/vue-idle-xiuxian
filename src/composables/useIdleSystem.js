@@ -21,6 +21,8 @@ import { isStrongEnemyEncounter, chainToIntent, normalizeSkillChain } from '../p
 import { SKILL_CHAIN_MAX } from '../plugins/skillSlots.js'
 import { createDummyEnemy } from '../plugins/dummyPractice'
 import { heroGear } from '../plugins/heroGear'
+import { advanceEnhancement } from '../plugins/equipment'
+import { seekSlot, registerGear, collectionEntry, harvestGearHint } from '../plugins/gearCollection.js'
 import { getHeroBoss, heroBosses } from '../plugins/heroBosses'
 import { buildMirror, shadowBonusDrop, SHADOW_DIFFICULTIES, normalizeShadowDifficulty } from '../plugins/daoShadow.js'
 import { getBossPhaseConfig, initBossPhaseState, getTowerBossPhase } from '../plugins/bossPhases.js'
@@ -31,7 +33,8 @@ import { applyFormationToEntity, formationMasteryBonus } from '../plugins/format
 import { rollEliteAffix, applyEliteToEntity } from '../plugins/elites'
 import { aggregateOmenEnemy, aggregateOmenTeam } from '../plugins/omens'
 import { resolveTowerBattle, generateTowerFloor, aggregateBlessings } from '../plugins/tower'
-import { battleImpact, battleSupport, recordBattleEvent, makeBattleBeats, idleCadence, castShots, castExtraTime } from '../plugins/battlePresentation'
+import { battleImpact, battleSupport, recordBattleEvent, makeBattleBeats, idleCadence, castShots, castExtraTime, planUltimatePreludes } from '../plugins/battlePresentation'
+import { planCasts } from '../plugins/skillCasts.js'
 import { getCombatShield, initBattleSpirit, snapshotBattleResources } from '../plugins/battleResources.js'
 import { chargeRage, chooseUltimate, ultimates } from '../plugins/rage.js'
 import { recordDrops, harvestSnapshot } from '../plugins/harvest.js'
@@ -39,6 +42,7 @@ import { motionDuration } from '../plugins/motionSpeed.js'
 import { getInitialSkills, deduplicateSkills, getSkillSchoolByCharacter, getSkillsForBreakthrough } from '../plugins/skills'
 import { getMonsterAvatarSync } from '../plugins/monsters'
 import { getIconUrl } from '../plugins/icons'
+import { equipmentIcon } from '../plugins/workshopMedia.js'
 import { getPillsByZone, pillRecipes } from '../plugins/pills'
 import { triggerRandomEvent } from '../plugins/events'
 import { logUserAction } from './useDebugLog'
@@ -285,6 +289,9 @@ const MATERIAL_DISPLAY = {
 // fortune 类型特殊处理：累计到 r.materialKind（即 pickItem.kind）下，让结算栏展示真实素材
 function accumulateMaterials(rewards) {
   if (!rewards || !rewards.length) return
+  for (const reward of rewards) {
+    if (reward.item?.setId) reward.gearHint = harvestGearHint(store().sectMembers, reward.item)
+  }
   recordDrops(harvest.value,rewards)
   const next = { ...sessionMaterials.value }
   for (const r of rewards) {
@@ -1050,7 +1057,7 @@ const DROP_TEXT = {
 
 function buildDropParts(reward, info) {
   const rarity = reward.rarity
-  const iconUrl = REWARD_ICON_MAP[reward.slot] || REWARD_ICON_MAP[reward.type] || null
+  const iconUrl = equipmentIcon(reward.item || reward, REWARD_ICON_MAP[reward.slot] || REWARD_ICON_MAP[reward.type] || null)
   if (rarity === 'common' || rarity === 'mortal') {
     const word = reward.type === 'pet' ? '收服' : '获得'
     return [
@@ -1104,7 +1111,8 @@ function generateEquipment(rarity, effectiveZone, options = {}) {
   const professionSet = options.professionLoot && build && !legendary && ['epic', 'legendary', 'mythic'].includes(rarity) && (options.guaranteedProfession || Math.random() < .45)
     ? build : null
   const slots = professionSet?.pieces || SLOTS
-  const slot = legendary?.slot || slots[Math.floor(Math.random() * slots.length)]
+  const rolledSlot = legendary?.slot || slots[Math.floor(Math.random() * slots.length)]
+  const slot = professionSet && options.guaranteedProfession ? seekSlot(options.seek, professionSet, rolledSlot) : rolledSlot
   const mult = RARITY_MULT[rarity] || 1
   const ilvl = getEquipmentDropLevel(effectiveZone?.id, effectiveZone?.difficulty)
   const affixes = getAffixesForSlot(slot, rarity, ilvl)
@@ -1126,18 +1134,14 @@ function generateEquipment(rarity, effectiveZone, options = {}) {
   let attack = Math.floor(effectiveZone.recommendedStats.attack * 0.22 * mult)
   let health = Math.floor(effectiveZone.recommendedStats.health * 0.16 * mult)
   let defense = Math.floor(effectiveZone.recommendedStats.attack * 0.13 * mult)
-  // 预先应用强化倍率（与 enhanceEquipment 主函数一致，每级 ×1.2）
-  if (enhanceLevel > 0) {
-    const enhanceMult = Math.pow(1.2, enhanceLevel)
-    attack = Math.floor(attack * enhanceMult)
-    health = Math.floor(health * enhanceMult)
-    defense = Math.floor(defense * enhanceMult)
-  }
+  const enhanced = {stats:{attack,health,defense,speed:Math.floor(8 * mult)},enhanceLevel:0}
+  for (let i=0;i<enhanceLevel;i++) advanceEnhancement(enhanced)
   return {
     id: Date.now() + Math.random(),
     type: 'equipment',
     slot,
     name: legendary?.name ?? getEquipName(slot, rarity, setId),
+    ...(slot !== rolledSlot && { soughtGear: true }),
     quality: rarity,
     rarity,
     qualityInfo: { name: (rarityConfig[rarity] || {}).name || rarity, color: (rarityConfig[rarity] || {}).color || '#999' },
@@ -1148,16 +1152,10 @@ function generateEquipment(rarity, effectiveZone, options = {}) {
     sockets,       // M1 新增：灵纹槽数（按品质 0~3）
     runes: new Array(sockets).fill(null), // M1 新增：灵纹镶嵌位（与槽数等长，null 表示空槽）
     boundSkillId: null, // M2-P0 新增：技能绑定位（null＝未绑定，辅助纹不生效）
-    stats: {
-      attack,
-      health,
-      defense,
-      speed: Math.floor(8 * mult)
-    },
+    ...enhanced,
     affixes,
     setId,
     ...(legendary && { legendaryEffect: legendary.id }),
-    enhanceLevel,
     value: Math.floor(50 * effectiveZone.difficulty * mult)
   }
 }
@@ -2058,7 +2056,11 @@ function grantCharacterBossDrops(enemy, effectiveZone) {
   const hero = getHeroBoss(charId)
   if (hero && effectiveZone) {
     const rarity = Math.random() < .35 ? 'legendary' : 'epic'
-    const item = generateEquipment(rarity, effectiveZone, { professionLoot: true, guaranteedProfession: true, hero: charId })
+    const set = heroGear.find(s => s.hero === charId)
+    const book = s.gearBook ||= {}
+    const seek = book[charId] ||= collectionEntry(set)
+    const item = generateEquipment(rarity, effectiveZone, { professionLoot: true, guaranteedProfession: true, hero: charId, seek })
+    registerGear(book, item)
     s.items.push(item)
     s.itemsFound++
     drops.push({ type: 'equipment', name: item.name, rarity, info: rarityInfo[rarity], item })
@@ -2937,6 +2939,7 @@ function grantReward(effectiveZone, isIdleMode = false, isBoss = false) {
           equipOptions.enhanceLevel = [3, 6]
         }
         const equip = generateEquipment(rarity, effectiveZone, equipOptions)
+        if (hero.length) registerGear(s.gearBook ||= {}, equip)
         s.items.push(equip); s.itemsFound++
         runStats.value.equipment++
         const info = rarityInfo[rarity] || rarityInfo.common
@@ -3125,7 +3128,7 @@ function showTreasureFlash(reward) {
   const title = flashTitles[tier] || '宝物现世！'
   const desc = flashDescs[tier] || `获得${info.name}${kind}！`
   const icon = isPet ? '🐉' : '⚔️'
-  const iconImage = REWARD_ICON_MAP[reward.slot] || REWARD_ICON_MAP[reward.type] || null
+  const iconImage = equipmentIcon(reward.item || reward, REWARD_ICON_MAP[reward.slot] || REWARD_ICON_MAP[reward.type] || null)
   const duration = 5000
   treasureFlash.value = { show: true, tier, title, desc, icon, iconImage, color: info.color }
   flashTimer = setTimeout(() => { treasureFlash.value.show = false }, duration)
@@ -3501,14 +3504,40 @@ function createMemberCombatEntity(member, memberState) {
 
 // 大木桩演武：构建独立演武 encounter（满血队伍 + 无限血木桩），不触碰挂机 currentEncounter。
 // 调用方（DummyPractice.vue）负责快照/恢复 teamMemberStates，避免演武满血覆盖挂机残血。
-function prepareDummyPractice(trialMember = null) {
+export async function runGearTrial(member) {
+  const team = store().getTeamMembersDetail().filter(m=>m.heroProgression)
+  const index = team.findIndex(m=>m.id===member.id)
+  if (index < 0) team.unshift(member)
+  else { team.splice(index,1); team.splice(Math.min(index,2),0,member) }
+  const encounter = prepareDummyPractice(team.slice(0,3), true)
+  const actor = encounter.players.find(p=>p.memberId===member.id)
+  if (!actor) throw new Error('未找到试穿角色')
+  const counts = {}
+  encounter.gearEvent = (source,name)=>{
+    if (source===actor) counts[name]=(counts[name]||0)+1
+  }
+  for (let i=0;i<10;i++) {
+    if (i%3===0) encounter.enemy.addBuff({type:'shield',value:1000000,duration:2})
+    if (i%3===1) for (const p of encounter.players) {
+      p.currentHealth=Math.max(1,p.currentHealth-Math.floor(p.stats.maxHealth*.25))
+    }
+    const result=await executeRound({}, {animate:false,encounter})
+    if (result.finished) break
+  }
+  const cs=encounter.combatStats[member.id]
+  return {damage:Math.round(cs.playerDamage),heal:Math.round(cs.playerHeal),spirit:actor.battleSpirit,
+    effects:Object.entries(counts).map(([key,n])=>`${key} ×${n}`).join(' · ')}
+}
+
+function prepareDummyPractice(trialMember = null, realResources = false) {
   const s = store()
-  const team = trialMember ? [trialMember] : s.getTeamMembersDetail()
-  teamMemberStates.value = team.map(member => buildTeamMemberState(member, s))
+  const team = trialMember ? [trialMember].flat() : s.getTeamMembersDetail()
+  const states = team.map(member => buildTeamMemberState(member, s))
+  if (!realResources) teamMemberStates.value = states
   const enemy = createDummyEnemy()
   const players = []
-  for (const ms of teamMemberStates.value) {
-    const member = trialMember || s.sectMembers.find(m => m.id === ms.memberId)
+  for (const ms of states) {
+    const member = team.find(m => m.id === ms.memberId)
     if (!member) continue
     const entity = createMemberCombatEntity(member, ms)
     entity.memberId = ms.memberId
@@ -3528,6 +3557,7 @@ function prepareDummyPractice(trialMember = null) {
     manager: null,
     enemyData: { mainEnemy: enemy, enemies: [enemy], hasBoss: false, isElite: false },
     forcedActions: {},
+    realResources, localStates: realResources ? states : null,
     isDummyPractice: true
   }
 }
@@ -3770,6 +3800,8 @@ function waitChallengeRound(packet, finished) {
 async function executeRound(effectiveZone, { animate = true, encounter: encounterOverride = null, idleSpeed = null } = {}) {
   // encounterOverride：大木桩演武等独立战斗场景传入自己的 encounter，不占用挂机 currentEncounter
   const encounter = encounterOverride || currentEncounter.value
+  const roundStates = encounter.localStates || teamMemberStates.value
+  const demonstration = encounter.isDummyPractice && !encounter.realResources
   if (!encounter.inProgress) return { finished: false }
 
   const players = encounter.players
@@ -3780,6 +3812,7 @@ async function executeRound(effectiveZone, { animate = true, encounter: encounte
   const boss = enemies.length === 1 && enemies[0]?.tier === 'boss' ? enemies[0] : null
   if (boss) boss.bossIntent = encounter.nextBossIntent || bossIntent(encounter.round, boss)
   const roundLog = []
+  roundLog.push(`—— 第 ${encounter.round} 回合 ——`)
   const hasHeroes = players.some(player => player.heroCombat)
   const heroContext = hasHeroes ? (encounter.heroContext ||= createHeroCombat(players, enemies)) : null
   if (intruderLog) roundLog.push(intruderLog)
@@ -3798,11 +3831,11 @@ async function executeRound(effectiveZone, { animate = true, encounter: encounte
           p.heroCombat.intent = chainToIntent(order)
           // 演武场：连招逐式演示需要前置资源（剑痕/岩势），否则回锋/折雪/天隙斩起手
           // 会因 0 痕被整轮跳过、看起来只剩普攻。演武不涉及真实收益，直接补满。
-          if (encounter.isDummyPractice) p._dummyFulfill = true
+          if (demonstration) p._dummyFulfill = true
           const preview = encounter.isDummyPractice && encounter.previewChains
           if ((order.length === SKILL_CHAIN_MAX || preview) && (!p.qixingFirstRound || encounter.isDummyPractice)) {
             const cost = heroContext.openerCost(p,order)
-            if (!encounter.isDummyPractice && p.battleSpirit < cost) {
+            if (!demonstration && p.battleSpirit < cost) {
               roundLog.push(`📜 ${p.name}连招需${cost}灵，改为逐式施放`)
             } else {
               openers.set(p, order)
@@ -3889,7 +3922,8 @@ async function executeRound(effectiveZone, { animate = true, encounter: encounte
     },
     shield: events ? (source, target, amount, skillName) => recordSupport('shield', source, target, amount, skillName) : undefined,
     impact: recordImpact,
-    combo: () => { const s = store(); if (typeof s.trackSeason === 'function') s.trackSeason('comboTriggers', 1) },
+    gear: encounter.gearEvent,
+    combo: () => { const s = store(); if (!encounter.isDummyPractice && typeof s.trackSeason === 'function') s.trackSeason('comboTriggers', 1) },
     phase: (enemy, phase) => { roundLog.push(`⚠️ ${enemy.name}进入阶段「${phase.name}」（${enemy.bossPhase?.config?.hint || ''}）`) },
     startCast: events ? () => { castStart = events.length } : undefined,
     completeCast: events ? player => {
@@ -3904,7 +3938,7 @@ async function executeRound(effectiveZone, { animate = true, encounter: encounte
       const effects = events.slice(castStart).filter(event => event.attackerId === player.memberId)
       if (!effects.length) {
         recordEvent(battleSupport('cast', player, target, 0, skill.name))
-        effects.push(events.at(-1))
+        effects.push(events[events.length - 1])
       }
       for (const event of effects) Object.assign(event, {
         skillName: skill.name, skillId: skill.id, castEvent: castStart,
@@ -3935,7 +3969,7 @@ async function executeRound(effectiveZone, { animate = true, encounter: encounte
   // player.buffs 是实时战斗实体上的 buff 列表，shield/buff 施加后立即可见
   // 修复 BUG D：原仅同步 hasShield/hasBuff，未同步 ms.hp → AI 用上一回合的旧 HP 判定 selfHPpct，
   // 导致盾系角色 HP 已跌破 50% 仍走"保护模式"给队友加盾，不触发 HP<50% 自救加盾逻辑
-  for (const ms of teamMemberStates.value) {
+  for (const ms of roundStates) {
     const p = players.find(pl => pl.memberId === ms.memberId)
     if (!p || !Array.isArray(p.buffs)) { ms.hasShield = false; ms.hasBuff = {}; ms.hp = p ? Math.max(0, Math.round(p.currentHealth)) : 0; continue }
     // 同步实时血量（applyBuffs/tickDebuffs 已在本回合结算 DoT，须让 AI 看到结算后血量）
@@ -3957,7 +3991,7 @@ async function executeRound(effectiveZone, { animate = true, encounter: encounte
     if (p.heroCombat) {
       // 演武场统一补满前置资源（剑痕/岩势）：否则回锋、折雪、天隙斩等在有痕要求下
       // 会整轮被跳过，玩家在木桩里点技能或跑连招都只看到普攻
-      if (encounter.isDummyPractice) p._dummyFulfill = true
+      if (demonstration) p._dummyFulfill = true
       p._forceBasic = forced === 'attack'
       if (typeof forced === 'string' && forced !== 'attack') {
         p._forceSkillId = forced
@@ -4259,7 +4293,7 @@ async function executeRound(effectiveZone, { animate = true, encounter: encounte
   }
 
   // 更新每个成员的"上一回合是否受到伤害"标记，供下一回合盾系AI判定
-  for (const ms of teamMemberStates.value) {
+  for (const ms of roundStates) {
     ms._tookDamageLastRound = tookDamageThisRound.has(ms.memberId)
   }
 
@@ -4271,10 +4305,15 @@ async function executeRound(effectiveZone, { animate = true, encounter: encounte
   if (boss) encounter.nextBossIntent = battleStatus.over ? null : bossIntent(encounter.round + 1, boss, boss.bossIntent)
   if (events) {
     const beats = makeBattleBeats(events)
-    const showShots = s.bossKillAnimation && s.fxQuality !== 'low' && (encounterOverride || !battleControls.simple) &&
+    // 逐帧技能属于战斗动作，画质只控制装饰特效。显式简效或系统减弱动态仍然生效。
+    const showCasts = (encounterOverride || !battleControls.simple) &&
       !document.hidden && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    const casts = showCasts ? planCasts(beats, players) : {}
+    const preludes = showCasts ? planUltimatePreludes(beats, players) : {}
     encounter.presentation = {
-      shots: showShots ? castShots(beats, players) : [],
+      shots: showCasts && s.fxQuality !== 'low' && s.bossKillAnimation ? castShots(beats, players, casts, preludes) : [],
+      preludes,
+      casts,
       speed: encounterOverride ? 1 : idleSpeed || battleControls.speed,
       idleSpeed,
       idleSteps: idleSpeed ? idleCadence(beats, encounter.enemy.tier, battleStatus.over) : null,
@@ -5196,7 +5235,7 @@ function finishIdle({ save = true } = {}) {
   // 清理实时战斗舞台，避免停止挂机后 BattleStage 仍渲染旧战斗
   currentEncounter.value = { enemy: null, players: [], round: 0, inProgress: false, combatLog: [], combatStats: {}, manager: null, enemyData: null }
   currentIdleEnemy.value = null
-  idleCombatLog.value = [] // 清空完整战斗日志累积源
+  // 保留本次战斗记录供挂机结算后复看；下次 startIdle 会开启新的记录。
   bossSpawned.value = false // 复位 BOSS 阶段标记
   bossDefeated.value = false
   bossSpawnRound.value = -1
@@ -5289,6 +5328,7 @@ const displayLogs = computed(() => {
 function clearIdleLogs() {
   logs.value = []
   pendingLogs.value = []
+  idleCombatLog.value = []
   if (logDisplayTimer) {
     clearInterval(logDisplayTimer)
     logDisplayTimer = null

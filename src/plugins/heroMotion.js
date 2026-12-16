@@ -1,10 +1,33 @@
-// Real frame sequences only. Skins without a matching sequence use their own art.
+import { heroSlot, mediaBinding, mediaFile } from './workshopMedia.js'
+
+export function workshopIdle(binding, portrait) {
+  const {options:o,file}=binding
+  const frames=portrait?36:24
+  return {src:mediaFile(file), columns:6,rows:frames/6,frames,
+    frameMs:(o.end-o.start)*1000/frames/o.speed,mirrorLoop:o.mirror}
+}
+// 仅播放视频原帧。v10 为原版待机；换装视频由 pack_video_idle.py 直接抽帧。
+// 不使用由静态图变形生成的 v11，也不跨皮肤借用其他角色的图集。
 export function getHeroMotionProfile(src) {
-  const match = /^(.*\/heroes\/s1\/[a-z-]+\/1-(arena|portrait))\.webp(?:\?.*)?$/.exec(src || '')
+  const slot=/(?:\/heroes\/s1\/|[?&]heroArt=)([\w-]+)\/(\d+)-(arena|portrait)(?:\.webp|$)/.exec(src||'')
+  if (slot) {
+    const key=heroSlot(slot[1],slot[2],slot[3])
+    const idle=mediaBinding(key+'-idle')
+    if (idle) return workshopIdle(idle,slot[3]==='portrait')
+    // A replacement still must not be covered by an unrelated built-in animation.
+    if (mediaBinding(key)) return null
+  }
+  return builtInIdle(src)
+}
+
+export function builtInIdle(src) {
+  const match = /^(.*\/heroes\/s1\/(?:shen-zhaoxue|zhu-hongling|wen-qingheng|pei-zhenyue|xie-guanxing)\/([123])-(arena|portrait))\.webp(?:\?.*)?$/.exec(src || '')
   if (!match) return null
-  const portrait = match[2] === 'portrait'
-  return { src: `${match[1]}-idle-v10.webp?matte=2`, columns: 6, rows: portrait ? 8 : 4,
+  const portrait = match[3] === 'portrait'
+  if (match[2] === '1') return { src: `${match[1]}-idle-v10.webp?matte=3`, columns: 6, rows: portrait ? 8 : 4,
     frames: portrait ? 48 : 24, frameMs: portrait ? 104 : 120 }
+  return { src: `${match[1]}-video-v1.webp`, columns: 6, rows: portrait ? 6 : 4,
+    frames: portrait ? 36 : 24, frameMs: portrait ? 70 : 105, mirrorLoop: true }
 }
 
 export function drawHeroSprite(context, atlas, index, columns, rows, bottom) {

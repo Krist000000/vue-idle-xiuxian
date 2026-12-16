@@ -2,6 +2,7 @@
 // 灵草数据迁自 herbs.js，其余四类为本模块新增。
 import { herbs, herbQualities, getRandomHerb as getRandomHerbBase, getHerbValue } from './herbs'
 import { BOSS_MATERIALS } from './cultivationSystem'
+import { tuneRows } from './balance.js'
 
 export const MATERIAL_KINDS = {
   herb: { name: '灵草', color: '#44aa44' },
@@ -112,6 +113,9 @@ const bossMaterialList = Object.values(BOSS_MATERIALS).flat().map(m => ({
   baseValue: 100
 }))
 
+tuneRows('materials',[...ores,...liquids,...cores,...specials],{
+  name:{},description:{},baseValue:{integer:true},chance:{min:0,max:100},zoneMin:{min:1,max:8,integer:true}
+})
 const allMaterials = [
   ...herbs.map(h => ({ ...h, kind: 'herb', quality: h.quality || 'common' })),
   ...ores.map(o => ({ ...o, kind: 'ore' })),

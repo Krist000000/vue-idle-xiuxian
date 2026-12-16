@@ -6,7 +6,7 @@
       <i v-for="n in 48" :key="n" :style="{left:(n*37%101)+'%', top:(n*n*13%103)+'%', animationDelay:-n*.73+'s'}"></i>
     </div>
     <div class="edition" :title="COMMIT_HASH">V{{ GAME_VERSION }}　·　{{ GAME_VERSION_NAME }}</div>
-    <button v-if="canFullscreen" class="expand" aria-label="切换全屏" @click="toggleFullscreen">
+      <button v-if="canFullscreen && isTouch" class="expand" aria-label="切换全屏" @click="toggleFullscreen">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg>
     </button>
     <div class="gallery" v-if="!showLoadMenu && !showCloudMenu && !showAuth">
@@ -21,7 +21,7 @@
       </div>
 
       <!-- 未登录：本地试玩为默认入口，账号登录 / 注册可选 -->
-      <div v-if="!auth.isLoggedIn && !showAuth" class="gate-actions">
+      <div v-if="(!auth.isLoggedIn || (!isPlaytest && auth.devMode)) && !showAuth" class="gate-actions">
         <button class="gate" @click="enterDevMode">{{ playerStore.isNewPlayer ? '踏入仙途' : '继续修行' }}</button>
         <div class="local-note">免登录试玩 · 进度仅保存在本机</div>
         <button v-if="!isPlaytest" class="account" @click="showAuth = true">
@@ -29,17 +29,18 @@
           账号登录 / 注册
         </button>
       </div>
-      <div v-else-if="!auth.isLoggedIn" class="auth-panel" @keydown.esc="showAuth=false">
+      <div v-else-if="showAuth && !isPlaytest" class="auth-panel" @keydown.esc="closeAuth">
         <div class="auth-title">{{ loginMode === 'login' ? '账号登录' : '注册账号' }}</div>
         <div class="auth-divider">云存档 · 多端同步</div>
 
+        <form @submit.prevent="submitAccount">
         <div class="auth-form">
           <div class="auth-field">
             <span class="auth-label">账 号</span>
             <input
               v-model="loginForm.username"
               class="auth-input"
-              placeholder="请输入账号"
+              aria-label="账号" name="username" placeholder="2–20 位账号"
               maxlength="20"
               autocomplete="username"
             />
@@ -50,42 +51,39 @@
               v-model="loginForm.password"
               type="password"
               class="auth-input"
-              placeholder="请输入密码"
-              maxlength="40"
-              autocomplete="current-password"
-              @keyup.enter="loginMode === 'login' ? handleLogin() : handleRegister()"
+              aria-label="密码" name="password"
+              :placeholder="loginMode === 'login' ? '请输入密码' : '至少 8 位密码'"
+              maxlength="128"
+              :autocomplete="loginMode === 'login' ? 'current-password' : 'new-password'"
             />
           </div>
+          <label v-if="loginMode === 'register'" class="auth-field">
+            <span class="auth-label">确 认</span>
+            <input v-model="loginForm.confirm" class="auth-input" type="password" autocomplete="new-password" maxlength="128" placeholder="请再次输入密码" />
+          </label>
+          <label v-if="loginMode === 'register' && !playerStore.isNewPlayer" class="account-note">
+            <input v-model="copyGuest" type="checkbox" /> 将本机试玩存档复制到新账号
+          </label>
+          <div v-if="loginMode === 'login' && !playerStore.isNewPlayer" class="account-note">登录后读取账号存档，本机试玩进度单独保留。</div>
+          <div v-if="authError" role="alert" class="account-error">{{ authError }}</div>
         </div>
         <div class="auth-buttons">
-          <button
-            v-if="loginMode === 'login'" class="btn-primary"
-            :disabled="authBusy || !loginForm.username || !loginForm.password"
-            @click="handleLogin"
-          >
-            <span class="btn-icon">🔑</span>
-            <span class="btn-text">{{ authBusy && loginMode === 'login' ? '登录中…' : '登 录' }}</span>
-          </button>
-          <button
-            v-else class="btn-primary"
-            :disabled="authBusy || !loginForm.username || !loginForm.password"
-            @click="handleRegister"
-          >
-            <span class="btn-icon">✨</span>
-            <span class="btn-text">{{ authBusy && loginMode === 'register' ? '注册中…' : '注 册' }}</span>
+          <button class="btn-primary" type="submit" :disabled="authBusy || !loginForm.username.trim() || !loginForm.password">
+            {{ authBusy ? '正在处理…' : loginMode === 'login' ? '登录' : '注册并登录' }}
           </button>
         </div>
+        </form>
 
         <div class="auth-hint">
-          <span v-if="loginMode === 'login'">没有账号？<a @click="loginMode = 'register'">立即注册</a></span>
-          <span v-else>已有账号？<a @click="loginMode = 'login'">前往登录</a></span>
+          {{ loginMode === 'login' ? '没有账号？' : '已有账号？' }}
+          <button :disabled="authBusy" @click="switchMode">{{ loginMode === 'login' ? '立即注册' : '前往登录' }}</button>
         </div>
         <!-- 开发者通道：仅连击标题 10 次后显示，玩家不可见 -->
-        <button v-if="showDevEntry" class="btn-dev-entry" @click="enterDevMode">
+        <button v-if="showDevEntry" class="btn-dev-entry" :disabled="authBusy" @click="enterDevMode">
           <span class="btn-icon">🛠</span>
           <span class="btn-text">开发者通道</span>
         </button>
-        <button class="account" :disabled="authBusy" @click="showAuth=false">返回</button>
+        <button class="account" :disabled="authBusy" @click="closeAuth">返回</button>
       </div>
 
       <!-- 已登录：主菜单 -->
@@ -95,11 +93,12 @@
             <span class="welcome-label">欢迎回来</span>
             <span class="welcome-name">{{ auth.user?.username }}</span>
           </div>
-          <button v-if="isPlaytest && !playerStore.isNewPlayer" class="btn-primary" @click="router.push('/cultivation')">
+          <div v-if="auth.needsSync && !playerStore.cloudConflicts.length" class="account-error">云存档尚未核对，自动上传已暂停。<button class="account" @click="retrySync">重新核对</button></div>
+          <button v-if="!playerStore.isNewPlayer" class="btn-primary" @click="enterGame('/cultivation')">
             <span class="btn-icon">▶</span>
-            <span class="btn-text">继续试玩</span>
+            <span class="btn-text">{{ isPlaytest ? '继续试玩' : '继续修行' }}</span>
           </button>
-          <button class="btn-primary" @click="startNewGame">
+          <button class="btn-primary" :disabled="auth.needsSync" @click="startNewGame">
             <span class="btn-icon">⚔</span>
             <span class="btn-text">新的开始</span>
           </button>
@@ -107,7 +106,7 @@
             <span class="btn-icon">📜</span>
             <span class="btn-text">读取存档</span>
           </button>
-          <button v-if="!isPlaytest" class="btn-secondary" @click="showCloudMenu = true">
+          <button v-if="!isPlaytest" class="btn-secondary" :disabled="auth.needsSync" @click="showCloudMenu = true">
             <span class="btn-icon">☁</span>
             <span class="btn-text">云存档管理</span>
           </button>
@@ -247,8 +246,10 @@ import { useRouter } from 'vue-router'
 import { useMessage, useDialog } from 'naive-ui'
 import { usePlayerStore } from '../stores/player'
 import { isPlaytest, useAuthStore } from '../stores/auth'
+import { GameDB } from '../stores/db'
 import { loadTheme } from '../plugins/theme'
 import { GAME_VERSION, GAME_VERSION_NAME, COMMIT_HASH } from '../plugins/version'
+import { isTouchDevice } from '../utils/device.js'
 
 const router = useRouter()
 const playerStore = usePlayerStore()
@@ -257,13 +258,26 @@ const message = useMessage()
 const dialog = useDialog()
 
 const showLoadMenu = ref(false)
-const showAuth = ref(false)
+const showAuth = ref(!isPlaytest && !auth.token && router.currentRoute.value.query.account === '1')
 const heroIndex = ref(0)
 const hero = computed(() => HEROES[heroIndex.value])
 function cycle(step) {
   heroIndex.value = (heroIndex.value + step + HEROES.length) % HEROES.length
 }
 const canFullscreen = document.fullscreenEnabled
+const isTouch = isTouchDevice(window)
+let displayModeRequested = false
+async function requestImmersiveMode() {
+  if (displayModeRequested) return
+  displayModeRequested = true
+  const touch = isTouchDevice(window)
+  if (touch && document.fullscreenEnabled && !document.fullscreenElement && document.documentElement.requestFullscreen) {
+    try { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }) } catch { /* browser or install policy */ }
+  }
+  if (touch) {
+    try { await screen.orientation?.lock?.('landscape') } catch { /* lock is supported only in some fullscreen contexts */ }
+  }
+}
 async function toggleFullscreen() {
   try {
     if (document.fullscreenElement) await document.exitFullscreen()
@@ -274,7 +288,10 @@ const showCloudMenu = ref(false)
 const enteringGame = ref(false)
 const enteringText = ref('正在开辟识海…')
 const saveSlots = ref([])
-const loginForm = ref({ username: '', password: '' })
+const loginForm = ref({ username: '', password: '', confirm: '' })
+const authError = ref('')
+const copyGuest = ref(false)
+const retrySync = () => window.location.reload()
 const loginMode = ref('login')
 const authBusy = ref(false)
 // 开发者通道入口是否显示（连击 10 次后显示）
@@ -289,6 +306,7 @@ const loadSlots = async () => {
 }
 
 const startNewGame = async () => {
+  requestImmersiveMode()
   try {
     dialog.warning({
       title: '开启新篇章',
@@ -327,6 +345,7 @@ const startNewGame = async () => {
 }
 
 const loadGame = async (slot) => {
+  requestImmersiveMode()
   enteringGame.value = true
   enteringText.value = '正在读取存档…'
   try {
@@ -368,47 +387,49 @@ const deleteSlot = async (slot) => {
   })
 }
 
-const handleLogin = async () => {
-  if (!loginForm.value.username || !loginForm.value.password) return
-  authBusy.value = true
-  loginMode.value = 'login'
-  try {
-    const data = await auth.login(loginForm.value.username.trim(), loginForm.value.password)
-    showAuth.value = false
-    message.success(`欢迎回来，${data.user.username}`)
-    loginForm.value.password = ''
-    // 登录后异步拉取云端迁移，不阻塞 UI
-    playerStore.migrate({ interactive: true })
-      .then(res => {
-        if (res?.conflicts?.length) {
-          // 有冲突，弹窗会自动显示（cloudConflicts 已设置）
-        } else {
-          message.success('已与云端同步')
-        }
-      })
-      .catch(e => console.warn('云端迁移失败：', e))
-    // 登录后立即拉取 GM 礼包收件箱
-    playerStore.loadGifts().catch(() => {})
-  } catch (e) {
-    message.error('登录失败：' + (e.message || e))
-  } finally {
-    authBusy.value = false
-  }
+function switchMode() {
+  loginMode.value = loginMode.value === 'login' ? 'register' : 'login'
+  loginForm.value.password = loginForm.value.confirm = ''
+  copyGuest.value = false
+  authError.value = ''
 }
 
-const handleRegister = async () => {
-  if (!loginForm.value.username || !loginForm.value.password) return
+function closeAuth() {
+  if (authBusy.value) return
+  if (loginMode.value === 'register') switchMode()
+  loginForm.value.password = authError.value = ''
+  showAuth.value = false
+  router.replace('/')
+}
+
+async function submitAccount() {
+  if (authBusy.value) return
+  const { username, password, confirm } = loginForm.value
+  const registering = loginMode.value === 'register'
+  if (registering && password !== confirm) {
+    authError.value = '两次输入的密码不一致'
+    return
+  }
   authBusy.value = true
-  loginMode.value = 'register'
+  authError.value = ''
   try {
-    const data = await auth.register(loginForm.value.username.trim(), loginForm.value.password)
-    showAuth.value = false
-    message.success(`注册成功，已自动登录 ${data.user.username}`)
-    loginForm.value.password = ''
-    // 注册后拉取礼包收件箱
-    playerStore.loadGifts().catch(() => {})
+    const data = await auth[loginMode.value](username, password)
+    loginForm.value.password = loginForm.value.confirm = ''
+    if (registering && copyGuest.value) {
+      try {
+        await GameDB.copyGuestSaves(data.user.id)
+        auth.requestSync()
+      } catch {
+        auth.logout()
+        switchMode()
+        authError.value = '账号已创建，复制失败。试玩档仍在本机，可导出后再登录导入。'
+        return
+      }
+    }
+    await router.replace('/')
+    window.location.reload()
   } catch (e) {
-    message.error('注册失败：' + (e.message || e))
+    authError.value = e.message || '请求失败，请稍后重试'
   } finally {
     authBusy.value = false
   }
@@ -426,7 +447,7 @@ const handleLogout = () => {
     negativeText: '取消',
     onPositiveClick: () => {
       auth.logout()
-      message.success('已退出登录')
+      window.location.reload()
     }
   })
 }
@@ -548,7 +569,7 @@ const resolveAllWithCloud = async () => {
 const cancelConflict = () => {
   // 关闭冲突弹窗：用户选择稍后处理，清空列表（保留原云端数据）
   playerStore.cloudConflicts = []
-  message.info('已跳过冲突解决，可到设置页处理')
+  message.info('暂缓处理，刷新页面可重新核对存档')
 }
 
 let clickCount = 0
@@ -577,6 +598,7 @@ const handleTitleClick = () => {
 
 // 本地试玩（游客）：无需密码，直接进入游戏，仅使用本地存档，不进行云同步
 const enterDevMode = async () => {
+  requestImmersiveMode()
   auth.enableDevMode()
   // 已有本地存档则直接续玩、不覆盖；无存档才新建角色
   try {
@@ -597,6 +619,11 @@ const enterDevMode = async () => {
   } finally {
     enteringGame.value = false
   }
+}
+
+async function enterGame(path) {
+  requestImmersiveMode()
+  await router.push(path)
 }
 
 onMounted(() => {
@@ -839,6 +866,7 @@ onMounted(() => {
 }
 
 .auth-input {
+  min-width: 0;
   flex: 1;
   background: transparent;
   border: none;
@@ -868,7 +896,13 @@ onMounted(() => {
   letter-spacing: 1px;
 }
 
-.auth-hint a {
+.account-note, .account-error { font: 14px/1.6 system-ui, sans-serif; color: #c9d8dc; }
+.account-error { color: #ffb6a1; }
+.auth-panel .auth-label, .auth-panel .auth-hint, .auth-panel .auth-input::placeholder { color: #c9beb0; }
+.auth-hint button {
+  background: none;
+  border: none;
+  font-size: 14px;
   color: #DAA520;
   cursor: pointer;
   text-decoration: none;
@@ -878,7 +912,7 @@ onMounted(() => {
   transition: all 0.2s ease;
 }
 
-.auth-hint a:hover {
+.auth-hint button:hover {
   color: #FFD700;
   border-bottom-color: #FFD700;
 }
@@ -1507,6 +1541,7 @@ onMounted(() => {
   --axis: 71%; background: #041623; color: #fff5dc; justify-content: flex-start;
   font-family: var(--ui-font-serif); padding: 0; overflow-y: auto;
 }
+
 .valley, .valley::after { position: fixed; inset: 0; pointer-events: none; }
 .valley {
   background: linear-gradient(90deg,#02121fe6,#052130a8 37%,transparent 72%),

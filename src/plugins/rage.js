@@ -9,6 +9,7 @@ export const ultimates = {
   'xie-guanxing': { name: '星河九转', effect: '三道落雷', power: 1.45, color: '#d8afff', fx: ['hexagram','lightning','star'] }
 }
 
+tuneRows('rage',ultimates,{power:{min:.01,max:50},effect:{}})
 export function chargeRage(actor, amount) {
   if (actor.rage && actor.currentHealth > 0) actor.rage.value = Math.min(RAGE_MAX, actor.rage.value + amount)
 }
@@ -31,3 +32,4 @@ export function chooseUltimate(players, mode, target) {
   if (!boss && !target.elite && target.tier!=='elite') return
   return ready.find(p=>p!==healer && !basicCanFinish(p,target))
 }
+import { tuneRows } from './balance.js'

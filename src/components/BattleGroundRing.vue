@@ -138,6 +138,6 @@ const dotDuration = computed(() => (props.tier === 'boss' ? 5.2 : 6.4))
   .ring-hp, .ring-ghost { transition: none; }
 }
 
-:global(html.fx-low) .ground-ring.is-low { animation: none; }
-:global(html.fx-low) .ring-ghost { display: none; }
+html.fx-low .ground-ring.is-low { animation: none; }
+html.fx-low .ring-ghost { display: none; }
 </style>

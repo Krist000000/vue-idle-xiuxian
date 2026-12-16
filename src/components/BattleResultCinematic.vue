@@ -173,8 +173,8 @@ const ashStyle = n => ({ left: `${(n * 53) % 100}%`, animationDelay: `${(n % 6) 
 @keyframes rc-ash { 0% { opacity: 0; transform: translateY(0); } 20% { opacity: .8; } 100% { opacity: 0; transform: translateY(34vh); } }
 
 /* 低画质 / 减弱动画：只保留静态大字 */
-:global(html.fx-low) :is(.boss-entrance-ring, .rc-motes, .rc-ash, .rc-shock, .rc-scroll, .rc-ink, .victory-ray) { display: none; }
-:global(html.fx-low) :is(.boss-entrance, .result-cinematic, .result-cinematic-text, .boss-entrance strong) { animation: none; opacity: 1; transform: none; }
+html.fx-low :is(.boss-entrance-ring, .rc-motes, .rc-ash, .rc-shock, .rc-scroll, .rc-ink, .victory-ray) { display: none; }
+html.fx-low :is(.boss-entrance, .result-cinematic, .result-cinematic-text, .boss-entrance strong) { animation: none; opacity: 1; transform: none; }
 @media (prefers-reduced-motion: reduce) {
   :is(.boss-entrance, .boss-entrance-ring, .boss-entrance strong, .result-cinematic, .result-cinematic-text, .victory-ray, .rc-shock, .rc-scroll, .rc-ink, .rc-motes i, .rc-ash i) { animation: none; opacity: 1; transform: none; }
   :is(.boss-entrance-ring, .rc-motes, .rc-ash, .rc-shock) { display: none; }

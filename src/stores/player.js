@@ -35,7 +35,7 @@ import {
   SKIN_SHOP_CONFIG, rollSkinShopItems, getSkinShopRefreshCost,
   BOSS_TICKET_SHOP_CONFIG, rollBossTicketShopItems } from '../plugins/shopConfig'
 import { getPhaseByLevel } from '../plugins/cultivationSystem'
-import { HEROES, ascendGoldenImmortal, breakthroughHero, createHeroRoster, gainHeroExperience, getHeroRealm, getHeroSigilSlots, heroSigils, normalizeHeroProgression, syncHeroSkills, syncHeroStats } from '../plugins/heroProgression'
+import { HEROES, ascendGoldenImmortal, breakthroughHero, createHeroRoster, gainHeroExperience, getHeroRealm, getHeroSigilSlots, heroSigils, normalizeHeroProgression, starterTeam, syncHeroSkills, syncHeroStats } from '../plugins/heroProgression'
 import { normalizeIntent, getIntentPresetLimit } from '../plugins/combatIntent'
 import { SKILL_SLOT_COUNT } from '../plugins/skillSlots'
 import { normalizeSkillChain } from '../plugins/skillChain'
@@ -51,7 +51,10 @@ import { canReincarnate, reincarnate, CYCLE_MAX } from '../plugins/reincarnation
 import { normalizeSeasonState, addSeasonProgress, claimWeeklyTask, buySeasonShop, advanceSeasonWeek, claimTowerMilestones } from '../plugins/season.js'
 import { getHeroSkinLimit } from '../plugins/heroArt'
 import { getHeroBoss, heroBosses } from '../plugins/heroBosses'
+import { defaultFxQuality } from '../utils/device.js'
 import { scoreHeroGear } from '../plugins/heroEquipment'
+import { migrateGearBook, presetGearIds, gearSlotNames } from '../plugins/gearCollection.js'
+import { planGear } from '../plugins/gearPlan.js'
 const equipmentSlots = { head:'头部', body:'衣服', legs:'裤子', feet:'鞋子', shoulder:'肩甲', hands:'手套', wrist:'护腕', necklace:'项链', ring1:'戒指1', ring2:'戒指2', belt:'腰带', artifact:'法宝' }
 
 function bagEquipment(store, slot) {
@@ -198,6 +201,7 @@ export const usePlayerStore = defineStore('player', {
     isDarkMode: localStorage.getItem('darkMode') === 'true',
     // 立绘动态效果开关（点击立绘时加载并播放视频），默认开启
     dynamicPortrait: localStorage.getItem('dynamicPortrait') !== 'false',
+    autoPerformance: localStorage.getItem('autoPerformance') !== 'false',
     // 移动端下拉刷新开关：默认锁定（true=禁用下拉刷新，避免误触刷新页面丢存档）
     // 用户可在设置中关闭以恢复原生下拉刷新行为
     disablePullToRefresh: localStorage.getItem('disablePullToRefresh') !== 'false',
@@ -209,7 +213,7 @@ export const usePlayerStore = defineStore('player', {
     fxQuality: (() => {
       const saved = localStorage.getItem('fxQuality')
       if (saved === 'ultra' || saved === 'high' || saved === 'medium' || saved === 'low') return saved
-      return (typeof window !== 'undefined' && window.innerWidth <= 768) ? 'medium' : 'high'
+      return typeof window !== 'undefined' ? defaultFxQuality(window) : 'high'
     })(),
     // 每个角色的击杀立绘设置：{ [memberId]: skinIndex }
     // skinIndex: 0=原立绘 1=skin1 2=skin2 3=skin3 ...
@@ -480,6 +484,7 @@ export const usePlayerStore = defineStore('player', {
     // 宗门系统
     sectMembers: [],
     heroRosterVersion: 0,
+    gearBook: {},
     // 深度玩法 P0：阵势 / 合击 / 战意预设（账号级）
     formation: { active: 'none', mastery: {} },
     comboState: { unlocked: [], equipped: [], pages: {} },
@@ -631,6 +636,9 @@ export const usePlayerStore = defineStore('player', {
               }
             }
             Object.assign(this.$state, decryptedData)
+            this.gearBook = migrateGearBook(this, decryptedData.gearBook)
+            // 云端精简存档不包含本机的 isNewPlayer 标记。
+            if (decryptedData.isNewPlayer == null) this.isNewPlayer = false
             // 迁移：清理历史脏数据——经验/修为必须为整数。
             // 早期版本 cultivate() 中 gained = amount * bonus（悟道丹 expGain 加成是小数），
             // 导致 cultivationPool 与 member.experience 累积成 14171.26400000113 之类的浮点数。
@@ -887,6 +895,7 @@ export const usePlayerStore = defineStore('player', {
       // 初始化动态立绘设置：默认开启
       const dynPortrait = localStorage.getItem('dynamicPortrait')
       this.dynamicPortrait = dynPortrait === null ? true : dynPortrait === 'true'
+      this.autoPerformance = localStorage.getItem('autoPerformance') !== 'false'
       // 初始化移动端下拉刷新设置：默认锁定（true），用户主动关闭才为 false
       const ptrSaved = localStorage.getItem('disablePullToRefresh')
       this.disablePullToRefresh = ptrSaved === null ? true : ptrSaved === 'true'
@@ -895,10 +904,10 @@ export const usePlayerStore = defineStore('player', {
       this.bossKillAnimation = bkaSaved === null ? true : bkaSaved === 'true'
       // 初始化特效档位：未设置时按屏幕宽度智能默认，并同步到 <html>
       const fxqSaved = localStorage.getItem('fxQuality')
-      if (fxqSaved === 'ultra' || fxqSaved === 'high' || fxqSaved === 'medium' || fxqSaved === 'low') {
+      if (!this.autoPerformance && ['ultra', 'high', 'medium', 'low'].includes(fxqSaved)) {
         this.fxQuality = fxqSaved
       } else {
-        this.fxQuality = (window.innerWidth <= 768) ? 'medium' : 'high'
+        this.fxQuality = defaultFxQuality(window)
       }
       this.updateHtmlFxQuality(this.fxQuality)
       // 加载每个角色的击杀立绘设置（per-character）
@@ -986,7 +995,7 @@ export const usePlayerStore = defineStore('player', {
       this.spiritStones = 500
       this.petEssence = 0
       this.sectMembers = createHeroRoster()
-      this.teamMembers = [this.sectMembers[0].id, this.sectMembers[2].id, this.sectMembers[3].id]
+      this.teamMembers = starterTeam(this.sectMembers)
       this.heroRosterVersion = 1
       this.isNewPlayer = false
     },
@@ -1007,7 +1016,7 @@ export const usePlayerStore = defineStore('player', {
         }
       }
       this.sectMembers = roster
-      this.teamMembers = [roster[0].id, roster[2].id, roster[3].id]
+      this.teamMembers = starterTeam(roster)
       this.heroRosterVersion = 1
       this.spiritStones = Math.max(500, this.spiritStones)
       this.queueSave()
@@ -1490,7 +1499,7 @@ export const usePlayerStore = defineStore('player', {
       for (let attempt = 0; attempt < 2; attempt++) {
         if (attempt > 0) await new Promise(r => setTimeout(r, 300))
         try {
-          const r = await fetch('/api/save', { headers: { ...auth.authHeaders() } })
+          const r = await fetch('/api/save', { headers: { ...auth.authHeaders() }, signal: AbortSignal.timeout(15000) })
           let data = {}
           try { data = await r.json() } catch { /* 响应体非 JSON（如网关错误页）*/ }
           if (r.ok && data.ok) {
@@ -1628,7 +1637,7 @@ export const usePlayerStore = defineStore('player', {
     // 已是唯一可信源，云端仅作备份，没必要如此高频。
     _scheduleCloudSync() {
       const auth = useAuthStore()
-      if (!auth.token) return
+      if (!auth.token || auth.needsSync || this.cloudConflicts.length) return
       if (cloudSyncTimer) return
       const elapsed = Date.now() - lastAutoCloudSyncAt
       const delay = Math.max(3000, AUTO_CLOUD_SYNC_MIN_INTERVAL - elapsed)
@@ -1665,6 +1674,7 @@ export const usePlayerStore = defineStore('player', {
       delete payload.characterKillSkins
       delete payload.petKillSkins
       delete payload.fxQuality // 设备级特效档位偏好（已存 localStorage）
+      delete payload.autoPerformance // 设备级性能策略
       // 3. 临时快照/死字段
       delete payload._petNaturalSnapshot
       // 5. 商店可重建 items：黑市/皮肤/BOSS券商店的商品列表由 rollXxx 生成，
@@ -1708,6 +1718,7 @@ export const usePlayerStore = defineStore('player', {
       if (!auth.isLoggedIn) return
       // 开发者模式仅用本地存档、无真实账号 token，不支持云同步（静默跳过，不报错）
       if (auth.devMode && !auth.token) return
+      if (auth.needsSync || this.cloudConflicts.length) throw new Error('请先核对云存档，刷新页面可重新核对')
       if (this._cloudSyncing) return  // 已有同步进行中，跳过本次
       // 互斥锁：migrate 进行中时跳过自动同步，避免两者并发读写 IndexedDB 造成竞态
       if (this._migrating) { console.warn('[syncToCloud] migrate 进行中，跳过本次自动同步'); return }
@@ -1846,10 +1857,6 @@ export const usePlayerStore = defineStore('player', {
           // ④ 都没有 → 跳过
         }
 
-        if (conflicts.length) {
-          this.cloudConflicts = conflicts
-          return { conflicts }
-        }
         // ⚠️ 关键修复：仅在未中断 且 真正下载了云端数据时才 $reset + initializePlayer，
         // 否则会在用户已开始游玩后把内存状态清空重载，造成"突然回档"。
         // 非交互模式只上传不下载，downloadedAny 恒为 false，永远不会 $reset。
@@ -1858,8 +1865,8 @@ export const usePlayerStore = defineStore('player', {
           this.$reset()
           await this.initializePlayer()
         }
-        this.cloudConflicts = []
-        return { conflicts: [] }
+        this.cloudConflicts = conflicts
+        return { conflicts }
       } finally {
         this._migrating = false
       }
@@ -1902,6 +1909,7 @@ export const usePlayerStore = defineStore('player', {
         }
       }
       this.cloudConflicts = this.cloudConflicts.filter(c => c.slot !== slot)
+      if (!this.cloudConflicts.length) useAuthStore().syncComplete()
       // 仅在"用云端"时才需要 $reset + initializePlayer（要加载新下载的云端数据）；
       // "用本地"时内存状态已是最新，$reset 会丢弃进度导致回档，必须跳过。
       if (useCloud && !this.cloudConflicts.length) {
@@ -2509,10 +2517,14 @@ export const usePlayerStore = defineStore('player', {
       }
       let totalCommon = 0, totalAdvanced = 0, totalSupreme = 0, totalReforge = 0
       const ids = new Set(equipmentIds)
-      const toDisassemble = this.items.filter(item => ids.has(item.id))
+      const protectedIds = presetGearIds(this.sectMembers)
+      const toDisassemble = this.items.filter(item => ids.has(item.id) && !item.locked && !item.firstGear && !protectedIds.has(item.id) && Object.hasOwn(equipmentSlots, item.slot || item.type))
+      if (!toDisassemble.length) return { success:false, message:'没有可分解装备，已保护锁件、首获职业件和流派装备' }
+      const consumed = new Set()
       for (const equip of toDisassemble) {
         const result = disassembleEquipment(equip)
         if (result.success) {
+          consumed.add(equip)
           totalCommon += result.rewards.common_enhance_stone || 0
           totalAdvanced += result.rewards.advanced_enhance_stone || 0
           totalSupreme += result.rewards.supreme_enhance_stone || 0
@@ -2529,14 +2541,14 @@ export const usePlayerStore = defineStore('player', {
         this.materials.push({ kind: 'ore', id: 'supreme_enhance_stone', name: '至尊强化石' })
       }
       this.refinementStones += totalReforge
-      this.items = this.items.filter(i => !ids.has(i.id))
+      this.items = this.items.filter(i => !consumed.has(i))
       this.queueSave()
       const parts = []
       if (totalCommon) parts.push(`普通强化石×${totalCommon}`)
       if (totalAdvanced) parts.push(`高级强化石×${totalAdvanced}`)
       if (totalSupreme) parts.push(`至尊强化石×${totalSupreme}`)
       if (totalReforge) parts.push(`洗练石×${totalReforge}`)
-      return { success: true, message: `成功分解 ${toDisassemble.length} 件装备，获得 ${parts.join('、')}` }
+      return { success: true, message: `成功分解 ${consumed.size} 件装备，获得 ${parts.join('、')}，跳过 ${ids.size-consumed.size} 件` }
     },
     // 强化装备
     enhanceEquipmentItem(equipment) {
@@ -2741,6 +2753,7 @@ export const usePlayerStore = defineStore('player', {
         return { success: false, message: '装备不存在' }
       }
       targetEquip.stats = { ...newStats }
+      delete targetEquip.enhanceAnchor
       this.refinementStones -= reforgeConfig.costPerAttempt
       const usedSafe = this.reforgeSafeCharges > 0
       if (usedSafe) {
@@ -2820,6 +2833,7 @@ export const usePlayerStore = defineStore('player', {
         return { success: false, message: '高级洗炼石不足' }
       }
       targetEquip.stats = { ...newStats }
+      delete targetEquip.enhanceAnchor
       this.queueSave()
       return { success: true, message: '大洗练成功' }
     },
@@ -5163,10 +5177,42 @@ export const usePlayerStore = defineStore('player', {
       return bagEquipment(this, slot).map(item => ({item, gain: score(item) - baseline, score: calculateEquipmentScore(item)}))
         .sort((a,b) => b.gain - a.gain || b.score - a.score)
     },
-    autoEquipCharacter(memberId) {
+    previewCharacterGear(memberId, preserve = true) {
+      const member = this.sectMembers.find(m=>m.id===memberId)
+      return member?.heroProgression ? planGear(member, slot=>bagEquipment(this,slot),computePetMultiplier,preserve) : {}
+    },
+    applyGearSnapshot(memberId, snapshot) {
+      const member = this.sectMembers.find(m=>m.id===memberId)
+      if (!member || !snapshot) return {success:false,message:'未找到装备方案'}
+      const gear = {...member.equippedArtifacts}
+      const conflicts = [], returned = [], taken = new Set(), seen = new Set()
+      for (const [slot,id] of Object.entries(snapshot)) {
+        if (!Object.hasOwn(gearSlotNames,slot) || (id!=null && seen.has(id))) return {success:false,message:'装备方案部位或物品重复'}
+        seen.add(id)
+        const current = gear[slot]
+        if ((current?.id ?? null) === id) continue
+        if (current?.locked) { conflicts.push(`${gearSlotNames[slot]}已锁定`); continue }
+        const item = id==null ? null : bagEquipment(this,slot).find(i=>i.id===id)
+        if (id!=null && !item) { conflicts.push(`${gearSlotNames[slot]}缺失或被占用`); continue }
+        if (item) taken.add(item)
+        if (current) returned.push(current)
+        gear[slot] = item
+      }
+      if (conflicts.length) return {success:false,message:conflicts.join('、')}
+      this.items = this.items.filter(item=>!taken.has(item)).concat(returned)
+      member.equippedArtifacts = gear
+      this.queueSave()
+      return {success:true,message:`已为${member.name}切换装备，换上 ${taken.size} 件`}
+    },
+    autoEquipCharacter(memberId, preserve = true) {
       const member = this.sectMembers.find(m => m.id === memberId)
       if (!member) return { success: false, message: '成员不存在' }
       if (!member.equippedArtifacts) member.equippedArtifacts = {}
+      if (member.heroProgression) {
+        const plan = this.previewCharacterGear(memberId,preserve)
+        if (!Object.keys(plan).length) return {success:false,message:'当前条件下没有可提升的装备'}
+        return this.applyGearSnapshot(memberId,Object.fromEntries(Object.entries(plan).map(([slot,item])=>[slot,item.id])))
+      }
       let equippedCount = 0
       for (const slot of Object.keys(equipmentSlots)) {
         const current = member.equippedArtifacts[slot]

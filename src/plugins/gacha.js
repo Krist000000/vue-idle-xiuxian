@@ -2,6 +2,7 @@
 
 import { getAffixesForSlot, setBonuses, rarityConfig, affixPool, inferAffixQualityTier } from '../plugins/buildSystem'
 import { generateRandomCharacter } from '../plugins/characters'
+import { tuneRows } from './balance.js'
 
 // 装备品质配置
 export const equipmentQualities = {
@@ -13,6 +14,7 @@ export const equipmentQualities = {
   common: { name: '凡品', color: '#8B8B8B', weight: 40 }
 }
 
+tuneRows('quality',equipmentQualities,{weight:{min:1,integer:true},name:{}})
 // 灵宠品质配置
 export const petRarities = {
   divine: { name: '神品', color: '#FF0000', weight: 1 },
@@ -22,6 +24,7 @@ export const petRarities = {
   mortal: { name: '凡品', color: '#32CD32', weight: 60 }
 }
 
+tuneRows('pets',petRarities,{weight:{min:1,integer:true},name:{}})
 // 装备类型配置
 export const equipmentTypes = [
   'head', 'body', 'legs', 'feet',
@@ -79,6 +82,8 @@ export const equipmentStatPool = {
   vampireRate: { min: [0.01, 0.02], max: [0.04, 0.10], growth: 0.02, cap: 0.25 }
 }
 
+tuneRows('equipment',equipmentStatPool,{'min.0':{},'min.1':{},'max.0':{},'max.1':{},cap:{max:1}})
+for (const [slot,names] of Object.entries(equipmentNameParts)) tuneRows('gearNames',{[slot]:names},Object.fromEntries(names.map((_,i)=>[String(i),{}])))
 // 抽奖池配置
 export const gachaPools = {
   all: {
@@ -168,6 +173,7 @@ const pickByWeight = (qualityMap) => {
 }
 
 // 生成随机装备
+tuneRows('gacha',gachaPools,{cost:{min:1,integer:true},characterRate:{max:1},artifactRate:{max:1},petRate:{max:1},resourceRate:{max:1}})
 export const generateEquipment = (playerLevel = 1, specificType = null) => {
   const type = specificType || equipmentTypes[Math.floor(Math.random() * equipmentTypes.length)]
   const qualityInfo = pickByWeight(equipmentQualities)

@@ -1,3 +1,4 @@
+import { tuneRows,tuneNumbers,tune } from './balance.js'
 // 每张秘境内置的 5 档难度（修仙风命名）
 // scale : 怪物属性相对「标准档(凶险)」的缩放系数
 // rmMul : 奖励倍率相对该图基础倍率的系数
@@ -485,7 +486,13 @@ export const zones = [
 ]
 
 // 为各秘境补充素材类奖励（矿料/灵液/奇遇），按秘境等级解锁高难素材
+tuneRows('zones',zones,{description:{},rewardMultiplier:{min:.01,max:10000},'recommendedStats.attack':{integer:true},'recommendedStats.health':{integer:true}})
+tuneRows('difficulty',[...DIFFICULTY_TEMPLATES,...ADVANCED_DIFFICULTY_TEMPLATES],{scale:{min:.01,max:100},rmMul:{max:100},drop:{max:100}})
 zones.forEach(zone => {
+  for(const boss of zone.bosses) {
+    tuneNumbers('bosses',boss.id,boss.stats,{},'stats.')
+    tuneNumbers('bosses',boss.id,boss.drops,{chance:{max:1}},'drops.')
+  }
   const d = zone.difficulty
   zone.rewards.push(
     { type: 'ore', chance: 0.18 + d * 0.01, amount: [1, Math.max(1, Math.floor(d / 2))], name: '矿料' },
@@ -514,10 +521,11 @@ const ZONE_COST_MULTIPLIER = {
 // 为每张秘境生成内置的 5 档难度（八图全开，minLevel 统一为 1）
 zones.forEach(zone => {
   const baseAtk = zone.recommendedStats.attack
+  tuneNumbers('rewards',zone.id,zone.rewards,{chance:{max:1}},'rewards.')
   const baseHp = zone.recommendedStats.health
   const baseRM = zone.rewardMultiplier
   const baseBuild = ZONE_BUILD_BASE[zone.id] || 0
-  const costMult = ZONE_COST_MULTIPLIER[zone.id] ?? 1
+  const costMult = tune('zones',zone.id,'costMult',ZONE_COST_MULTIPLIER[zone.id] ?? 1,{max:1000})
   zone.difficulties = DIFFICULTY_TEMPLATES.map((t, idx) => ({
     key: t.key,
     label: t.label,

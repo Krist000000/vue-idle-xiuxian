@@ -1,7 +1,7 @@
 <template>
   <div v-if="frame && points" class="impact-layer" aria-hidden="true"
     :class="[quality, { reduced: frame.reduced }]" :style="{ '--ink': frame.style.color }">
-    <svg v-if="decorated && frame.phase === 'windup' && points.from && !frame.melee" :key="`trail-${frame.key}`" class="impact-trails" :style="{ '--travel': `${frame.prep}ms` }">
+    <svg v-if="decorated && frame.phase === 'windup' && points.from && !frame.melee && !frame.cast" :key="`trail-${frame.key}`" class="impact-trails" :style="{ '--travel': `${frame.prep}ms` }">
       <g v-for="target in points.targets" :key="target.id">
         <path class="travel-wash" :d="trail(points.from, target.point)" />
         <path class="travel-trail" :d="trail(points.from, target.point)" pathLength="100" />
@@ -15,7 +15,7 @@
         </g>
       </g>
     </svg>
-    <template v-if="decorated && frame.phase === 'impact' && !frame.meleeFx">
+    <template v-if="decorated && frame.phase === 'impact' && !frame.meleeFx && !frame.cast">
       <strong v-if="frame.beat.blocked||frame.beat.isStun||/反击|防反/.test(frame.beat.skillName)" style="position:absolute;top:45%;right:7%;color:#ffdc89;text-shadow:0 2px 5px black;font:24px Wendao,serif">{{frame.beat.blocked?'格挡 −'+frame.beat.blocked:frame.beat.isStun?'眩晕':frame.beat.skillName}}</strong>
       <div v-for="target in points.targets" :key="`impact-${frame.key}-${target.id}`"
          class="impact-glyph" :class="[frame.styleId, frame.beat.kind, { critical: frame.beat.isCrit && !frame.beat.isDodged, heavy: frame.beat.emphasis === 'heavy' && !frame.beat.isDodged, avoided: frame.beat.isDodged, combo: frame.beat.isCombo && !frame.beat.isDodged, finishing: frame.beat.defenderHP === 0 && frame.beat.defenderId === 'enemy' }]"

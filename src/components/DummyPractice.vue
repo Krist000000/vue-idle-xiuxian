@@ -2,6 +2,8 @@
   <Teleport to="body">
     <dialog ref="dialog" class="dummy-practice" aria-labelledby="dummy-practice-title" @close="emit('close')"
       @keydown.esc.stop.prevent="dialog.close()">
+      <BattleStage :encounter="encounterView" practice @playback-end="finishRound" @ultimate="castUltimate" />
+      <div class="practice-console">
       <header class="dummy-header">
         <div>
           <small>自由试招 · 自动补灵 · 无奖励</small>
@@ -9,15 +11,33 @@
         </div>
         <button type="button" class="btn btn-small" autofocus @click="dialog.close()">关闭</button>
       </header>
-      <BattleStage :encounter="encounterView" practice @playback-end="finishRound" @ultimate="castUltimate" />
-      <div class="trial-bar">
-        <button class="trial-btn" type="button" :disabled="busy || !available" @click="swordTrial">{{ busy && trial ? '五式连放中' : '试打五连击' }}</button>
-        <button v-if="trialIndex !== null" class="trial-exit signature-btn" type="button"
-          :disabled="busy || !available" @click="demonstrate(trialIndex, true)">试放绝式</button>
-        <button v-if="trial" class="trial-exit" type="button" :disabled="busy" @click="resetDummy">返回我的队伍</button>
-        <button v-else class="trial-exit" type="button" :disabled="busy || !available || !players.length" @click="chainRound">我的连招演示</button>
+      <div class="quick-casts" role="group" aria-label="霜火试招">
+        <button v-for="s in singleTrials.slice(0,4)" :key="s.id" type="button" :data-skill="s.id"
+          :class="{ fire:s.hero.id==='zhu-hongling', selected:choice===s.id && trial }"
+          :disabled="busy || !available" :title="s.setup" @click="playTrial(s.id)">
+          <small>{{s.hero.name}}</small><strong>{{s.name}}</strong>
+        </button>
       </div>
-      <div class="schools"><button v-for="(name,i) in demonstrations" :key="name" :disabled="busy" @click="demonstrate(i)">{{name}}</button></div>
+      <div class="trial-bar">
+        <select v-model="choice" :disabled="busy" aria-label="选择演武招式">
+          <optgroup label="元婴 · 单招">
+            <option v-for="s in singleTrials.filter(s=>!s.ultimate)" :key="s.id" :value="s.id">{{s.hero.name}} · {{s.name}}</option>
+          </optgroup>
+          <optgroup label="怒气大招">
+            <option v-for="s in singleTrials.filter(s=>s.ultimate)" :key="s.id" :value="s.id">{{s.hero.name}} · {{s.name}}</option>
+          </optgroup>
+          <optgroup label="连招演示">
+            <option value="mine">我的连招</option>
+            <option value="sword">沈照雪 · 木桩五连击</option>
+            <option v-for="(name,i) in demonstrations" :key="name" :value="`chain:${i}`">{{name}}</option>
+          </optgroup>
+          <optgroup label="绝式演示">
+            <option v-for="(name,i) in signatures" :key="name" :value="`signature:${i}`">{{name}}</option>
+          </optgroup>
+        </select>
+        <button class="trial-btn" type="button" :disabled="busy || !available" @click="playTrial(choice)">{{busy ? '演武中' : '试放'}}</button>
+        <button v-if="trial" class="trial-exit" type="button" :disabled="busy" @click="resetDummy">返回队伍</button>
+      </div>
       <p v-if="trial" class="dummy-tip">{{trialLabel}}</p>
       <p v-else-if="hintText" class="dummy-hint">{{ hintText }}</p>
       <p v-else-if="tacticHints[selectedHero?.templateId]" class="dummy-hint">默认战术 · {{ tacticHints[selectedHero.templateId] }}</p>
@@ -64,6 +84,7 @@
         <small v-if="!available">请联网并保持此页面在前台。</small>
         <small v-else>演武血量与统计独立于挂机；关闭后队伍状态恢复如前。</small>
       </footer>
+      </div>
     </dialog>
   </Teleport>
 </template>
@@ -74,10 +95,12 @@ import BattleStage from './BattleStage.vue'
 import { tacticHints } from '../plugins/heroTactics.js'
 import { useIdleSystem } from '../composables/useIdleSystem'
 import { usePlayerStore } from '../stores/player'
-import { setDummyStrongMode, createSwordTrial,schoolTrial,demonstrations } from '../plugins/dummyPractice.js'
+import { setDummyStrongMode, createSwordTrial, schoolTrial, demonstrations, signatures, singleTrials, prepareSingleTrial } from '../plugins/dummyPractice.js'
+import { castConfig, warmCast } from '../plugins/skillCasts.js'
 import { formatNumber } from '../utils/formatNumber.js'
 
 const emit = defineEmits(['close'])
+const props = defineProps({ initialSkill: String })
 const dialog = ref(null)
 const idle = useIdleSystem()
 const store = usePlayerStore()
@@ -93,7 +116,7 @@ const busy = ref(false)
 const available = ref(!document.hidden && navigator.onLine)
 const lastRound = ref({})
 const trial = ref(false)
-const trialIndex = ref(null)
+const choice = ref(singleTrials.find(s => s.id === props.initialSkill)?.id || singleTrials[0].id)
 const trialLabel=ref('')
 const selectedHero = computed(() => store.sectMembers.find(m => m.id === selectedId.value && m.heroProgression))
 
@@ -136,11 +159,36 @@ function finishRound(packet) {
     busy.value = false
   }
 }
+async function playTrial(id) {
+  if (busy.value || !available.value) return
+  choice.value = id
+  dialog.value.scrollTop = 0
+  if (id === 'mine') {
+    if (trial.value) resetDummy()
+    return chainRound()
+  }
+  if (id === 'sword') return swordTrial()
+  const single = singleTrials.find(s => s.id === id)
+  if (!single) return demonstrate(Number(id.split(':')[1]), id.startsWith('signature:'))
+  const cast = castConfig(id)
+  const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  if (cast && !reduced) {
+    busy.value = true
+    try {
+      await Promise.race([warmCast(cast.art).decode(), new Promise(resolve => setTimeout(resolve, 10000))])
+    } catch { /* The normal battle effects still work if the atlas is unavailable. */ }
+    finally { busy.value = false }
+    if (!dialog.value?.open || !available.value) return
+  }
+  enc = prepareSingleTrial(id, idle.prepareDummyPractice)
+  trial.value = true
+  trialLabel.value = `元婴 · ${single.hero.name} · ${single.name}　${single.setup}${reduced ? '（简化演出）' : ''}`
+  return runRound(enc.forcedActions)
+}
 function demonstrate(i, signatureOnly = false){
   const m=schoolTrial(i)
   const signature = m.equippedSkills.at(-1)
   trial.value=true
-  trialIndex.value=i
   enc=idle.prepareDummyPractice(m)
   if (!signatureOnly) enc.previewChains={[m.id]:m.equippedSkills}
   enc.enemy.arena='./battle/cutouts/monsters/zone_forest_wolfking_portrait.webp'
@@ -163,7 +211,6 @@ function swordTrial() {
   trialLabel.value='沈照雪 · 照影 › 穿霜 › 折雪 › 万痕归鞘 › 无垠一剑'
   const shen = createSwordTrial()
   trial.value = true
-  trialIndex.value = 0
   enc = idle.prepareDummyPractice(shen)
   enc.previewChains = { [shen.id]: shen.equippedSkills }
   setDummyStrongMode(enc, true)
@@ -200,7 +247,6 @@ async function chainRound() {
 }
 function resetDummy() {
   trial.value = false
-  trialIndex.value = null
   hintText.value = ''
   busy.value = false
   enc = idle.prepareDummyPractice()
@@ -216,6 +262,7 @@ function applyStrongMode() {
 
 onMounted(() => {
   dialog.value.showModal()
+  if (props.initialSkill && props.initialSkill === choice.value) playTrial(choice.value)
   document.addEventListener('visibilitychange', updateAvailability)
   window.addEventListener('online', updateAvailability)
   window.addEventListener('offline', updateAvailability)
@@ -241,11 +288,24 @@ onBeforeUnmount(() => {
   overscroll-behavior: contain;
 }
 .dummy-practice::backdrop { background: #080d18d4; }
+@media (orientation:portrait), (min-width:1367px) {
+  .practice-console { display:contents; }
+  .dummy-practice[open] { display:flex; flex-direction:column; }
+  .dummy-practice[open] > .battle-stage { flex:none; }
+  .dummy-header { order:-1; flex:none; }
+}
 .dummy-header { margin-bottom: 8px; color: #f6deb0; }
+.quick-casts { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px; margin-top:10px; }
+.quick-casts button { --tone:#a5eaff; --line:#4486a1; --wash:#194661; display:flex; justify-content:center; align-items:center; gap:8px; border:1px solid var(--line); border-radius:8px; background:linear-gradient(155deg,var(--wash),#10212b); color:var(--tone); padding:6px 2px; min-height:46px; cursor:pointer; }
+.quick-casts .fire { --tone:#ffd297; --line:#ae6146; --wash:#702f26; }
+.quick-casts small { color:inherit; font-size:12px; opacity:.84; }
+.quick-casts strong { font:700 17px/1.2 KaiTi,serif; }
+.quick-casts button:is(.selected,:hover,:focus-visible) { border-color:var(--tone); box-shadow:inset 0 0 12px var(--wash); }
+.quick-casts button:disabled:not(.selected) { opacity:.56; cursor:wait; }
+@media(max-width:580px){ .quick-casts button { flex-direction:column; gap:2px; } }
 .trial-bar { display: flex; gap: 8px; margin: 9px 0; }
-.schools { display:flex; gap:4px; margin-block:8px; }
-.schools button { flex:1; padding:2px; background:linear-gradient(#204248,#11212e); border:1px solid #bd9659; border-radius:6px; color:#ffe4a8; min-height:44px; cursor:pointer; font-size:13px; }
-.trial-bar button { flex: 1; border-radius: 8px; border: 1px solid #caa969; font: 700 15px/1.25 'KaiTi',serif; min-height: 44px; cursor: pointer; }
+.trial-bar select { flex:1; min-width:0; color-scheme:dark; border:1px solid #8b815d; background:#102e35; color:#ffe4a8; border-radius:8px; padding:0 8px; font-size:15px; cursor:pointer; }
+.trial-bar button { padding-inline:clamp(8px,2vw,24px); border-radius: 8px; border: 1px solid #caa969; font: 700 15px/1.25 'KaiTi',serif; min-height: 44px; cursor: pointer; }
 .trial-bar .trial-btn { color: #241809; letter-spacing: .1em; background: linear-gradient(110deg,#bf9455,#ffe9b3 58%,#c99c5a); box-shadow: inset 0 0 0 3px #4a260828; }
 .trial-exit { color: #c7efe9; background: #12383d; }
 .trial-bar button:disabled { opacity: .65; cursor: wait; }

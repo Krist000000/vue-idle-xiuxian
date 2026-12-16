@@ -1,34 +1,38 @@
 // 阵势系统：全队站位姿态，收益+代价双向，非纯增益。
 // 熟练度：每套独立计数，每 50 场升 1 级（上限 10），每级正向效果 +0.2pp，代价不变。
 
+import { tuneRows } from './balance.js'
 export const FORMATIONS = Object.freeze([
   {
-    id: 'fengshi', name: '锋矢阵', unlockRealm: 1,
+    id: 'fengshi', name: '锋矢阵', unlockRealm: 1, attackMult:1.08, healTakenMult:.9,
     desc: '全队攻击+8%；全队受治疗-10%。速攻推图。',
     cost: '受治疗-10%'
   },
   {
-    id: 'yanxing', name: '雁行阵', unlockRealm: 1,
+    id: 'yanxing', name: '雁行阵', unlockRealm: 1, speedMult:1.1, defenseMult:.94,
     desc: '全队速度+10%；全队防御-6%。抢先手。',
     cost: '防御-6%'
   },
   {
-    id: 'heyi', name: '鹤翼阵', unlockRealm: 2,
+    id: 'heyi', name: '鹤翼阵', unlockRealm: 2, assistBonus:.25, spiritMult:1.3,
     desc: '协击伤害+25%；落枢阵灵力消耗×1.3。阵师核心。',
     cost: '落枢阵灵力×1.3'
   },
   {
-    id: 'guixuan', name: '龟旋阵', unlockRealm: 2,
+    id: 'guixuan', name: '龟旋阵', unlockRealm: 2, finalDamageReduce:.08, attackMult:.94,
     desc: '全队最终减伤+8%；全队攻击-6%。高压保命。',
     cost: '攻击-6%'
   },
   {
-    id: 'qixing', name: '七星阵', unlockRealm: 3,
+    id: 'qixing', name: '七星阵', unlockRealm: 3, openingShieldPct:.08,
     desc: '开战全队获最大生命8%护盾；首回合禁用主动技能。蓄爆反打。',
     cost: '首回合禁主动'
   }
 ])
 
+tuneRows('formations', FORMATIONS, {unlockRealm:{min:0,max:9,integer:true},desc:{},cost:{},attackMult:{min:.01,max:5},
+  healTakenMult:{max:3},speedMult:{min:.01,max:5},defenseMult:{max:5},assistBonus:{max:5},spiritMult:{min:.01,max:5},
+  finalDamageReduce:{max:.9},openingShieldPct:{max:1}})
 export const FORMATION_MAP = Object.freeze(Object.fromEntries(FORMATIONS.map(f => [f.id, f])))
 export const FORMATION_MASTERY_MAX = 10
 export const FORMATION_MASTERY_PER_LEVEL = 50
@@ -72,26 +76,27 @@ export function applyFormationToEntity(entity, formationId, bonus = 0) {
   entity.formation = formationId || 'none'
   if (!formationId || formationId === 'none') return
   const b = bonus
+  const config = FORMATION_MAP[formationId]
   switch (formationId) {
     case 'fengshi':
-      entity.stats.damage = Math.floor(entity.stats.damage * (1.08 + b))
-      entity.healTakenMult = 0.9
+      entity.stats.damage = Math.floor(entity.stats.damage * (config.attackMult + b))
+      entity.healTakenMult = config.healTakenMult
       break
     case 'yanxing':
-      entity.stats.speed = Math.floor(entity.stats.speed * (1.10 + b))
-      entity.stats.defense = Math.floor(entity.stats.defense * 0.94)
+      entity.stats.speed = Math.floor(entity.stats.speed * (config.speedMult + b))
+      entity.stats.defense = Math.floor(entity.stats.defense * config.defenseMult)
       break
     case 'heyi':
-      entity.assistBonus = 0.25 + b
-      entity.formationSpiritMult = 1.3
+      entity.assistBonus = config.assistBonus + b
+      entity.formationSpiritMult = config.spiritMult
       break
     case 'guixuan':
-      entity.stats.finalDamageReduce = Math.min(0.9, (entity.stats.finalDamageReduce || 0) + 0.08 + b)
-      entity.stats.damage = Math.floor(entity.stats.damage * 0.94)
+      entity.stats.finalDamageReduce = Math.min(0.9, (entity.stats.finalDamageReduce || 0) + config.finalDamageReduce + b)
+      entity.stats.damage = Math.floor(entity.stats.damage * config.attackMult)
       break
     case 'qixing':
       entity.qixingFirstRound = true
-      entity.openingShieldPct = 0.08 + b
+      entity.openingShieldPct = config.openingShieldPct + b
       break
   }
 }

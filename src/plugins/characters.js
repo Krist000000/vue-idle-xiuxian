@@ -273,7 +273,7 @@ export function getCharacterAvatar(member, size = 'full') {
   if (!member) return null
   const id = member.templateId || member.id
   if (!id) return null
-  if (isHero(member)) return getHeroArt(member, size === 'thumbnail' ? 'card' : 'portrait')
+  if (isHero(member)) return getHeroArt(member, size === 'thumbnail' ? 'avatar' : 'portrait')
   // 修复头像底片 bug：站点共享立绘包（manifest.json 中已登记的 JPG/webp 文件）
   // 优先于旧的 base64 自定义头像。这样重新生成并发布的文件总能覆盖浏览器中
   // 持久化的旧 base64 数据，避免「底片式」头像残留。

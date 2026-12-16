@@ -76,7 +76,7 @@ const shieldMax = computed(() => Math.max(1, Math.floor(props.maxHp * HERO_SHIEL
   transform-origin: left center;
   transition: transform 120ms ease-out;
 }
-:global(html.fx-low) .resource-fill { transition: none; }
+html.fx-low .resource-fill { transition: none; }
 @media (prefers-reduced-motion: reduce) {
   .resource-fill { transition: none; }
 }

@@ -1,5 +1,6 @@
 // 装备强化和洗练相关配置
 import { getEnhanceBossMaterial, getReforgeBossMaterial } from './cultivationSystem'
+import { tuneRows, tuneNumbers } from './balance.js'
 
 // 强化等级配置
 // 调整：降低成功率、提高灵石/强化石/BOSS 素材消耗，让强化系统更稀有
@@ -122,6 +123,13 @@ const statBaseRanges = {
 }
 
 // 可洗练词条池：仅保留战斗/特殊属性，排除 attack/health/defense/speed 等装备基础数据
+tuneRows('forge',{enhance:enhanceConfig,reforge:reforgeConfig},{
+  spiritStoneBaseCost:{integer:true},spiritStoneGrowth:{min:1,max:4},enhanceMult:{min:1,max:3},
+  perLevelDecay:{max:1},minSuccessRate:{max:1},maxSuccessRate:{max:1},
+  costPerAttempt:{integer:true},newStatChance:{max:1}
+})
+tuneNumbers('forge','rates',enhanceConfig.rarityBaseSuccessRate,Object.fromEntries(Object.keys(enhanceConfig.rarityBaseSuccessRate).map(k=>[k,{min:.001,max:1}])))
+for (const [stat,ranges] of Object.entries(statBaseRanges)) tuneNumbers('reforge',stat,ranges)
 const reforgeableStats = {
   head: ['stunResist', 'critResist', 'healBoost'],
   body: ['finalDamageReduce', 'counterResist', 'comboResist'],
@@ -170,6 +178,22 @@ function getLockLevel(currentLevel) {
   return 0
 }
 
+// Save exact values at the last safe point. Reversing a multiplier loses capped
+// or rounded values, and legacy items have no recoverable original roll.
+export function advanceEnhancement(equipment) {
+  const level = equipment.enhanceLevel || 0
+  if (getLockLevel(level) === level || !equipment.enhanceAnchor) {
+    equipment.enhanceAnchor = { level, stats:{...equipment.stats} }
+  }
+  for (const [stat,value] of Object.entries(equipment.stats)) {
+    if (typeof value !== 'number') continue
+    const next = value * enhanceConfig.enhanceMult
+    equipment.stats[stat] = statCaps[stat] === undefined ? Math.round(next) : Math.min(next,statCaps[stat])
+  }
+  equipment.enhanceLevel = level + 1
+  if (getLockLevel(level+1)===level+1) delete equipment.enhanceAnchor
+}
+
 function enhanceEquipment(equipment, playerGold, playerMaterials, enhanceBonus = 0) {
   if (!equipment || !equipment.stats) {
     return { success: false, message: '无效的装备' }
@@ -210,8 +234,10 @@ function enhanceEquipment(equipment, playerGold, playerMaterials, enhanceBonus =
   )
   const isSuccess = Math.random() < successRate
   if (!isSuccess) {
-    const lockLevel = getLockLevel(currentLevel)
+    const anchor = equipment.enhanceAnchor
+    const lockLevel = anchor ? Math.max(getLockLevel(currentLevel),anchor.level) : currentLevel
     const oldLevel = currentLevel
+    if (anchor && anchor.level === lockLevel) equipment.stats = {...anchor.stats}
     equipment.enhanceLevel = lockLevel
     return {
       success: false,
@@ -226,21 +252,7 @@ function enhanceEquipment(equipment, playerGold, playerMaterials, enhanceBonus =
   }
   const oldStats = { ...equipment.stats }
   const oldLevel = currentLevel
-  Object.keys(equipment.stats).forEach(stat => {
-    if (typeof equipment.stats[stat] === 'number') {
-      const cap = statCaps[stat]
-      if (cap !== undefined) {
-        const potentialNewValue = equipment.stats[stat] * enhanceConfig.enhanceMult
-        equipment.stats[stat] = Math.min(potentialNewValue, cap)
-        if (equipment.stats[stat] !== potentialNewValue) {
-          equipment.stats[stat] = Number(equipment.stats[stat].toFixed(3))
-        }
-      } else {
-        equipment.stats[stat] = Math.round(equipment.stats[stat] * enhanceConfig.enhanceMult)
-      }
-    }
-  })
-  equipment.enhanceLevel = currentLevel + 1
+  advanceEnhancement(equipment)
   return {
     success: true,
     message: `强化成功，强化等级+${equipment.enhanceLevel}`,

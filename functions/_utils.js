@@ -4,7 +4,7 @@
 export function res(body, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { 'content-type': 'application/json; charset=utf-8' }
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }
   })
 }
 
@@ -74,7 +74,6 @@ export async function verifyPassword(password, stored) {
       keyMaterial, 256
     )
     const computed = b64url(new Uint8Array(bits))
-    if (computed !== hash) return false
     // 恒定时间比较，避免时序侧信道（内容相同则长度也相同，比较开销固定）
     let diff = computed.length === hash.length ? 0 : 1
     for (let i = 0; i < Math.min(computed.length, hash.length); i++) {
@@ -104,7 +103,8 @@ export async function verifyJWT(token, secret) {
   if (expected !== sig) return null
   try {
     const payload = JSON.parse(new TextDecoder().decode(b64urlDecode(p)))
-    if (payload.exp && payload.exp < Date.now()) return null
+    if (!Number.isSafeInteger(payload.exp) || payload.exp <= Date.now() ||
+        !Number.isSafeInteger(payload.sub) || payload.sub < 1 || typeof payload.username !== 'string') return null
     return payload
   } catch {
     return null
@@ -116,7 +116,8 @@ export async function requireUser(request, env) {
   const auth = request.headers.get('Authorization') || ''
   const m = auth.match(/^Bearer\s+(.+)$/i)
   if (!m) return { ok: false, status: 401, error: '缺少登录凭证' }
-  const payload = await verifyJWT(m[1].trim(), env.JWT_SECRET || 'dev-secret')
+  if (!env.JWT_SECRET) return { ok: false, status: 503, error: '账号服务暂不可用' }
+  const payload = await verifyJWT(m[1].trim(), env.JWT_SECRET)
   if (!payload) return { ok: false, status: 401, error: '登录凭证无效或已过期' }
   return { ok: true, userId: payload.sub, username: payload.username }
 }

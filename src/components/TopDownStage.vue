@@ -4,7 +4,7 @@
   <div
     class="td-arena"
     ref="arena"
-    :class="{ 'is-boss': encounter.enemy?.tier === 'boss', 'is-finished': encounter.inProgress === false, 'has-pack': enemyActors.length > 1, 'has-breath': breathOn, 'has-outline': outlineOn, 'is-dummy': encounter.isDummyPractice }"
+    :class="{ 'is-boss': encounter.enemy?.tier === 'boss', 'is-finished': encounter.inProgress === false, 'has-pack': enemyActors.length > 1, 'has-outline': outlineOn, 'is-dummy': encounter.isDummyPractice }"
     :style="{ '--enemy-accent': enemyAccent }"
   >
     <!-- 场景层：水墨远山 + 体积光 + 石台阵纹 + 灵尘（纯代码绘制，按画质分档） -->
@@ -48,7 +48,7 @@
           </div>
 
           <div class="unit-art" :class="{ 'has-hero-motion': motionReady[m.memberId] === allySprites[m.memberId] }">
-            <span v-if="frame?.phase === 'windup' && frame.beat.attackerId === m.memberId && !frame.melee && frame.heroId" :key="frame.key" class="cast-seal" :style="{ color: frame.style.color, animationDuration: `${frame.prep}ms` }">{{ frame.style.seal }}</span>
+            <span v-if="frame?.phase === 'windup' && frame.beat.attackerId === m.memberId && !frame.cast && !frame.melee && frame.heroId" :key="frame.key" class="cast-seal" :style="{ color: frame.style.color, animationDuration: `${frame.prep}ms` }">{{ frame.style.seal }}</span>
             <template v-if="ghostOn(m)">
               <img class="unit-ghost g2" :src="allySprites[m.memberId]" alt="" aria-hidden="true" />
               <img class="unit-ghost g1" :src="allySprites[m.memberId]" alt="" aria-hidden="true" />
@@ -213,7 +213,6 @@ const auraOn = computed(() => atLeast(props.quality, 'high'))
 const statusFxOn = computed(() => atLeast(props.quality, 'high'))
 const outlineOn = computed(() => atLeast(props.quality, 'high'))
 const flowOn = computed(() => atLeast(props.quality, 'high') && !reducedMotion)
-const breathOn = computed(() => atLeast(props.quality, 'medium') && !reducedMotion)
 
 function isAttacking(id) {
   return props.fx?.activeAttacker === id || (props.frame?.phase === 'windup' && props.frame?.beat?.attackerId === id)
@@ -360,11 +359,11 @@ function unitPosition(index, count) {
 }
 
 function memberStyle(index, count) {
-  return { ...unitPosition(index, count), '--col': `${(index+.5)*100/count}%`, '--breath-delay': `${(index * -1.3).toFixed(1)}s` }
+  return { ...unitPosition(index, count), '--col': `${(index+.5)*100/count}%` }
 }
 
 function enemyStyle(index) {
-  return { '--col': `${(index+.5)*100/props.enemyActors.length}%`, '--breath-delay': `${(index * -1.7 - 0.6).toFixed(1)}s` }
+  return { '--col': `${(index+.5)*100/props.enemyActors.length}%` }
 }
 
 function displayHp(m) {
@@ -402,7 +401,7 @@ function canAnimate(member) {
   const id = member.memberId
   const src = allySprites.value[id]
   // Keep Shen's action sprites ready even when idle motion is turned off.
-  return atLeast(props.quality, 'medium') && (props.dynamicPortrait || isSwordMotionArt(src)) && motionProfiles.value[id] &&
+  return (props.dynamicPortrait || (atLeast(props.quality, 'medium') && isSwordMotionArt(src))) && motionProfiles.value[id] &&
     !failed[src]
 }
 
@@ -435,7 +434,7 @@ function statusesOf(m) {
 function unitState(m) {
   const st = []
   if (meleeFrame.value?.beat.attackerId === m.memberId) st.push('is-melee')
-  if (props.fx?.activeAttacker === m.memberId) st.push('attacking')
+  if (props.fx?.activeAttacker === m.memberId && !props.frame?.cast) st.push('attacking')
   if (props.fx?.dodgeTarget === m.memberId) st.push('evading')
   const level = hurtLevelOf('member-' + m.memberId)
   if (level) st.push('hurt', 'hurt-' + level)
@@ -1189,11 +1188,6 @@ onBeforeUnmount(() => {
   100% { opacity: 0; translate: calc(var(--ghost-x) * var(--ghost-dir, -1)) 0; }
 }
 
-@keyframes unitBreath {
-  0%, 100% { translate: 0 0; scale: 1 1; }
-  50% { translate: 0 -2px; scale: 1.008 1.018; }
-}
-
 @keyframes unitHurtStrong {
   0%, 100% { translate: 0 0; rotate: 0deg; }
   20% { translate: -12px 3px; rotate: -1.5deg; }
@@ -1247,12 +1241,6 @@ onBeforeUnmount(() => {
 
 .td-unit.attacking .unit-ghost.g1 { animation: ghostTrail 0.42s ease-out; --ghost-x: -14px; }
 .td-unit.attacking .unit-ghost.g2 { animation: ghostTrail 0.42s ease-out 0.05s; --ghost-x: -28px; }
-
-/* 呼吸浮动（中档起） */
-.has-breath .enemy-art {
-  animation: unitBreath 4.2s ease-in-out infinite;
-  animation-delay: var(--breath-delay, 0s);
-}
 
 .td-unit.is-dead .unit-art { animation: none; }
 
@@ -1370,12 +1358,12 @@ onBeforeUnmount(() => {
 }
 
 /* 特效降级：保留攻击与飘字 */
-:global(html.fx-low) .pet-assist-glow {
+html.fx-low .pet-assist-glow {
   display: none;
 }
 
-:global(html.fx-low) .unit-hitflash,
-:global(html.fx-low) .unit-combo-ghost {
+html.fx-low .unit-hitflash,
+html.fx-low .unit-combo-ghost {
   animation: none !important;
 }
 
@@ -1385,6 +1373,16 @@ onBeforeUnmount(() => {
   .td-unit:is(.attacking, .hurt) .unit-art {
     animation: none !important;
   }
+}
+@media (orientation:landscape) and (max-width:1366px) {
+  .td-arena, .td-arena.is-dummy { container-type:size; height:clamp(215px, min(48vw, 59dvh), 590px); min-height:0; }
+  .td-arena .td-unit.member, .td-arena.has-pack .td-unit.enemy { --art-h:min(17cqw,30cqh); --art-w:min(20cqw,35cqh); }
+  .td-arena .td-unit.member.pos-solo { --art-h:min(26cqw,44cqh); --art-w:min(29cqw,48cqh); }
+  .td-arena .td-unit.member.pos-many { --art-h:min(14cqw,23cqh); }
+  .td-arena:not(.has-pack) .td-unit.enemy { --art-h:min(26cqw,42cqh); --art-w:min(31cqw,50cqh); }
+  .td-arena:not(.has-pack) .td-unit.enemy.is-boss { --art-h:min(30cqw,48cqh); }
+  .td-arena .unit-art { grid-template:100% / 100%; }
+  .td-arena .enemy-art .unit-cutout { grid-area:1 / 1; }
 }
 @media(max-width:700px) and (orientation:portrait) {
  .td-arena { height:clamp(290px,calc(100dvh - 430px),610px); container-type:size; }

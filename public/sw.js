@@ -76,6 +76,8 @@ self.addEventListener('fetch', event => {
   if (url.origin !== self.location.origin) return
 
   const path = url.pathname
+  // Video players request byte ranges. Let the browser handle the 206 response.
+  if (req.headers.has('range')) return
   // 不缓存动态 API（项目使用 IndexedDB + GameDB，无网络 API；保险起见过滤）
   if (path.includes('/api/')) return
 

@@ -6,6 +6,7 @@ import './styles/theme.css'
 import './styles/ui-refresh.css'
 import './styles/immortal.css'
 import { installDebugLog } from './composables/useDebugLog'
+import { defaultFxQuality } from './utils/device.js'
 
 // 启用日志收集（环形缓冲 200 条，dev/prod 都启用，供调试面板查看）
 // 必须在 createApp 之前安装，才能拦截到 Vue 初始化期间的日志
@@ -62,29 +63,14 @@ try {
 // 必须在 player store initializePlayer 之前生效，避免首屏闪过全特效再降级的抖动
 try {
   const fxq = localStorage.getItem('fxQuality')
+  const autoPerformance = localStorage.getItem('autoPerformance') !== 'false'
   const valid = ['ultra', 'high', 'medium', 'low'].includes(fxq)
-  const quality = valid ? fxq : (window.innerWidth <= 768 ? 'medium' : 'high')
+  const quality = !autoPerformance && valid ? fxq : defaultFxQuality(window)
   document.documentElement.classList.add('fx-' + quality)
 } catch (e) { /* localStorage 不可用时静默兜底，默认全特效 */ }
 
-// 移动端锁定竖屏：PWA standalone / Android Chrome 下调用 Screen Orientation API
-// 浏览器无法强制锁定时（如 iOS Safari、非 standalone），由 CSS 横屏遮罩提示用户旋转
-try {
-  const lockPortrait = () => {
-    const orient = window.screen?.orientation
-    if (orient && typeof orient.lock === 'function') {
-      orient.lock('portrait').catch(() => {
-        // lock 失败属预期（iOS 不支持/非 standalone），CSS 遮罩兜底
-      })
-    }
-  }
-  // 仅在移动尺寸尝试锁定（桌面端不需要）
-  if (window.innerWidth <= 768 || 'ontouchstart' in window) lockPortrait()
-  // 页面可见性变化后重新尝试（部分浏览器从后台切回会丢失锁定）
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) lockPortrait()
-  })
-} catch (e) { /* Screen Orientation API 不可用时静默，CSS 兜底 */ }
+// 平板和手机统一使用横向坐标系。不要调用 Screen Orientation API 锁回竖屏：
+// 浏览器只负责响应用户旋转，页面 CSS 会在横屏后复用 PC 的战斗舞台和触控布局。
 
 // 注册 Service Worker：缓存静态资源（人物头像/怪物头像/图标/UI/背景图）到本地
 // 二次访问直接从 Cache Storage 返回，零网络等待；用户不清浏览器数据即可永久命中

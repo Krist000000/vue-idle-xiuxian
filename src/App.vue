@@ -15,6 +15,11 @@
             <div v-if="isFirstLoad" class="loading-tip">
               ⚠️ 首次启动可能需要较长时间加载资源，请耐心等待...
             </div>
+            <div v-if="loadingError" class="loading-error" role="alert">
+              {{ loadingError }}
+              <button type="button" @click="retryStartup">重试</button>
+              <button v-if="isStartScreen" type="button" @click="continueToStart">进入开始界面</button>
+            </div>
           </div>
         </div>
         <router-view v-if="isStartScreen && !isLoading" />
@@ -221,6 +226,7 @@
   import { useRouter, useRoute } from 'vue-router'
   import { usePlayerStore } from './stores/player'
   import { isPlaytest, useAuthStore } from './stores/auth'
+  import { GameDB } from './stores/db'
   import { ref, computed, onMounted, onUnmounted, watch, nextTick, defineAsyncComponent } from 'vue'
   import { NIcon, darkTheme, createDiscreteApi } from 'naive-ui'
   // 全局 message 实例：通过 createDiscreteApi 创建，挂到 window.$message，
@@ -252,6 +258,7 @@
   } from '@ant-design/icons-vue'
   import { formatNumber } from './utils/formatNumber.js'
   import { getRealmName } from './plugins/realm'
+  import { isMobilePerformanceDevice } from './utils/device.js'
 import { useDebugLog, exportLogs, clearLogs } from './composables/useDebugLog'
 import { initCharacterDefs } from './plugins/characters'
 import { loadSharedPetPortraits, loadPetSkinsManifest } from './plugins/pets'
@@ -292,12 +299,14 @@ const BreakthroughEffect = defineAsyncComponent(() => import('./components/Break
   const router = useRouter()
   const route = useRoute()
   const playerStore = usePlayerStore()
+  const reducedUiMotion = isMobilePerformanceDevice()
   const spiritWorker = ref(null)
   const menuItems = ref([])
   const isNewPlayer = ref(false)
   const isLoading = ref(true)
   const loadingProgress = ref(0)
   const loadingText = ref('正在初始化...')
+  const loadingError = ref('')
   const isFirstLoad = ref(false)
 
   // ===== 调试按钮：连击洞府名 5 次显示，再连击 5 次隐藏 =====
@@ -393,6 +402,7 @@ const BreakthroughEffect = defineAsyncComponent(() => import('./components/Break
   }
 
   async function loadGame() {
+    loadingError.value = ''
     isFirstLoad.value = !localStorage.getItem('hasLoadedBefore')
 
     // 默认暗色模式：未设置时强制应用
@@ -407,25 +417,29 @@ const BreakthroughEffect = defineAsyncComponent(() => import('./components/Break
 
     updateLoading('正在加载存档数据...', 20)
     await nextTick()
+    const authStore = useAuthStore()
+    try {
+      await authStore.restoreSession()
+    } catch (e) {
+      window.$message?.warning(e.message)
+      if (!authStore.token) await router.replace('/')
+    }
+    GameDB.selectAccount(authStore.token ? authStore.user?.id : null)
     try {
       await playerStore.initializePlayer()
     } catch (e) {
       console.error('初始化存档失败，尝试继续:', e)
     }
 
-    // 已登录且非开发者模式：启动仅上传本地存档到云端备份，绝不下载覆盖本地。
-    // ⚠️ 彻底修复回档 bug：原实现启动时后台 migrate({interactive:false}) 会下载云端存档，
-    //   当 cloudTime >= localTime 时用云端旧数据覆盖 IndexedDB 并 $reset() 内存状态，
-    //   导致用户最新进度被旧云端数据覆盖（"回档"）。即使用 AbortSignal 也无法阻止
-    //   中途已执行的 setData 污染 IndexedDB。
-    //   现改为：启动只做 syncToCloud()（纯上传，不下载、不 $reset），本地 IndexedDB
-    //   始终是唯一可信源。云端下载仅在用户显式进入设置页交互式同步时触发。
-    const authStore = useAuthStore()
-    if (authStore.isLoggedIn && !authStore.devMode) {
-      // 仅上传本地到云端备份，绝不覆盖本地
-      playerStore
-        .syncToCloud()
-        .catch(e => console.warn('启动云备份失败（不影响本地游玩）:', e?.message || e))
+    if (authStore.token) {
+      // 登录后在账号专属分区加载云档。冲突交给玩家选择，禁止先上传覆盖。
+      if (authStore.needsSync) {
+        // 首屏遮罩期间不能等待 interactive migrate：冲突弹窗属于 StartScreen，
+        // 遮罩会把它盖住并让启动流程永久停在“正在核对云存档”。启动先放行，
+        // 由开始页在可见状态下提示玩家手动处理同步。
+        playerStore.cloudSyncStatus = '云存档尚未核对，自动上传已暂停'
+        console.info('[startup] 云存档待核对，延后到开始界面处理')
+      }
       // 启动即拉取 GM 礼包收件箱，驱动顶部铃铛红点（完全后台，不等待）
       playerStore.loadGifts().catch(e => console.warn('拉取礼包失败（不影响游玩）:', e))
     } else if (authStore.devMode) {
@@ -455,6 +469,18 @@ const BreakthroughEffect = defineAsyncComponent(() => import('./components/Break
     await nextTick()
 
     isLoading.value = false
+    if (authStore.token && authStore.needsSync) {
+      // 等开始页先完成首帧渲染，再启动交互式核对；冲突弹窗这时可见且可操作。
+      window.setTimeout(async () => {
+        try {
+          const result = await playerStore.migrate({ interactive: true })
+          if (!result.skipped && !result.conflicts.length) authStore.syncComplete()
+        } catch (error) {
+          playerStore.cloudSyncStatus = '云存档核对失败，自动上传已暂停，请在云存档管理中重试'
+          console.warn('[startup] 延后云存档核对失败:', error)
+        }
+      }, 300)
+    }
     updateSpiritWorker()
     localStorage.setItem('hasLoadedBefore', 'true')
 
@@ -466,7 +492,24 @@ const BreakthroughEffect = defineAsyncComponent(() => import('./components/Break
     getMenuItems()
   }
 
-  loadGame()
+  loadGame().catch(error => {
+    console.error('[startup] 初始化失败:', error)
+    loadingError.value = `启动遇到问题：${error?.message || '请检查网络后重试'}`
+  })
+
+  function retryStartup() {
+    loadingProgress.value = 0
+    loadingText.value = '正在重新初始化...'
+    loadGame().catch(error => {
+      console.error('[startup] 重试失败:', error)
+      loadingError.value = `启动遇到问题：${error?.message || '请检查网络后重试'}`
+    })
+  }
+
+  function continueToStart() {
+    isLoading.value = false
+    loadingError.value = ''
+  }
 
   watch(
     () => playerStore.isNewPlayer,
@@ -700,6 +743,11 @@ const BreakthroughEffect = defineAsyncComponent(() => import('./components/Break
     }
     const start = Number(ref.value)
     const diff = target - start
+    if (reducedUiMotion || document.hidden) {
+      ref.value = typeof target === 'string' ? Number(target) : target
+      raf_ref.value = null
+      return
+    }
     // 差值过小时直接赋值，避免每秒高频 RAF（spirit 每秒+1 时差值仅 1，RAF 动画肉眼不可见却持续占 CPU）
     if (Math.abs(diff) < 5) {
       ref.value = target

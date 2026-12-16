@@ -8,6 +8,7 @@
 import { BOSS_MATERIALS, BOSS_TICKETS } from './cultivationSystem'
 import { craftCurrencies } from './craftCurrency'
 import { runes } from './runes'
+import { tuneNumbers,tuneRows } from './balance.js'
 
 // 境界阶段 → 价格倍率（自动匹配玩家进度，让 endgame 价格自动变贵）
 // 境界阶段 → 价格倍率（自动匹配玩家进度，让 endgame 价格自动变贵）
@@ -296,6 +297,8 @@ export const BLACK_MARKET_POOL = [
 ]
 
 // 黑市刷新配置
+tuneRows('market',BLACK_MARKET_POOL,{name:{},description:{},'priceRange.0':{integer:true},'priceRange.1':{integer:true},stock:{min:1,integer:true}})
+for (const [id, data] of Object.entries({phase:PHASE_PRICE_MULT,craft:CRAFT_BASE_PRICE,runes:RUNE_BASE_PRICE,seek:SEEK_BASE_PRICE})) tuneNumbers('shop',id,data)
 export const BLACK_MARKET_CONFIG = {
   autoRefreshInterval: 24 * 3600 * 1000, // 24小时自动刷新
   itemsPerRefresh: 4,                    // 每次刷新 4 件商品

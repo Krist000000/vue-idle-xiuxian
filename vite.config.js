@@ -8,6 +8,8 @@ import pkg from './package.json'
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { studioPlugin } from './scripts/studio-server.mjs'
+import { workshopOutput } from './scripts/studio-assets.mjs'
 
 // 构建时读取最新 Git 提交短 hash，注入到前端用于版本号下方展示
 // 读取失败（非 git 仓库等）回退为 'unknown'，不影响构建
@@ -27,7 +29,7 @@ const config = {
   base: './',
   server: {
     host: '0.0.0.0',
-    fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/archive/**'] },
+    fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/archive/**', '**/.tools/studio-history/**'] },
     port: 2025,
     allowedHosts: true,
     // dev 全量 no-store：vite 默认给 ?t= 时间戳模块发 immutable 缓存，
@@ -49,6 +51,10 @@ const config = {
         '**/.git/**',
         '**/.deploy/**',
         '**/docs/**',
+        '**/archive/workshop/**',
+        '**/resources/workshop/**',
+        // .tools 下有上万张视频中间帧，逐个监听会阻塞 Windows 上的首屏请求。
+        '**/.tools/**',
         '**/public/**'
       ]
     }
@@ -198,9 +204,10 @@ export default defineConfig(({ mode }) => {
 
   return {
     ...config,
+    ...(mode === 'studio' ? {server:{...config.server, host:'127.0.0.1', allowedHosts:[], proxy:{}, cors:false}} : {}),
     // The local playtest uses hash routing and has no API backend.
     ...(isPlaytest ? { appType: 'mpa', preview: { proxy: {} } } : {}),
     build: { ...config.build, outDir },
-    plugins: [...config.plugins, ...outputPlugins]
+    plugins: [...config.plugins, ...outputPlugins, workshopOutput(root), mode === 'studio' && studioPlugin(root)]
   }
 })

@@ -1,5 +1,6 @@
 // 八秘境BOSS阶段脚本（P3·附录F）：七成与四成气血各触发一次，战斗内状态不持久化。
 // 心魔塔每10层BOSS按层数复用本表脚本并换皮。登场文案明示职业解法。
+import { tuneNumbers, tune } from './balance.js'
 export const BOSS_PHASES = [
   { zone: '青萝林', boss: '狼王', hint: '协击清场；封步压狂暴',
     p70: { type: 'summon', name: '召唤狼仆', count: 2, statRatio: 0.3 },
@@ -27,6 +28,13 @@ export const BOSS_PHASES = [
     p40: { type: 'enrage', name: '归墟', attackMult: 1.5, speedMult: 1.3 } }
 ]
 
+for(const config of BOSS_PHASES) {
+  config.hint=tune('phases',config.boss,'hint',config.hint)
+  const ratio={max:1}, multiplier={min:.01,max:10}
+  tuneNumbers('phases',config.boss,config,{count:{min:1,max:5,integer:true},everyRounds:{min:1,max:30,integer:true},
+    statRatio:ratio,attackMult:multiplier,defenseMult:multiplier,speedMult:multiplier,burnTakenMult:multiplier,
+    speedDown:ratio,hitDown:ratio,shieldRatio:ratio,dotRatio:ratio,bossReduceWhileAlive:ratio,directReduce:ratio,regenRatio:ratio})
+}
 // 按秘境序号(0-7)或BOSS名取脚本；心魔塔层数映射到8脚本循环
 export function getBossPhaseConfig(key) {
   if (typeof key === 'number') return BOSS_PHASES[((key % 8) + 8) % 8]

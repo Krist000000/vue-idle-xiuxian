@@ -8,7 +8,7 @@
         <component :is="row.orb || row.item && row.type==='equipment' ? 'button':'div'" class="drop"
           :class="{prized:row.priority===3, fresh:row.first}" :style="{'--color':row.item?.qualityInfo?.color || (row.orb?'#8bf4dc':'#d7e8e8')}" @click="inspect(row)">
           <small>{{row.item?.qualityInfo?.name || row.label}}</small>
-          <span>{{row.name}}</span><b v-if="row.first">新</b>
+        <span>{{row.name}}<small v-if="row.gearHint"> · {{row.gearHint}}</small></span><b v-if="row.first">{{row.item?.soughtGear?'寻缺':'新'}}</b>
           <em v-if="row.type==='equipment' || row.orb">{{row.orb?`×${row.amount} `:''}}›</em><em v-else>×{{row.amount}}</em>
         </component>
         <p v-if="row.orb && detail===row.id">{{row.orb.type==='active'?'主动':row.orb.type}}珠 · {{store.orbBook.ranks[row.orb.id] || 1}} 阶 · {{row.orb.description}}。{{row.orb.type==='active'?'装入主动槽':'连接直击技能'}}</p>

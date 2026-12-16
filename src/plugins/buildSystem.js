@@ -1,6 +1,7 @@
 // 装备Build系统：词条、套装、评分
 import { getRuneStats } from './runes.js'
 import { heroGear } from './heroGear.js'
+import { tuneRows } from './balance.js'
 
 const zoneDropOrder = ['forest_edge', 'misty_valley', 'phoenix_cave', 'dragon_abyss', 'ghost_wasteland', 'ice_palace', 'immortal_ruins', 'chaos_realm']
 
@@ -198,6 +199,9 @@ const setBonuses = [
   }
 ]
 
+tuneRows('affixes',affixPool,{name:{},'baseRange.0':{max:5},'baseRange.1':{max:5},tier:{min:1,max:3,integer:true}})
+tuneRows('sets',setBonuses,{name:{},description:{},'legendary.name':{},'legendary.description':{},
+  ...Object.fromEntries([2,3,4].flatMap(n=>[[`bonus${n}.value`,{max:10}],[`bonus${n}.label`,{}]]))})
 const affixTierMultiplier = { 1: 1, 2: 1.5, 3: 2.5 }
 
 // ===== 词缀品质档位系统（M0：流放之路式 T1~T6 roll 品质）=====

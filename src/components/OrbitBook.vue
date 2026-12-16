@@ -41,9 +41,10 @@
      <nav><button class="lit" @click="unlock" :disabled="!path.length||active.length+path.length>budget(hero)">{{path.length?`点亮路径 · ${path.length}点`:'已点亮'}}</button><button @click="undo">撤一点</button><button @click="hero.orbit.nodes=[];save('已洗点')">重置</button></nav></div>
     </section>
     <section v-if="tab==='流派'">
+     <label><input type="checkbox" v-model="includeGear"> 保存时记录装备（含空位）</label>
      <h3>{{paths[stars(hero).asc] || '尚未升华'}}</h3><p>{{tacticHints[hero.templateId] || '剑痕叠至两层后回锋，配合起手五式打出连击。'}}</p>
      <div class="card" v-for="(t,i) in ['清图','首领','辅助']" :key="i"><b>{{t}}</b><p>{{hero.presets?.[i]?.label||'空白构筑'}}</p><nav><button @click="preset(i,true)">保存当前</button><button :disabled="!hero.presets?.[i]" @click="preset(i,false)">切换</button></nav></div>
-     <small>记录主动槽、连招、宝珠和星图。配置在下场战斗生效。</small>
+     <small>记录主动槽、连招、宝珠和星图。含装备的预设不会抢占队友装备，冲突时整套不切换。下场战斗生效。</small>
     </section>
    </template><p v-else>请先在宗门启用五主角阵容。</p>
   </dialog>
@@ -119,10 +120,16 @@ function move(e){const old=pointers.get(e.pointerId);if(!old)return
 function up(e){pointers.delete(e.pointerId);if(tap!=null)selected.value=Number(tap);tap=null}
 function unlock(){if([...active.value,...path.value].filter(i=>i%10===9).length>1)return notice.value='已升华，请先洗点';active.value.push(...path.value);save('经脉已贯通')}
 function undo(){active.value.pop();save('已退回末点')}
+import { gearSnapshot } from '../plugins/gearPlan'
+const includeGear=ref(false)
 const copy=o=>JSON.parse(JSON.stringify(o))
 function preset(i,write){const m=hero.value;m.presets||={}
- if(write)m.presets[i]=copy({label:m.equippedSkills.map((_,i)=>skill(i)?.name).filter(Boolean).join(' · '),orbit:m.orbit,skills:m.equippedSkills,chain:store.getSkillChain(m.id)})
-  else{const p=copy(m.presets[i]);m.orbit=p.orbit;m.equippedSkills=p.skills;store.setSkillChain(m.id,p.chain);socket.value=0}
+ if(write)m.presets[i]=copy({label:(includeGear.value?'【含装备】':'')+m.equippedSkills.map((_,i)=>skill(i)?.name).filter(Boolean).join(' · '),gear:includeGear.value?gearSnapshot(m):undefined,orbit:m.orbit,skills:m.equippedSkills,chain:store.getSkillChain(m.id)})
+ else{
+   const p=copy(m.presets[i])
+   if(p.gear){const result=store.applyGearSnapshot(m.id,p.gear);if(!result.success)return notice.value=result.message}
+   m.orbit=p.orbit;m.equippedSkills=p.skills;store.setSkillChain(m.id,p.chain);socket.value=0
+ }
  save(write?'构筑已保存':'构筑已切换')
 }
 watch(hero,m=>{if(m){sync(m);center(rootOf(m));pick.value=null;slot.value=0;socket.value=0;filter.value='主动';notice.value=''}},{immediate:true})

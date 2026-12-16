@@ -26,6 +26,7 @@ export const runes = [
 ]
 
 // 相邻同元素共鸣加成（PoE 连线的简化：每对相邻同元素灵纹触发一次）
+tuneRows('runes',runes,{name:{},value:{}})
 const SYNERGY_BONUS = {
   fire: { stat: 'critDamageBoost', value: 0.05, valueType: 'percent' },
   water: { stat: 'healBoost', value: 0.05, valueType: 'percent' },
@@ -78,3 +79,4 @@ export function getRandomRune(zoneIdx = 1) {
 export function getRuneByUid(playerRunes, uid) {
   return (playerRunes || []).find(r => r.uid === uid)
 }
+import { tuneRows } from './balance.js'

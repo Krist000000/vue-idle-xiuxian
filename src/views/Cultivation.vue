@@ -36,8 +36,8 @@
         <button v-if="nonTeamMemberOptions.length" @click="showCollectionModal = true">未出战 · {{ nonTeamMemberOptions.length }}</button>
       </div>
       <button v-if="selectedMember" class="showcase" @touchstart="swipeStart=$event.touches[0]" @touchend="swipeHero" @click="openPortrait">
-        <img v-if="getCharacterAvatar(selectedMember)" :key="getCharacterAvatar(selectedMember)" :src="getCharacterAvatar(selectedMember)" alt="" />
-        <HeroMotionLayer v-if="portraitProfile" :key="portraitProfile.src" :idle-profile="portraitProfile" />
+        <img v-if="getCharacterAvatar(selectedMember)" v-show="!portraitReady" :key="getCharacterAvatar(selectedMember)" :src="getCharacterAvatar(selectedMember)" alt="" />
+        <HeroMotionLayer v-if="portraitProfile" :key="portraitProfile.src" :idle-profile="portraitProfile" @ready="portraitReady = $event" />
         <span>{{ selectedMember.name }}<small>{{ selectedMember.profession || characterSchools[selectedMember.school]?.name }}　·　查看立绘</small></span>
       </button>
       <div v-else class="empty-team">请先选择出战成员</div>
@@ -179,7 +179,7 @@
     <div v-if="isTeamMemberSelected && trainingTab === '装备'" class="stats-card glass-card">
       <h3 class="section-title">装备</h3>
       <div class="equip-actions">
-        <button class="btn btn-primary" @click="autoEquip(selectedMember)">一键装备</button>
+            <button class="btn btn-primary" @click="autoEquip(selectedMember)">{{selectedMember.heroProgression?'保套换装':'一键装备'}}</button>
         <button class="btn btn-warning" @click="autoUnequip">一键卸下</button>
       </div>
       <div class="equip-grid">
@@ -192,7 +192,7 @@
             [`equip-border-${selectedMember.equippedArtifacts?.[slot]?.quality || 'common'}`]: selectedMember.equippedArtifacts?.[slot],
             [`equip-bg-${selectedMember.equippedArtifacts?.[slot]?.quality || 'common'}`]: selectedMember.equippedArtifacts?.[slot]
           }"
-          :style="{ backgroundImage: `url(${slotBgImages[slot]})` }"
+          :style="{ backgroundImage: `url(${equipmentIcon(selectedMember.equippedArtifacts?.[slot] || {slot}, slotBgImages[slot])})` }"
           @click="openEquipSelect(slot, selectedMember)"
         >
           <div class="equip-slot-label">{{ slotNames[slot] }}</div>
@@ -510,7 +510,7 @@
 
         <div class="attr-block">
           <h4 class="sub-title">装备 · 点击部位换装</h4>
-          <button class="btn btn-small btn-primary" @click="autoEquip(detailMember)">一键装备最强装备</button>
+            <button class="btn btn-small btn-primary" @click="autoEquip(detailMember)">{{detailMember.heroProgression?'保套换装':'一键装备最强装备'}}</button>
           <div class="detail-equip-grid">
             <div
               v-for="slot in slots"
@@ -597,11 +597,13 @@
 
     <!-- 装备选择弹窗 -->
     <Teleport to="body">
+    <GearPreview v-if="trialMember" :member="trialMember" :initial="trialPlan" :auto="trialAuto" @close="trialMember=null" @confirm="confirmTrial" />
     <div v-if="showEquipSelect && equipTarget" class="equip-select-modal gear-picker" @click.self="closeEquipSelect">
       <div class="modal-content glass-card">
         <h3 class="section-title">{{ equipTarget.name }} · {{ slotNames[selectSlot] }}</h3>
         <div v-if="currentGear" class="equip-select-item">
           <span>已穿戴 · {{ currentGear.name }}<br>评分 {{ formatScore(currentGear) }}</span>
+          <button v-if="equipTarget.heroProgression" class="btn btn-small" @click="currentGear.locked=!currentGear.locked;playerStore.queueSave()">{{currentGear.locked?'解锁':'锁定'}}</button>
           <button class="btn btn-small btn-warning" @click="unequipSlot">卸下</button>
         </div>
         <p>背包 · {{ availableItemsForSlot.length }} 件</p>
@@ -610,7 +612,7 @@
             v-for="({item, gain, score}, index) in availableItemsForSlot"
             :key="item.id ?? index"
             class="equip-select-item"
-            @click="equipItem(item)"
+            @click="equipTarget.heroProgression ? tryItem(item) : equipItem(item)"
           >
             <span class="item-name" :style="{ color: getItemColor(item) }">{{ item.name }}{{ item.enhanceLevel ? ` +${item.enhanceLevel}` : '' }}</span>
             <span>评分 {{ formatScore(score) }}<br>{{ equipTarget.heroProgression ? '战力' : '评分变化' }} {{ Math.round(gain)>0 ? '+' : '' }}{{ Math.round(gain) }}</span>
@@ -696,7 +698,6 @@ import { usePlayerStore, computePetMultiplier } from '../stores/player'
 import { ref, computed, watch, reactive, onActivated, onDeactivated } from 'vue'
 import HeroMotionLayer from '../components/HeroMotionLayer.vue'
 import { getHeroMotionProfile } from '../plugins/heroMotion'
-import { atLeast } from '../effects/quality'
 import { useDialog, useMessage } from 'naive-ui'
 import { HERO_REALMS, getHeroRealm, getHeroSigilSlots, heroSigils, natalBranches } from '../plugins/heroProgression'
 import { SKILL_SLOT_COUNT } from '../plugins/skillSlots'
@@ -719,8 +720,10 @@ const orbitOpen=ref(false)
 import PetPortraitModal from '../components/PetPortraitModal.vue'
 import PetDetailModal from '../components/PetDetailModal.vue'
 import EquipmentDetailModal from '../components/EquipmentDetailModal.vue'
+import GearPreview from '../components/GearPreview.vue'
 import { formatNumber } from '../utils/formatNumber.js'
 import { getIconUrl } from '../plugins/icons'
+import { equipmentIcon } from '../plugins/workshopMedia.js'
 import { getPetThumbnail } from '../plugins/pets'
 
 const playerStore = usePlayerStore()
@@ -1250,7 +1253,8 @@ const trainingTab = ref('属性')
 const onStage = ref(true)
 onActivated(() => { onStage.value = true })
 onDeactivated(() => { onStage.value = false })
-const portraitProfile = computed(() => onStage.value && !showPortrait.value && playerStore.dynamicPortrait && atLeast(playerStore.fxQuality, 'medium')
+const portraitReady = ref(false)
+const portraitProfile = computed(() => onStage.value && !showPortrait.value && playerStore.dynamicPortrait
   ? getHeroMotionProfile(getCharacterAvatar(selectedMember.value)) : null)
 const showSwordPractice = ref(false)
 // 大木桩演武弹窗（技能特效/数值测试场）
@@ -1552,8 +1556,27 @@ const toggleTeam = (id) => {
     else message.error(result.message)
   }
 }
+const trialMember = ref(null), trialPlan = ref({}), trialAuto = ref(false)
+function tryItem(item){
+  trialPlan.value = {[selectSlot.value]:item}
+  trialAuto.value = false
+  trialMember.value = equipTarget.value
+}
+function confirmTrial(snapshot){
+  const result = playerStore.applyGearSnapshot(trialMember.value.id,snapshot)
+  if (!result.success) return message.error(result.message)
+  message.success(result.message)
+  trialMember.value = null
+  closeEquipSelect()
+}
 const autoEquip = member => {
   if (!member) return
+  if (member.heroProgression) {
+    trialAuto.value = true
+    trialPlan.value = playerStore.previewCharacterGear(member.id)
+    trialMember.value = member
+    return
+  }
   const result = playerStore.autoEquipCharacter(member.id)
   if (result.success) message.success(result.message)
   else message.info(result.message)
@@ -1633,19 +1656,12 @@ watch(teamMembers, () => {
 .showcase { height:clamp(380px,52vh,590px); align-self:stretch; position:relative; overflow:hidden; border:0; padding:0; background:radial-gradient(ellipse closest-side,var(--glow),transparent); cursor:zoom-in; }
 .showcase::before { content:''; position:absolute; inset:0; background:url('/astrolabe.svg') center/contain no-repeat; }
 .showcase img { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
-@media(prefers-reduced-motion:no-preference){
-  .showcase:has(.is-ready) img { visibility:hidden; }
-}
 .training-tabs { display:flex; background:var(--dao-surface); border-block:1px solid var(--dao-edge); }
 .training-tabs button { flex:1; min-height:44px; border:0; background:none; font:16px var(--ui-font-serif); color:inherit; letter-spacing:.15em; cursor:pointer; }
 .training-tabs button[aria-pressed=true],.training-tabs button:hover { background:var(--dao-active); color:var(--dao-title); box-shadow:inset 0 -2px var(--dao-title); }
 .showcase span { position:absolute; inset:auto 0 0; font:30px var(--ui-font-display); color:#fff2d6; letter-spacing:.2em; padding:45px 0 12px; background:linear-gradient(transparent,#061424ef); }
 .empty-team { text-align:center; color:white; text-shadow:0 2px 4px black; }
 .disciples .cultivation-pool { min-width:0; }
-@media(prefers-reduced-motion:no-preference){
-  html:not(.fx-low) .showcase img { animation:arrive .32s ease-out; }
-}
-@keyframes arrive { from { opacity:.2; transform:translateY(8px) } }
 @media(min-width:960px){
   .character-page .sect-overview { display:flex; align-items:center; gap:18px; }
   .sect-overview .sect-title { margin:0; max-width:26%; overflow-wrap:anywhere; }

@@ -5,6 +5,7 @@ import { aggregateSupports } from './supportRunes.js'
 import { SIGILS_EXT, BRANCH_NAMES, INSIGHT_MAP, TALENT2 } from './buildDepth.js'
 import { SKILL_SLOT_COUNT } from './skillSlots.js'
 import { knownOrbs, linkMods, stars } from './orbit.js'
+import { tune, tuneRows } from './balance.js'
 
 // 五主角的修炼轴独立于旧角色等级和账号境界。
 export const HERO_REALMS = [
@@ -21,17 +22,25 @@ export const HEROES = [
   { id: 'xie-guanxing', name: '谢观星', profession: '阵师', role: 'tactician', school: 'dao', gender: 'male', mechanic: '协击／削弱' }
 ]
 
+tuneRows('heroes', HEROES, {name:{}, profession:{}, mechanic:{}})
+
+const starterHeroes = ['shen-zhaoxue', 'zhu-hongling', 'wen-qingheng']
+export function starterTeam(roster) {
+  return starterHeroes.map(id => roster.find(member => member.templateId === id).id)
+}
+const starterCasts = new Set(['shen-zhaoxue:1', 'shen-zhaoxue:2', 'zhu-hongling:1', 'zhu-hongling:2'])
+
 // 首批实装采用现有回合引擎；职业机制可按稳定的技能 ID 单独扩展。
 const EARLY_SKILLS = {
   'shen-zhaoxue': [
     ['点寒', 2, { damagePercent: 1.35 }],
-    ['回锋', 3, { damagePercent: 1.05 }],
-    ['穿霜', 4, { damagePercent: 1.48 }]
+    ['回锋', 3, { damagePercent: 1.05, perMark:.38 }],
+    ['穿霜', 4, { damagePercent: 1.48, bypassShield:.35, defenseDown:.12, rounds:2 }]
   ],
   'zhu-hongling': [
-    ['朱签', 2, { damagePercent: 0.92 }],
-    ['百灯焚', 3, { damagePercent: 1.12 }],
-    ['封炉', 4, { damagePercent: 0.82 }]
+    ['朱签', 2, { damagePercent: 0.92, burnRatio:.29, ticks:3 }],
+    ['百灯焚', 3, { damagePercent: 1.12, ignite:.9, layers:2 }],
+    ['封炉', 4, { damagePercent: 0.82, burnRatio:.21, ticks:4, suppression:.25 }]
   ],
   'wen-qingheng': [
     ['回春引', 2, { healHealth: 0.23 }],
@@ -39,14 +48,14 @@ const EARLY_SKILLS = {
     ['续脉散', 4, { healHealth: 0.105 }]
   ],
   'pei-zhenyue': [
-    ['立山', 3, { shieldHealth: 0.18 }],
-    ['回岩', 3, { damagePercent: 1.07 }],
-    ['横关', 4, {}]
+    ['立山', 3, { shieldHealth: 0.18, allyShield:.14 }],
+    ['回岩', 3, { damagePercent: 1.07, perMark:.24 }],
+    ['横关', 4, { rounds:2, cover:.32 }]
   ],
   'xie-guanxing': [
-    ['落枢', 3, {}],
-    ['封步', 3, {}],
-    ['定衡', 5, {}]
+    ['落枢', 3, { assist:1.18 }],
+    ['封步', 3, { weaken:.28, bossWeaken:.18 }],
+    ['定衡', 5, { hasteRounds:1 }]
   ]
 }
 
@@ -93,6 +102,17 @@ const earlyDescriptions = [
   ['架阵，下一次队友主动命中后协击，造成 118% 攻击伤害。', '削弱敌人下一击：普通敌人 28%，首领 18%。', '让队友上次使用的主动技能冷却提前一轮。', '首个落枢多保留一轮。', '落枢连续由不同队友触发时缩短其冷却。', '封步对首领额外降低 5% 攻击。', '封步生效时延长已部署的落枢。', '定衡优先选择本战尚未受定衡影响的队友。', '落枢未触发到期时，其冷却提前一轮。']
 ]
 
+const earlyBonuses = {
+  起锋:1,守鞘:.12,霜痕:.22,描红:1,火种:.12,灯芯:.16,燎铠:.2,望诊:.15,积露:.35,余香:.04,
+  立足:.07,盾沿:.06,稳膝:.12,铁衣:.08,认星:1,测刻:.05
+}
+function passiveBonus(id,name,mode,index){
+  const base=mode ? (index%2===1||mode==='arrayHaste'?1:mode==='arrayWeaken'?.03:.12) : earlyBonuses[name]
+  if (base==null)return
+  const count=Number.isInteger(base)
+  return tune('passives',id,count?'passiveCount':'passiveRatio',base,count?{min:1,max:6,integer:true}:{min:0,max:1})
+}
+
 function normalizeInsights(value) {
   const out = {}
   if (!value || typeof value !== 'object') return out
@@ -109,6 +129,7 @@ export function getHeroCombatLoadout(member) {
     [slot, getEffectiveHeroEquipment(item, member.heroProgression.level)]))
   return {
     id: member.templateId,
+    passiveBonuses: Object.fromEntries(member.skills.filter(s=>s.type==='passive'&&s.bonus!=null).map(s=>[s.name,s.bonus])),
     asc: stars(member).asc,
     branch: member.heroProgression.natalBranch,
     gear: getHeroGearEffects(member.templateId, pieces),
@@ -129,6 +150,46 @@ export function getHeroCombatLoadout(member) {
   }
 }
 
+export function effectDescription(id, effect, fallback) {
+  const pct = n => `${+(n*100).toFixed(2)}%`
+  const {damagePercent, burnRatio, ticks, perMark, bypassShield, defenseDown, rounds, layers, ignite, suppression, mode, a, b} = effect
+  if (mode) return advancedEffectText[mode](a,b)
+  switch(id){
+    case 'shen-zhaoxue:0': return `造成 ${pct(damagePercent)} 攻击伤害，命中叠一层剑痕。`
+    case 'shen-zhaoxue:1': return `至少两痕可用，造成 ${pct(damagePercent)} 攻击伤害，每消耗一痕追加 ${pct(perMark)}。`
+    case 'shen-zhaoxue:2': return `造成 ${pct(damagePercent)} 攻击伤害，绕过 ${pct(bypassShield)} 护盾；有剑痕时减防 ${pct(defenseDown)}，持续 ${rounds} 轮。`
+    case 'zhu-hongling:0': return `造成 ${pct(damagePercent)} 攻击伤害，附加 ${ticks} 跳灼烧（每跳 ${pct(burnRatio)}）。`
+    case 'zhu-hongling:1': return `造成 ${pct(damagePercent)} 攻击伤害，引燃至多 ${layers} 层灼烧，结算剩余伤害的 ${pct(ignite)}。`
+    case 'zhu-hongling:2': return `造成 ${pct(damagePercent)} 攻击伤害，附加 ${ticks} 跳灼烧（每跳 ${pct(burnRatio)}）并抑疗 ${pct(suppression)}。`
+    case 'wen-qingheng:0': return `为低于 70% 气血的伤者恢复施法者气血的 ${pct(effect.healHealth)}。`
+    case 'wen-qingheng:1': return `移除一项持续伤害并回复施法者气血的 ${pct(effect.healHealth)}。`
+    case 'wen-qingheng:2': return `治疗伤者三跳，每跳回复施法者气血的 ${pct(effect.healHealth)}。`
+    case 'pei-zhenyue:0': return fallback.replace('18%／14%',`${pct(effect.shieldHealth)}／${pct(effect.allyShield)}`)
+    case 'pei-zhenyue:1': return `至少两层岩势可用，造成 ${pct(damagePercent)} 攻击伤害，每消耗一层追加 ${pct(perMark)}。`
+    case 'pei-zhenyue:2': return `${rounds} 轮内为指定队友分担下一次直伤的 ${pct(effect.cover)}。`
+    case 'xie-guanxing:0': return fallback.replace('118%',pct(effect.assist))
+    case 'xie-guanxing:1': return `削弱敌人下一击：普通敌人 ${pct(effect.weaken)}，首领 ${pct(effect.bossWeaken)}。`
+    case 'xie-guanxing:2': return `使一位队友上次施放的技能冷却缩短 ${effect.hasteRounds} 轮。`
+    default: return fallback.replace(/(112|84|115|100)% 攻击/,`${pct(damagePercent)} 攻击`).replace(/(9|8)% 的护盾/,`${pct(effect.shieldHealth)} 的护盾`)
+  }
+}
+
+function configuredSkill(skill) {
+  const {id, effect} = skill
+  skill.cooldown = tune('skills',id,'cooldown',skill.cooldown,{min:1,max:99,integer:true})
+  skill.spiritCost = tune('skills',id,'spiritCost',skill.spiritCost,{min:1,max:100,integer:true})
+  for (const [key,value] of Object.entries(effect)) {
+    if (typeof value !== 'number' || (effect.mode && key==='damagePercent')) continue
+    const count = ['rounds','ticks','layers','hasteRounds'].includes(key) || (key==='b' && ['swordBuild','arrayAssist','arrayCap'].includes(effect.mode)) || (key==='a' && effect.mode==='arrayHaste')
+    const fraction = ['bypassShield','defenseDown','cover','suppression','weaken','bossWeaken'].includes(key) || (key==='b' && ['medicine','remedy','teamRemedy','rescue','swordBreak','arrayWeaken'].includes(effect.mode)) || (key==='a' && ['guardCover','arrayWeaken'].includes(effect.mode))
+    effect[key] = tune('skills',id,key,value,{min:count?1:.001,max:fraction?1:count?12:20,integer:count})
+  }
+  if (effect.mode && effect.damagePercent) effect.damagePercent = effect.a
+  const custom=tune('skills',id,'description',skill.description)
+  skill.description = custom===skill.description ? effectDescription(id,effect,skill.description) : custom
+  return skill
+}
+
 export function syncHeroSkills(member, previousRealm = -1) {
   const { templateId } = member
   const heroIndex = HEROES.findIndex(hero => hero.id === templateId)
@@ -143,7 +204,6 @@ export function syncHeroSkills(member, previousRealm = -1) {
   const [extraTier, extraName, extraCooldown, extraEffect, extraText] = EXTRA_ACTIVES[templateId]
   const spiritCosts = EARLY_SPIRIT_COSTS[templateId]
   const extraId = `${templateId}:extra`
-  const returnId = `${templateId}:1`
   const previouslyKnown = new Set(member.skills?.map(skill => skill.id))
   const activeSkill = (id, name, cooldown, effect, description, heroTier, spiritCost) => ({
     id,
@@ -157,12 +217,12 @@ export function syncHeroSkills(member, previousRealm = -1) {
     heroTier
   })
   const actives = all.map(([name, cooldown, effect, text], index) => {
-    const tier = isShen && index === 1 ? 0 : index
+    const tier = starterCasts.has(`${templateId}:${index}`) ? 0 : index
     const spiritCost = index < 3 ? spiritCosts[index] : 22 + 2 * Math.floor((index - 3) / 2)
     return activeSkill(`${templateId}:${index}`, name, cooldown, effect, text || descriptions[index], tier, spiritCost)
   })
   actives.splice(isShen ? 2 : 1, 0, activeSkill(extraId, extraName, extraCooldown, extraEffect, extraText, extraTier, spiritCosts[3]))
-  member.skills = actives.filter(skill => skill.heroTier <= progress.unlockedRealm)
+  member.skills = actives.filter(skill => skill.heroTier <= progress.unlockedRealm).map(configuredSkill)
   member.skills.push(...knownOrbs(member))
   const unlocked = new Set(member.skills.map(skill => skill.id))
   member.equippedSkills = (member.equippedSkills || []).slice(0, SKILL_SLOT_COUNT).map(id => unlocked.has(id) ? id : null)
@@ -171,7 +231,7 @@ export function syncHeroSkills(member, previousRealm = -1) {
     // On load, fill an empty slot for newly added skills once. Resyncs must
     // respect skills intentionally unequipped after the player learned them.
     const addedToSave = previousRealm === progress.unlockedRealm && !previouslyKnown.has(skill.id) &&
-      (skill.id === extraId || (isShen && skill.id === returnId))
+      (skill.id === extraId || starterCasts.has(skill.id))
     if ((!addedToSave && skill.heroTier <= previousRealm) || member.equippedSkills.includes(skill.id)) continue
     const free = member.equippedSkills.indexOf(null)
     if (free >= 0) member.equippedSkills[free] = skill.id
@@ -185,8 +245,9 @@ export function syncHeroSkills(member, previousRealm = -1) {
       ? `「${skill}」的主要效果增强：直伤、协击、治疗或成盾提高 12%；削弱额外 3 个百分点（首领上限 25%）；定向缩短冷却改为两轮。`
       : `每战第一次施放「${skill}」后，其冷却缩短一轮。`
     const natalText = ['转生后首个点寒额外叠两痕。', '转生后首个灼烧多跳两次。', '转生后望诊的疗量加成提高至 28%。', '转生后开战护盾提高至 13%。', '转生后首阵额外延长两轮。']
-    return { id: `${member.templateId}:p${index}`, name, type: 'passive', category: 'buff', heroTier: tier,
-      description: description + (index === 0 && progress.natalBranch ? ` ${natalText[heroIndex]}` : '') }
+    const bonus=passiveBonus(`${member.templateId}:p${index}`,name,late[tier-3]?.[2],index)
+    return { id: `${member.templateId}:p${index}`, name, type: 'passive', category: 'buff', heroTier: tier, bonus,
+      description: tune('passives',`${member.templateId}:p${index}`,'description',description) + (index === 0 && progress.natalBranch ? ` ${natalText[heroIndex]}` : '') }
   })
   for (const skill of member.skills) {
     if (skill.heroTier >= 3) skill.passiveNames = late[skill.heroTier - 3].slice(-2)
@@ -249,15 +310,24 @@ export function normalizeHeroSigils(sigils, level, cycle) {
 const STARTER_STATS = [[19, 125, 18, 26], [17, 116, 15, 24], [12, 146, 20, 21], [11, 194, 32, 15], [15, 133, 19, 23]]
 const STAT_KEYS = ['attack', 'health', 'defense', 'speed']
 const GROWTH = [1.08, 1.085, 1.08, 1.035]
+export const heroBaseAt = (base, growth, level) => Math.round(base * growth ** (level - 1))
+const heroCurves = HEROES.map((hero, i) => STAT_KEYS.map((key,j) => [
+  tune('heroes',hero.id,key,STARTER_STATS[i][j],{min:1,max:100000,integer:true}),
+  tune('heroes',hero.id,key+'Growth',GROWTH[j],{min:1,max:1.3})
+]))
 
 export function syncHeroStats(member) {
   const index = HEROES.findIndex(hero => hero.id === member.templateId)
   const progress = member.heroProgression
   member.level = progress.level
+  const hero = HEROES[index]
+  member.name = hero.name
+  member.roleName = member.schoolName = member.profession = hero.profession
+  member.description = member.mechanic = hero.mechanic
   member.experience = progress.experience
   member.maxExperience = getHeroLevelExperience(progress.level)
   member.baseStats = Object.fromEntries(STAT_KEYS.map((key, stat) => [key,
-    Math.round(STARTER_STATS[index][stat] * GROWTH[stat] ** (progress.level - 1))
+    heroBaseAt(...heroCurves[index][stat],progress.level)
   ]))
 }
 
@@ -289,8 +359,10 @@ export function getHeroRealm(progress) {
   return HERO_REALMS[progress.unlockedRealm]
 }
 
+const xpBase = tune('growth','realm','xpBase',100,{min:1,max:100000,integer:true})
+const xpGrowth = tune('growth','realm','xpGrowth',1.15,{min:1,max:1.35})
 export function getHeroLevelExperience(level) {
-  return Math.floor(100 * 1.15 ** (level - 1))
+  return Math.floor(xpBase * xpGrowth ** (level - 1))
 }
 
 // 停在本境末级并允许存满一次经验。超出的修为由调用方留在公共池。

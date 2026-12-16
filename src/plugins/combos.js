@@ -25,6 +25,7 @@ export const COMBOS = Object.freeze([
     trigger: '定衡减 CD 作用于闻青蘅', desc: '闻青蘅下一个治疗技能倍率+0.08' }
 ])
 
+tuneRows('combos',COMBOS,{cd:{integer:true,max:99},cap:{min:1,max:99,integer:true},desc:{}})
 export const COMBO_MAP = Object.freeze(Object.fromEntries(COMBOS.map(c => [c.id, c])))
 
 // 槽位数：合体境(unlockedRealm>=4)1 / 二转(cycle>=2)2 / 三转(cycle>=3)3
@@ -71,3 +72,4 @@ export function getTeamCombos(players, comboState) {
     return c && c.heroes.every(h => present.has(h))
   })
 }
+import { tuneRows } from './balance.js'

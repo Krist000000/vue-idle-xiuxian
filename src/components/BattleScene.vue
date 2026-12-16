@@ -119,7 +119,8 @@ const props = defineProps({
 
 const uid = `td-scene-${Math.random().toString(36).slice(2, 8)}`
 const tier = computed(() => (['ultra', 'high', 'medium', 'low'].includes(props.quality) ? props.quality : 'medium'))
-const dustCount = computed(() => (tier.value === 'ultra' ? 90 : tier.value === 'high' ? 38 : 0))
+const reducedMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+const dustCount = computed(() => reducedMotion ? 0 : (tier.value === 'ultra' ? 56 : tier.value === 'high' ? 38 : 0))
 
 const canvas = ref(null)
 let rafId = 0
@@ -131,8 +132,6 @@ let width = 0
 let height = 0
 let dpr = 1
 let lastTs = 0
-
-const reducedMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 
 function seedParticles(count) {
   particles = Array.from({ length: count }, () => ({
@@ -152,7 +151,7 @@ function resize() {
   if (!el) return
   const rect = el.getBoundingClientRect()
   if (!rect.width || !rect.height) return
-  dpr = Math.min(window.devicePixelRatio || 1, 2)
+  dpr = Math.min(window.devicePixelRatio || 1, 1.5)
   width = rect.width
   height = rect.height
   el.width = Math.round(width * dpr)

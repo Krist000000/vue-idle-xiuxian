@@ -4,7 +4,7 @@
   <div v-if="equipment" class="simple-modal equipment-detail-modal" @click.self="$emit('close')">
     <div class="simple-modal-content equipment-detail-content">
       <div class="modal-header">
-        <h3>{{ equipment.name || '装备详情' }}</h3>
+        <h3><WorkshopIcon :gear="equipment" />{{ equipment.name || '装备详情' }}</h3>
         <button class="btn-small" @click="$emit('close')">关闭</button>
       </div>
       <div class="modal-body">
@@ -238,6 +238,7 @@
 </template>
 
 <script setup>
+  import WorkshopIcon from './WorkshopIcon.vue'
   import { ref, computed } from 'vue'
   import { useMessage } from 'naive-ui'
   import { usePlayerStore } from '../stores/player'
@@ -267,8 +268,8 @@
   const playerStore = usePlayerStore()
   const heroMember = computed(() => playerStore.sectMembers.find(member => member?.id === props.memberId && member.heroProgression))
   const fullLevel = computed(() => getItemRequiredLevel(props.equipment))
-  const isCapped = computed(() => heroMember.value && heroMember.value.level < fullLevel.value)
-  const effectiveEquipment = computed(() => heroMember.value ? getEffectiveHeroEquipment(props.equipment, heroMember.value.level) : props.equipment)
+  const isCapped = computed(() => heroMember.value && heroMember.value.heroProgression.level < fullLevel.value)
+  const effectiveEquipment = computed(() => heroMember.value ? getEffectiveHeroEquipment(props.equipment, heroMember.value.heroProgression.level) : props.equipment)
   const legendary = computed(() => getHeroLegendary(props.equipment?.legendaryEffect))
 
   // 装备槽位中文名映射
@@ -370,6 +371,9 @@
   const handleEnhance = () => {
     if (props.mode !== 'sect') return
     if (!props.memberId || !props.slot || !props.equipment) return
+    const next = getItemRequiredLevel({...props.equipment,enhanceLevel:(props.equipment.enhanceLevel||0)+1})
+    if (heroMember.value && !isCapped.value && next>heroMember.value.heroProgression.level &&
+      !window.confirm(`强化后需 Lv${next} 全效，当前属性将折算，套装与传奇暂时失效。继续强化？`)) return
     const result = playerStore.enhanceMemberEquipment(props.memberId, props.slot)
     if (result.success) {
       message.success(`强化成功！${props.equipment.name} +${props.equipment.enhanceLevel}`)

@@ -29,6 +29,19 @@
   </head>
 
   <body>
+    <script>
+      // Older iOS/WebView versions may not implement Array.prototype.at, while the
+      // application entry imports modules that use it. Install before module evaluation.
+      if (!Array.prototype.at) Object.defineProperty(Array.prototype, 'at', {
+        configurable: true,
+        writable: true,
+        value(index) {
+          const i = Math.trunc(Number(index) || 0)
+          const position = i < 0 ? this.length + i : i
+          return position < 0 || position >= this.length ? undefined : this[position]
+        }
+      })
+    </script>
     <div id="app">
       <!-- JS bundle 下载/解析期间的占位 loading，Vue mount 后自动替换 -->
       <div id="initial-loading" style="position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:radial-gradient(900px 600px at 50% 0%,rgba(120,86,32,0.22),transparent 60%),linear-gradient(160deg,#080a0f 0%,#0b0f16 55%,#07090d 100%);color:#f6e7c1;font-family:'Noto Serif SC','Songti SC','KaiTi',serif;z-index:9999;">

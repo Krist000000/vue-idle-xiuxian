@@ -62,6 +62,16 @@
           </div>
         </div>
 
+        <div class="setting-row">
+          <label class="setting-label">省电自动画质</label>
+          <div class="setting-input-group">
+            <button class="btn" :class="playerStore.autoPerformance ? 'btn-success' : 'btn-outline'" @click="toggleAutoPerformance">
+              {{ playerStore.autoPerformance ? '已开启' : '已关闭（手动画质）' }}
+            </button>
+          </div>
+          <p class="setting-hint">手机和平板默认中档，桌面默认高档。自动画质保留动态立绘和技能演出。</p>
+        </div>
+
         <!-- 立绘动态效果 -->
         <div class="setting-row">
           <label class="setting-label">立绘动态效果</label>
@@ -75,7 +85,7 @@
             </button>
           </div>
           <p class="setting-hint">
-            中、高特效下，五位主角的元婴外观在宗门立绘和演武场中会动态待机。已配置视频的旧立绘仍可点击播放。
+            默认开启人物和战斗待机动画。关闭后仅显示静态立绘，技能和大招仍会播放。
           </p>
         </div>
 
@@ -240,46 +250,9 @@
       </div>
       <div class="card-body">
         <!-- 未登录：登录 / 注册 -->
-        <template v-if="!isPlaytest && !auth.isLoggedIn">
-          <div class="setting-row">
-            <label class="setting-label">账号（用户ID）</label>
-            <input
-              v-model="loginForm.username"
-              class="setting-input"
-              placeholder="输入账号"
-              maxlength="20"
-            />
-          </div>
-          <div class="setting-row">
-            <label class="setting-label">密码</label>
-            <input
-              v-model="loginForm.password"
-              type="password"
-              class="setting-input"
-              placeholder="输入密码"
-              maxlength="40"
-              @keyup.enter="loginMode === 'login' ? handleLogin() : handleRegister()"
-            />
-          </div>
-          <div class="setting-input-group">
-            <button
-              class="btn btn-primary"
-              :disabled="authBusy || !loginForm.username || !loginForm.password"
-              @click="handleLogin"
-            >
-              登录
-            </button>
-            <button
-              class="btn btn-outline"
-              :disabled="authBusy || !loginForm.username || !loginForm.password"
-              @click="handleRegister"
-            >
-              注册新账号
-            </button>
-          </div>
-          <p class="setting-hint">
-            登录仅用于云端存档备份与跨设备续玩；密码为明文存储，请勿使用重要密码。
-          </p>
+        <template v-if="!isPlaytest && !auth.token">
+          <button class="btn btn-primary" :disabled="authBusy" @click="openAccount">账号登录 / 注册</button>
+          <p class="setting-hint">当前为本机试玩。注册时可以将本机进度复制到新账号。</p>
         </template>
 
         <!-- 已登录：信息 + 操作 -->
@@ -288,7 +261,7 @@
             <label class="setting-label">当前账号</label>
             <div class="setting-input-group">
               <span class="account-name">{{ auth.user?.username }}</span>
-              <button class="btn btn-danger" @click="handleLogout">退出登录</button>
+              <button class="btn btn-danger" :disabled="authBusy" @click="handleLogout">退出登录</button>
             </div>
           </div>
           <div class="setting-row">
@@ -300,7 +273,7 @@
               <button class="btn btn-primary" :disabled="authBusy" @click="handleDownloadFromCloud">
                 从云端下载
               </button>
-              <span class="sync-status">{{ playerStore.cloudSyncStatus || '已开启自动云同步' }}</span>
+              <span class="sync-status">{{ auth.needsSync ? '请回首页核对存档，自动上传已暂停' : playerStore.cloudSyncStatus || '已开启自动云同步' }}</span>
             </div>
           </div>
 
@@ -492,6 +465,7 @@
 </template>
 
 <script setup>
+  import { useRouter } from 'vue-router'
   import { usePlayerStore } from '../stores/player'
   import { useAuthStore } from '../stores/auth'
   import { GameDB } from '../stores/db'
@@ -509,6 +483,7 @@
   } from '@ant-design/icons-vue'
   import { GAME_VERSION, GAME_VERSION_NAME, GAME_VERSION_DATE } from '../plugins/version'
   import { isPlaytest } from '../stores/auth'
+  import { defaultFxQuality } from '../utils/device.js'
   import {
     useAssetManager,
     downloadAllAssets,
@@ -824,6 +799,8 @@
 
   // 特效档位切换：ultra(极致)/high(全特效)/medium(降频平衡)/low(关闭装饰动画)
   const setFxQuality = (quality) => {
+    playerStore.autoPerformance = false
+    localStorage.setItem('autoPerformance', 'false')
     playerStore.fxQuality = quality
     localStorage.setItem('fxQuality', quality)
     playerStore.updateHtmlFxQuality(quality)
@@ -832,43 +809,40 @@
 
   // ===== 账号 / 云存档 / 礼包 / 本地备份 =====
   const auth = useAuthStore()
-  const loginForm = ref({ username: '', password: '' })
-  const loginMode = ref('login')
+  const router = useRouter()
   const authBusy = ref(false)
 
-  const handleLogin = async () => {
+  const openAccount = async () => {
     authBusy.value = true
     try {
-      const data = await auth.login(loginForm.value.username.trim(), loginForm.value.password)
-      message.success(`欢迎回来，${data.user.username}`)
-      loginForm.value.password = ''
-      // 登录后默认拉取最新云存档（分支③弹窗对比，由用户抉择）
-      const res = await playerStore.migrate({ interactive: true })
-      if (!res.conflicts.length) message.success('已与云端存档同步')
-      await loadGifts()
-    } catch (e) {
-      message.error(e.message || '登录失败')
+      await playerStore.saveData()
+      await router.push({ path: '/', query: { account: '1' } })
     } finally {
       authBusy.value = false
     }
   }
-  const handleRegister = async () => {
+
+  const toggleAutoPerformance = () => {
+    playerStore.autoPerformance = !playerStore.autoPerformance
+    localStorage.setItem('autoPerformance', playerStore.autoPerformance)
+    if (playerStore.autoPerformance) {
+      playerStore.fxQuality = defaultFxQuality(window)
+      playerStore.updateHtmlFxQuality(playerStore.fxQuality)
+    } else {
+      localStorage.setItem('fxQuality', playerStore.fxQuality)
+    }
+    playerStore.saveData()
+  }
+  const handleLogout = async () => {
     authBusy.value = true
     try {
-      const data = await auth.register(loginForm.value.username.trim(), loginForm.value.password)
-      message.success(`注册成功，已登录 ${data.user.username}`)
-      loginForm.value.password = ''
-      await loadGifts()
-    } catch (e) {
-      message.error(e.message || '注册失败')
+      await playerStore.saveData()
+      auth.logout()
+      await router.replace('/')
+      window.location.reload()
     } finally {
       authBusy.value = false
     }
-  }
-  const handleLogout = () => {
-    auth.logout()
-    playerStore.gifts = []
-    message.success('已退出登录（本地存档保留）')
   }
   const handleUploadToCloud = async () => {
     dialog.warning({
@@ -937,7 +911,7 @@
 
   // 本地备份（存于本机 IndexedDB）
   const localBackups = ref([])
-  const BACKUP_KEY = 'xx_backups'
+  const BACKUP_KEY = GameDB.prefix + 'xx_backups'
   const loadBackups = () => {
     try { localBackups.value = JSON.parse(localStorage.getItem(BACKUP_KEY) || '[]') } catch { localBackups.value = [] }
   }

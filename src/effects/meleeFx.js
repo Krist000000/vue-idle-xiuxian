@@ -54,7 +54,7 @@ export async function warmBattleFx(names) {
  * @param size      目标显示边长（px）
  * @param flip      水平镜像（目标在左侧时用）
  */
-export async function playFxAt(container, name, point, { size = 180, flip = false, fps, delay = 0, signal } = {}) {
+export async function playFxAt(container, name, point, { size = 180, flip = false, fps, speed = 1, delay = 0, signal } = {}) {
   const scheduledAt = performance.now() + delay
   const manifest = await loadFxManifest()
   const meta = manifest[name]
@@ -67,7 +67,7 @@ export async function playFxAt(container, name, point, { size = 180, flip = fals
       cols: meta.cols,
       rows: meta.rows,
       frames: meta.frames,
-      fps: fps || meta.fps,
+      fps: (fps || meta.fps) * speed,
       scale: size / meta.size,
       x: `${point.x}px`,
       y: `${point.y}px`,
@@ -140,7 +140,7 @@ export function punchIn(el, { scale = 1.04, duration = 340, origin = '50% 50%' }
  * @param onImpact    命中瞬间回调（调用方据此挂 CSS 顿帧类等）
  * @param signal      AbortSignal：战斗切换 / 页面隐藏时中止未触发的特效与反馈
  */
-export async function playMeleeBeat(field, plan, anchors, { attackerEl, defenderEl, direction = 1, targetSize = 90, impactDelay = 0, onImpact, signal } = {}) {
+export async function playMeleeBeat(field, plan, anchors, { attackerEl, defenderEl, direction = 1, targetSize = 90, impactDelay = 0, onImpact, signal, speed = 1 } = {}) {
   if (!field || !plan || signal?.aborted) return
   const { feel } = plan
   const sizeOf = k => Math.max(120, targetSize * k)
@@ -150,7 +150,8 @@ export async function playMeleeBeat(field, plan, anchors, { attackerEl, defender
     return playFxAt(field, item.name, point, {
       size: sizeOf(item.size),
       flip: direction < 0,
-      delay: Math.max(0, impactDelay + item.at),
+      delay: Math.max(0, impactDelay + item.at / speed),
+      speed,
       signal,
     })
   }).filter(Boolean)
@@ -182,7 +183,7 @@ export async function playMeleeBeat(field, plan, anchors, { attackerEl, defender
  * @param prep   距命中瞬间的毫秒数（前摇起点调用时传入）
  * @returns {boolean} 是否已接管本次打击演出（false 时调用方回落到 pixelfx 管线）
  */
-export function playMeleeChoreo(field, beat, { heroId, prep = 0, quality = 'high', reduced = false, signal, onImpact } = {}) {
+export function playMeleeChoreo(field, beat, { heroId, prep = 0, quality = 'high', reduced = false, signal, onImpact, speed = 1 } = {}) {
   if (!field || !beat) return false
   const plan = meleePlan({ heroId, skillName: beat.skillName, crit: Boolean(beat.isCrit), heavy: beat.emphasis === 'heavy' || beat.chainIndex === 5, quality, reduced })
   if (!plan) return false
@@ -227,7 +228,7 @@ export function playMeleeChoreo(field, beat, { heroId, prep = 0, quality = 'high
   }
   playMeleeBeat(field, plan, anchors, {
     attackerEl: from.el, defenderEl: to.el, direction,
-    targetSize: Math.min(field.offsetWidth * .36, to.w), impactDelay: prep, signal, onImpact,
+    targetSize: Math.min(field.offsetWidth * .36, to.w), impactDelay: prep, signal, onImpact, speed,
   })
   return true
 }

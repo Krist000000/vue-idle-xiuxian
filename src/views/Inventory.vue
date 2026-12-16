@@ -97,7 +97,7 @@
               />
               <div class="card-header">
                 <span :style="{ color: qualityInfoOf(item).color }" :class="'text-glow-' + (item.quality || 'common')">
-                  {{ item.name }}<span v-if="item.enhanceLevel > 0" class="eq-enhance">+{{ item.enhanceLevel }}</span>
+                  <WorkshopIcon :gear="item" />{{ item.name }}<span v-if="item.enhanceLevel > 0" class="eq-enhance">+{{ item.enhanceLevel }}</span>
                   <span class="equip-category-tag">{{ getEquipCategoryName(item.slot) }}</span>
                 </span>
               </div>
@@ -174,7 +174,7 @@
                     @click.stop="toggleMaterialSelect(mat)"
                     class="material-checkbox"
                   />
-                  {{ mat.name }}({{ mat.count }})
+                  <WorkshopIcon :slot-key="`material/${mat.id}`" />{{ mat.name }}({{ mat.count }})
                 </span>
                 <span class="simple-tag" :style="{ color: getMaterialColor(mat) }">
                   {{ getMaterialQualityName(mat) }}
@@ -215,7 +215,7 @@
             >
               <div class="card-header">
                 <span :style="{ color: getPillGradeColor(pill.grade) }">
-                  {{ pill.name }}
+                  <WorkshopIcon :slot-key="`pill/${pill.id}`" />{{ pill.name }}
                   <span class="pill-grade-tag">{{ pillGrades[pill.grade]?.name }}</span>
                 </span>
                 <span class="pill-count">×{{ pill.count }}</span>
@@ -466,7 +466,7 @@
   <div v-if="showEquipmentDetailModal" class="simple-modal equipment-detail-modal" @click.self="showEquipmentDetailModal = false">
     <div class="simple-modal-content equipment-detail-content">
       <div class="modal-header">
-        <h3>{{ selectedEquipment?.name || '装备详情' }}<span v-if="selectedEquipment && selectedEquipment.enhanceLevel > 0" class="eq-enhance">+{{ selectedEquipment.enhanceLevel }}</span></h3>
+        <h3><WorkshopIcon :gear="selectedEquipment" />{{ selectedEquipment?.name || '装备详情' }}<span v-if="selectedEquipment && selectedEquipment.enhanceLevel > 0" class="eq-enhance">+{{ selectedEquipment.enhanceLevel }}</span></h3>
         <button class="btn-small" @click="showEquipmentDetailModal = false">关闭</button>
       </div>
       <div v-if="selectedEquipment" class="modal-body">
@@ -754,7 +754,7 @@
         <h3>
           服用
           <span v-if="selectedPill" :style="{ color: getPillGradeColor(selectedPill.grade) }">
-            {{ selectedPill.name }}
+            <WorkshopIcon :slot-key="`pill/${selectedPill.id}`" />{{ selectedPill.name }}
           </span>
         </h3>
         <button class="btn-small" @click="showPillConsumeModal = false">关闭</button>
@@ -811,6 +811,7 @@
 </template>
 
 <script setup>
+  import WorkshopIcon from '../components/WorkshopIcon.vue'
 // 显式组件名，供 App.vue 的 keep-alive include 精确匹配
 defineOptions({ name: 'Inventory' })
   import { usePlayerStore, computePetMultiplier } from '../stores/player'

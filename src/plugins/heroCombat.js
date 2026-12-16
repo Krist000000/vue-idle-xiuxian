@@ -105,6 +105,13 @@ export function createHeroCombat(players, opponents, report = {}) {
     return value
   }
   const passive = (player, id) => player.heroCombat.passives.includes(id)
+  const bonus = (player,name,base) => player.heroCombat.passiveBonuses?.[name] ?? base
+  const advancedBonus = (player,skill,base) => passive(player,skill.passiveNames[0]) ? bonus(player,skill.passiveNames[0],base) : base
+  function firstCastCooldown(player,state,skill,tempo,origin) {
+    const linked = skill.passiveNames?.[1]
+    const count = linked && passive(player,linked) ? bonus(player,linked,1) : Number(Boolean(tempo || origin))
+    for(let i=0;i<count;i++) shorten(state,skill.id)
+  }
   const gear = player => player.heroCombat.gear || {}
   const shorten = (state, skillId) => {
     if (skillId && state.cooldowns.has(skillId)) state.cooldowns.set(skillId, Math.max(round + 1, state.cooldowns.get(skillId) - 1))
@@ -143,7 +150,12 @@ export function createHeroCombat(players, opponents, report = {}) {
     const state = heroStates.get(source)
     if (passive(source, '拾签') && state.lastAssist && state.lastAssist !== player) shorten(state, `${source.heroCombat.id}:0`)
     state.lastAssist = player
-    if (gear(source).four && !skillId) shorten(state, `${source.heroCombat.id}:2`)
+    if (gear(source).four && !skillId) {
+      const id = `${source.heroCombat.id}:2`
+      if (state.cooldowns.get(id) > round + 1) report.gear?.(source,'定衡提前')
+      shorten(state, id)
+    }
+    if (healedTarget) report.gear?.(source,'借法转盾')
     if (refund && heroStates.has(player)) shorten(heroStates.get(player), heroStates.get(player).lastSkill)
     if (healedTarget) shield(source, healedTarget, .08)
     else {
@@ -165,7 +177,7 @@ export function createHeroCombat(players, opponents, report = {}) {
     for (const player of heroStates.keys()) player.spiritPenalty = spiritSeal ? 4 : 0
     if (round === 1) {
       for (const player of heroStates.keys()) {
-        if (passive(player, '立足')) shield(player, player, player.heroCombat.branch ? .13 : .07)
+        if (passive(player, '立足')) shield(player, player, player.heroCombat.branch ? .13 : bonus(player,'立足',.07))
         if (player.heroCombat.sigils?.includes('opening')) shield(player, player, .05)
         if (player.openingShieldPct) shield(player, player, player.openingShieldPct)
       }
@@ -233,7 +245,7 @@ export function createHeroCombat(players, opponents, report = {}) {
     for (const [target, defenseBreak] of brokenDefense) {
       if (target.currentHealth <= 0) brokenDefense.delete(target)
       else if (defenseBreak.until < round) {
-        if (passive(defenseBreak.source, '霜痕')) derived(results, defenseBreak.source, target, snapshot(defenseBreak.source, .22, target), '霜痕')
+        if (passive(defenseBreak.source, '霜痕')) derived(results, defenseBreak.source, target, snapshot(defenseBreak.source, bonus(defenseBreak.source,'霜痕',.22), target), '霜痕')
         brokenDefense.delete(target)
       }
     }
@@ -253,7 +265,7 @@ export function createHeroCombat(players, opponents, report = {}) {
       }
       derived(results, burn.source, enemy, burn.value, burn.poison?'毒蚀':'灼烧', hit => {
         if (!hit.shieldAbsorbed || !passive(burn.source, '燎铠')) return
-        let extra = Math.floor(hit.shieldAbsorbed * .2)
+        let extra = Math.floor(hit.shieldAbsorbed * bonus(burn.source,'燎铠',.2))
         for (const buff of enemy.buffs) {
           if (buff.type !== 'shield' || buff.duration <= 0 || extra <= 0) continue
           const absorbed = Math.min(buff.value, extra)
@@ -267,7 +279,7 @@ export function createHeroCombat(players, opponents, report = {}) {
         const state = heroStates.get(burn.source)
         if (passive(burn.source, '火种') && burn.ignitable && state.fireSeedRound !== round) {
           state.fireSeedRound = round
-          addBurn(burn.source, .12, 1, false, enemy)
+          addBurn(burn.source, bonus(burn.source,'火种',.12), 1, false, enemy)
         }
       }
     }
@@ -294,7 +306,7 @@ export function createHeroCombat(players, opponents, report = {}) {
   function useAdvanced(player, state, skill, wounded, cleanseTarget, ally, enemy, demo = false) {
     const { mode, a, b } = skill.effect
     const enhanced = passive(player, skill.passiveNames[0]) || player.heroCombat.talent === 'mastery'
-    const power = enhanced ? 1.12 : 1
+    const power = enhanced ? 1+advancedBonus(player,skill,.12) : 1
     const attack = { skill, multiplier: a * power }
     const support = { skill, skipAttack: true }
     switch (mode) {
@@ -349,7 +361,7 @@ export function createHeroCombat(players, opponents, report = {}) {
         return
       case 'arrayWeaken':
         if (weakened.has(enemy) || enemy.elite === 'tenacity') return
-        weakened.set(enemy, { source: player, until: round + 1, value: enemy.tier === 'boss' ? Math.min(.25, a + (enhanced ? .03 : 0)) : b + (enhanced ? .03 : 0) })
+        weakened.set(enemy, { source: player, until: round + 1, value: Math.min(enemy.tier === 'boss' ? .25 : 1, (enemy.tier === 'boss' ? a : b) + (enhanced ? advancedBonus(player,skill,.03) : 0)) })
         return { ...support, target: enemy }
       case 'arrayAssist':
       case 'arrayCap':
@@ -363,7 +375,7 @@ export function createHeroCombat(players, opponents, report = {}) {
         })
         if (!target) return
         const allyState = heroStates.get(target)
-        for (let step = 0; step < a + Number(enhanced); step++) shorten(allyState, allyState.lastSkill)
+        for (let step = 0; step < a + (enhanced ? advancedBonus(player,skill,1) : 0); step++) shorten(allyState, allyState.lastSkill)
         shield(player, target, b, null, skill.id)
         return support
       }
@@ -381,14 +393,14 @@ export function createHeroCombat(players, opponents, report = {}) {
     switch (name) {
       case '点寒':
         if (branch === 'left') attack.multiplier += .45
-        if (passive(player, '守鞘') && round - state.lastSword >= 3) attack.multiplier *= 1.12
+        if (passive(player, '守鞘') && round - state.lastSword >= 3) attack.multiplier *= 1+bonus(player,'守鞘',.12)
         return attack
       case '回锋':
         if (state.marks < 2 && !demo) return
-        return { ...attack, multiplier: attack.multiplier + .38 * state.marks }
+        return { ...attack, multiplier: attack.multiplier + (effect.perMark ?? .38) * state.marks }
       // 截锋是「低层数」技（少于两层痕才可用），演武点它时层数已被补高，故 demo 通道放行
       case '截锋': return (state.marks < 2 || demo) ? attack : undefined
-      case '穿霜': return { ...attack, bypassShield: .35 }
+      case '穿霜': return { ...attack, bypassShield: effect.bypassShield ?? .35 }
       case '朱签':
       case '封炉': return attack
       case '百灯焚': return burns.some(burn => burn.target === enemy && burn.source === player && burn.ignitable) ? attack : undefined
@@ -401,12 +413,12 @@ export function createHeroCombat(players, opponents, report = {}) {
       case '回春引': {
         if (!wounded || pct(wounded) >= .7) return
         const deep = pct(wounded) <= .35
-        const value = .23 * (deep && passive(player, '望诊') ? (branch ? 1.28 : 1.15) : 1) * (branch === 'left' && deep ? 1.7 : 1)
+        const value = (effect.healHealth ?? .23) * (deep && passive(player, '望诊') ? (branch ? 1.28 : 1+bonus(player,'望诊',.15)) : 1) * (branch === 'left' && deep ? 1.7 : 1)
         const converted = !branch && deep && gear(player).legendary ? value * .3 : 0
         const effective = heal(player, wounded, value - converted, skill.id)
-        if (converted) shield(player, wounded, converted, null, skill.id)
+        if (converted) { report.gear?.(player,'玉壶转盾'); shield(player, wounded, converted, null, skill.id) }
         if (branch === 'right') shield(player, wounded, .12, null, skill.id)
-        if (passive(player, '积露')) shield(player, wounded, Math.min(.06, Math.max(0, value - converted - effective / player.stats.maxHealth) * .35), null, skill.id)
+        if (passive(player, '积露')) shield(player, wounded, Math.min(.06, Math.max(0, value - converted - effective / player.stats.maxHealth) * bonus(player,'积露',.35)), null, skill.id)
         if (effective > 0) triggerFormation(player, null, wounded)
         return support
       }
@@ -415,9 +427,9 @@ export function createHeroCombat(players, opponents, report = {}) {
         const dots = cleanseTarget.buffs.filter(b => b.type === 'damage_over_time' && b.duration > 0)
         if (passive(player, '辨毒')) dots.sort((a, b) => b.duration * b.value - a.duration * a.value)
         cleanseTarget.buffs.splice(cleanseTarget.buffs.indexOf(dots[0]), 1)
-        if (heal(player, cleanseTarget, .10, skill.id) > 0) triggerFormation(player, null, cleanseTarget)
+        if (heal(player, cleanseTarget, effect.healHealth ?? .10, skill.id) > 0) triggerFormation(player, null, cleanseTarget)
         if (gear(player).two) state.cleaned = cleanseTarget
-        if (passive(player, '余香')) remedies.push({ source: player, target: cleanseTarget, ratio: .04, ticks: 1 })
+        if (passive(player, '余香')) remedies.push({ source: player, target: cleanseTarget, ratio: bonus(player,'余香',.04), ticks: 1 })
         return { ...support, target: cleanseTarget }
       }
       case '护脉': {
@@ -432,43 +444,46 @@ export function createHeroCombat(players, opponents, report = {}) {
         const target = marked || wounded
         if (!target || pct(target) >= .85 || remedies.some(r => r.target === target && r.ticks >= 2)) return
         const shieldFirst = Boolean(marked && gear(player).four)
+        if (shieldFirst) report.gear?.(player,'接脉转盾')
         const warm = passive(player, '温服')
-        if (warm && shieldFirst) shield(player, target, .105, null, skill.id)
-        else if (warm && heal(player, target, .105, skill.id) > 0) triggerFormation(player, null, target)
+        const ratio = effect.healHealth ?? .105
+        if (warm && shieldFirst) shield(player, target, ratio, null, skill.id)
+        else if (warm && heal(player, target, ratio, skill.id) > 0) triggerFormation(player, null, target)
         if (marked) state.cleaned = null
-        remedies.push({ source: player, target, ratio: .105, ticks: warm ? 2 : 3, shieldFirst: !warm && shieldFirst, skill: skill.id })
+        remedies.push({ source: player, target, ratio, ticks: warm ? 2 : 3, shieldFirst: !warm && shieldFirst, skill: skill.id })
         return { ...support, target }
       }
       case '立山':
-        if (shieldTotal(player) >= player.stats.maxHealth * .18 && (!ally || shieldTotal(ally) >= player.stats.maxHealth * .14)) return
+        if (shieldTotal(player) >= player.stats.maxHealth * (effect.shieldHealth ?? .18) && (!ally || shieldTotal(ally) >= player.stats.maxHealth * (effect.allyShield ?? .14))) return
         if (!branch && ally && gear(player).legendary) {
+          report.gear?.(player,'立山分盾')
           shield(player, player, .32 * .7, null, skill.id)
           shield(player, ally, .32 * .3, null, skill.id)
         } else {
-          shield(player, player, branch === 'left' ? .28 : .18, null, skill.id)
-          shield(player, ally, branch === 'left' ? .20 : .14, null, skill.id)
+          shield(player, player, branch === 'left' ? .28 : effect.shieldHealth ?? .18, null, skill.id)
+          shield(player, ally, branch === 'left' ? .20 : effect.allyShield ?? .14, null, skill.id)
         }
         if (branch === 'right') shield(player, allies(player)[1], .14, null, skill.id)
         return support
       case '回岩':
-        return state.resolve >= 2 ? { ...attack, multiplier: (attack.multiplier + .24 * state.resolve) * (state.broken && passive(player, '稳膝') ? 1.12 : 1) } : undefined
+        return state.resolve >= 2 ? { ...attack, multiplier: (attack.multiplier + (effect.perMark ?? .24) * state.resolve) * (state.broken && passive(player, '稳膝') ? 1+bonus(player,'稳膝',.12) : 1) } : undefined
       case '叩关': return attack
       case '横关': {
         const target = passive(player, '看旗') ? allies(player).find(p => shieldTotal(p) === 0) || ally : ally
         if (!target || guard) return
-        guard = { source: player, target, until: round + 1 }
+        guard = { source: player, target, ratio: effect.cover ?? .32, until: round + (effect.rounds ?? 2) - 1 }
         return { ...support, target }
       }
       case '落枢':
         if (formation || !ally) return
-        formation = { source: player, until: round + 1 + (branch === 'left' ? 2 : 0) + (!state.formed && passive(player, '认星') ? (branch ? 2 : 1) : 0) + (state.extendFormation ? 1 : 0), ratio: branch === 'right' ? 1.85 : 1.18 }
+        formation = { source: player, until: round + 1 + (branch === 'left' ? 2 : 0) + (!state.formed && passive(player, '认星') ? (branch ? 2 : bonus(player,'认星',1)) : 0) + (state.extendFormation ? 1 : 0), ratio: branch === 'right' ? 1.85 : effect.assist ?? 1.18 }
         state.formed = true
         state.extendFormation = false
         return support
       case '照星': return starMarks.has(enemy) ? undefined : attack
       case '封步':
         if (weakened.has(enemy) || enemy.elite === 'tenacity') return
-        weakened.set(enemy, { source: player, until: round + 1, value: enemy.tier === 'boss' ? .18 + (passive(player, '测刻') ? .05 : 0) : .28 })
+        weakened.set(enemy, { source: player, until: round + 1, value: enemy.tier === 'boss' ? Math.min(1,(effect.bossWeaken ?? .18) + (passive(player, '测刻') ? bonus(player,'测刻',.05) : 0)) : effect.weaken ?? .28 })
         return { ...support, target: enemy }
       case '定衡': {
         const candidates = allies(player).filter(p => {
@@ -478,7 +493,7 @@ export function createHeroCombat(players, opponents, report = {}) {
         const target = passive(player, '顺盘') ? candidates.find(p => !heroStates.get(p).balanced) || candidates[0] : candidates[0]
         if (!target) return
         const other = heroStates.get(target)
-        shorten(other, other.lastSkill)
+        for(let i=0; i<(effect.hasteRounds ?? 1); i++) shorten(other, other.lastSkill)
         other.balanced = true
         if (target.heroCombat?.id === 'wen-qingheng' && comboReady('springbalance')) { comboCtx.wenHealBonus = .08; useCombo('springbalance') }
         return { ...support, target }
@@ -529,7 +544,7 @@ export function createHeroCombat(players, opponents, report = {}) {
     const state = heroStates.get(player)
     const mark = starMarks.get(target)
     const starAssist = Boolean(mark && mark.source !== player)
-    let defenseMultiplier = (brokenDefense.has(target) ? .88 : 1) * (starAssist ? .85 : 1)
+    let defenseMultiplier = (brokenDefense.has(target) ? 1 - (brokenDefense.get(target).ratio ?? .12) : 1) * (starAssist ? .85 : 1)
     if (!state) return { defenseMultiplier }
     const basic = () => {
       const before = player.battleSpirit
@@ -565,6 +580,11 @@ export function createHeroCombat(players, opponents, report = {}) {
         else if (demoMode === 'swordCap') state.marks = 4
         else if (demoMode === 'guardSpend') state.resolve = Math.max(state.resolve, 2)
         else if (demoMode === 'guardCap') state.resolve = 4
+        if (player._dummyFulfill && player.practiceMarks) state.marks = player.practiceMarks
+        if (player._dummyFulfill && player.practiceBurns && skill.name === '百灯焚') {
+          for (const {burnRatio, ticks} of player.practiceBurns) addBurn(player, burnRatio, ticks, true, target)
+          delete player.practiceBurns
+        }
         // The isolated signature trial starts with no previous casts to supply fuel.
         if (player._dummyFulfill && skill.name === '万灯照劫' &&
           !burns.some(burn => burn.target === target && burn.source === player && burn.ignitable)) {
@@ -586,8 +606,7 @@ export function createHeroCombat(players, opponents, report = {}) {
             const first = state.casts.size === 0
             const tempo = first && player.heroCombat.sigils?.includes('tempo')
             const origin = skill.heroTier === 0 && player.heroCombat.talent === 'origin'
-            const linked = skill.passiveNames && passive(player, skill.passiveNames[1])
-            if (tempo || origin || linked) shorten(state, skill.id)
+            firstCastCooldown(player,state,skill,tempo,origin)
             state.casts.add(skill.id)
           }
           if (!action.skipAttack) {
@@ -686,8 +705,7 @@ export function createHeroCombat(players, opponents, report = {}) {
         const first = state.casts.size === 0
         const tempo = first && player.heroCombat.sigils?.includes('tempo')
         const origin = skill.heroTier === 0 && player.heroCombat.talent === 'origin'
-        const linked = skill.passiveNames && passive(player, skill.passiveNames[1])
-        if (tempo || origin || linked) shorten(state, skill.id)
+        firstCastCooldown(player,state,skill,tempo,origin)
         state.casts.add(skill.id)
       }
       if (!action.skipAttack) {
@@ -808,7 +826,7 @@ export function createHeroCombat(players, opponents, report = {}) {
       if (player.omenMods?.lifesteal && result.hpLost > 0) player.heal(Math.floor(result.hpLost * player.omenMods.lifesteal))
       const cover = action?.cover
       if (action?.redirected && cover) {
-        const amount = passive(cover, '铁衣') ? .92 * action.redirected : action.redirected
+        const amount = passive(cover, '铁衣') ? (1-bonus(cover,'铁衣',.08)) * action.redirected : action.redirected
         derived(results, player, cover, amount, '横关·分担')
         chargeRage(cover, 10)
         const state = heroStates.get(cover)
@@ -816,6 +834,7 @@ export function createHeroCombat(players, opponents, report = {}) {
         if ((gear(cover).two || action.coverRatio > .32) && state.coverRound !== round) {
           state.resolve = Math.min(4, state.resolve + 1)
           state.coverRound = round
+          if (gear(cover).two) report.gear?.(cover,'分伤蓄势')
         }
       }
       for (const [hero, state] of heroStates) {
@@ -872,7 +891,7 @@ export function createHeroCombat(players, opponents, report = {}) {
         else state.marks = mods.flags.markRefund ? Math.min(1, state.marks) : 0
         break
       case 'swordBreak':
-        if (state.marks) brokenDefense.set(enemy, { source: player, until: round + 2 })
+        if (state.marks) brokenDefense.set(enemy, { source: player, ratio:action.skill.effect.defenseDown, until: round + (action.skill.effect.rounds ?? 2) })
         if (comboReady('frostfire')) comboCtx.lastBroken = { target: enemy, round }
         break
       case 'fireLay':
@@ -899,7 +918,7 @@ export function createHeroCombat(players, opponents, report = {}) {
         if (comboReady('rocksword')) comboCtx.rockSpend = { round, layers: state.resolve }
         state.resolve = 0
         {
-          const ratio = passive(player, action.skill.passiveNames[0]) || player.heroCombat.talent === 'mastery' ? .09 * 1.12 : .09
+          const ratio = passive(player, action.skill.passiveNames[0]) || player.heroCombat.talent === 'mastery' ? .09 * (1+advancedBonus(player,action.skill,.12)) : .09
           shield(player, player, ratio, null, id)
           if (mode === 'guardCap') for (const ally of allies(player)) shield(player, ally, ratio, null, id)
         }
@@ -914,9 +933,11 @@ export function createHeroCombat(players, opponents, report = {}) {
         const before = state.marks
         const setMark = gear(player).two && result.shieldAbsorbed > 0 && state.setMarkRound !== round
         if (setMark) state.setMarkRound = round
-        state.marks = Math.min(4, state.marks + (branch === 'right' ? 2 : 1) + (!state.marked && passive(player, '起锋') ? (branch ? 2 : 1) : 0) + Number(setMark) + (mods.flags.markAdd || 0))
+        if (setMark) report.gear?.(player,'击盾叠痕')
+        state.marks = Math.min(4, state.marks + (branch === 'right' ? 2 : 1) + (!state.marked && passive(player, '起锋') ? (branch ? 2 : bonus(player,'起锋',1)) : 0) + Number(setMark) + (mods.flags.markAdd || 0))
         if (gear(player).legendary && !branch && before < 4 && state.marks === 4 && !state.maxMarked) {
           state.maxMarked = true
+          if (state.cooldowns.get(`${player.heroCombat.id}:1`) > round+1) report.gear?.(player,'回锋提前')
           shorten(state, `${player.heroCombat.id}:1`)
         }
         state.marked = true
@@ -924,7 +945,7 @@ export function createHeroCombat(players, opponents, report = {}) {
         break
       }
       case '回锋':
-        if (gear(player).four && state.marks >= 2) state.weakPoint = true
+        if (gear(player).four && state.marks >= 2) { state.weakPoint = true; report.gear?.(player,'留下弱点') }
         if (comboReady('froststar') && starOnTarget) useCombo('froststar')
         else state.marks = (mods.flags.markRefund || (state.marks === 4 && passive(player, '余刃'))) ? 1 : 0
         state.lastSword = round
@@ -938,6 +959,7 @@ export function createHeroCombat(players, opponents, report = {}) {
         if (gear(player).four && state.weakPoint) {
           state.weakPoint = false
           generated = Boolean(derived(results, player, enemy, snapshot(player, .35, enemy), '霜痕归锋·弱点'))
+          if (generated) report.gear?.(player,'兑现弱点')
         }
         if (state.marks) brokenDefense.set(enemy, { source: player, until: round + 2 })
         if (result.shieldAbsorbed > 0 && passive(player, '断铠')) state.marks = Math.min(4, state.marks + 1)
@@ -946,11 +968,13 @@ export function createHeroCombat(players, opponents, report = {}) {
         break
       case '朱签':
       case '封炉': {
-        const burn = addBurn(player, (name === '朱签' ? .29 : .21) * mods.burnRatioMult, Math.max(1, (name === '朱签' ? 3 : 4) + (branch === 'left' ? 2 : 0) + (!state.burned && passive(player, '描红') ? (player.heroCombat.branch ? 2 : 1) : 0) + mods.burnTicksDelta), true, enemy)
+        const ratio = action.skill.effect.burnRatio ?? (name === '朱签' ? .29 : .21)
+        const ticks = action.skill.effect.ticks ?? (name === '朱签' ? 3 : 4)
+        const burn = addBurn(player, ratio * mods.burnRatioMult, Math.max(1, ticks + (branch === 'left' ? 2 : 0) + (!state.burned && passive(player, '描红') ? (player.heroCombat.branch ? 2 : bonus(player,'描红',1)) : 0) + mods.burnTicksDelta), true, enemy)
         let firstTickNow = false
         if (name === '朱签' && !branch && gear(player).legendary) {
           generated = Boolean(derived(results, player, enemy, burn.value, '双芯铜匣·灼烧'))
-          if (generated) { burn.ticks--; firstTickNow = true }
+          if (generated) { burn.ticks--; firstTickNow = true; report.gear?.(player,'铜匣首跳') }
         }
         // 武火纹：首跳提前（与双芯铜匣同类取高，不重复结算）
         if (mods.flags.burnFirstNow && !firstTickNow) {
@@ -958,23 +982,24 @@ export function createHeroCombat(players, opponents, report = {}) {
           if (immediate) burn.ticks--
           generated = generated || immediate
         }
-        if (!state.burned && gear(player).two) burn.delayLast = true
+        if (!state.burned && gear(player).two) { burn.delayLast = true; report.gear?.(player,'延后末跳') }
         if (branch === 'right') addBurn(player, .22 * mods.burnRatioMult, Math.max(1, 3 + mods.burnTicksDelta), true, enemy)
-        if (name === '封炉') enemy.addBuff({ type: 'heal_down', value: .25, duration: burns.filter(b => b.target === enemy && b.source === player).length > 1 && passive(player, '刻铜') ? 4 : 3 })
+        if (name === '封炉') enemy.addBuff({ type: 'heal_down', value: action.skill.effect.suppression ?? .25, duration: burns.filter(b => b.target === enemy && b.source === player).length > 1 && passive(player, '刻铜') ? 4 : 3 })
         state.burned = true
         break
       }
       case '百灯焚': {
-        const cap = (comboReady('torchnight') && formation && formation.until >= round) ? 3 : 2
-        if (cap === 3) useCombo('torchnight')
+        const linked = comboReady('torchnight') && formation && formation.until >= round
+        const cap = (action.skill.effect.layers ?? 2) + (linked ? 1 : 0)
+        if (linked) useCombo('torchnight')
         const fuel = burns.filter(b => b.target === enemy && b.source === player && b.ignitable).slice(0, cap)
-        const value = (.90 + mods.igniteBonus) * fuel.reduce((sum, b) => sum + b.ticks * b.value, 0)
+        const value = ((action.skill.effect.ignite ?? .90) + mods.igniteBonus) * fuel.reduce((sum, b) => sum + b.ticks * b.value, 0)
         for (const burn of fuel) burns.splice(burns.indexOf(burn), 1)
         generated = Boolean(derived(results, player, enemy, value, '引燃'))
         comboCtx.lastIgniteRound = round
         if (fuel.length === 2 && passive(player, '惜薪')) shorten(state, id)
-        if (fuel.length === 2 && gear(player).four) addBurn(player, .18, 2, false, enemy)
-        else if (fuel.length && passive(player, '灯芯')) addBurn(player, .16, 2, false, enemy)
+        if (fuel.length === 2 && gear(player).four) { addBurn(player, .18, 2, false, enemy); report.gear?.(player,'留下余烬') }
+        else if (fuel.length && passive(player, '灯芯')) addBurn(player, bonus(player,'灯芯',.16), 2, false, enemy)
         break
       }
       case '引烛':
@@ -982,11 +1007,14 @@ export function createHeroCombat(players, opponents, report = {}) {
         action.fuel.extended = true
         break
       case '回岩':
-        if (gear(player).four && state.resolve >= 2 && state.covered?.currentHealth > 0) shield(player, state.covered, .08, null, id)
+        if (gear(player).four && state.resolve >= 2 && state.covered?.currentHealth > 0) {
+          report.gear?.(player,'回岩补盾')
+          shield(player, state.covered, .08, null, id)
+        }
         if (comboReady('rocksword')) comboCtx.rockSpend = { round, layers: state.resolve }
         state.resolve = 0
         state.broken = false
-        if (passive(player, '盾沿')) shield(player, player, .06, null, id)
+        if (passive(player, '盾沿')) shield(player, player, bonus(player,'盾沿',.06), null, id)
         break
       case '叩关':
         shield(player, player, action.skill.effect.shieldHealth, name, id)

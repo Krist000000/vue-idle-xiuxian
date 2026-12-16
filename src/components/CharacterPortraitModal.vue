@@ -99,7 +99,6 @@ import { HERO_REALMS } from '../plugins/heroProgression'
 import { usePlayerStore } from '../stores/player'
 import { useIdleSystem } from '../composables/useIdleSystem'
 import { getHeroMotionProfile } from '../plugins/heroMotion'
-import { atLeast } from '../effects/quality.js'
 import HeroMotionLayer from './HeroMotionLayer.vue'
 
 const props = defineProps({
@@ -159,7 +158,7 @@ const displaySrc = computed(() => {
 })
 // 动态视频仅原立绘（currentSkin===0）时播放
 const videoVisible = computed(() => currentSkin.value === 0 && shouldShowVideo.value)
-const motionProfile = computed(() => playerStore.dynamicPortrait && atLeast(playerStore.fxQuality, 'medium') &&
+const motionProfile = computed(() => playerStore.dynamicPortrait &&
   !videoVisible.value ? getHeroMotionProfile(displaySrc.value) : null)
 
 // 静态图加载完成回调
@@ -410,6 +409,8 @@ onBeforeUnmount(() => {
   border: 2px solid rgba(255,255,255,0.3);
 }
 .char-modal-content {
+  max-height: calc(100vh - 44px);
+  max-height: calc(100dvh - 44px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -421,6 +422,7 @@ onBeforeUnmount(() => {
 }
 .char-portrait-large {
   position: relative;
+  min-height: 0;
   width: 100%;
   aspect-ratio: 3/4;
   display: flex;
@@ -562,6 +564,8 @@ onBeforeUnmount(() => {
   z-index: 5;
 }
 .char-modal-footer {
+  flex-shrink: 0;
+  box-sizing: border-box;
   padding: 16px 20px 24px;
   text-align: center;
   width: 100%;
@@ -627,5 +631,12 @@ onBeforeUnmount(() => {
     from { transform: translateY(40px) scale(0.92); opacity: 0; }
     to { transform: translateY(0) scale(1); opacity: 1; }
   }
+}
+@media (orientation: landscape) and (max-height: 650px) {
+  .char-modal-overlay { align-items: center; }
+  .char-modal { width: 92%; max-width: 680px; margin: 0; }
+  .char-modal-content { flex-direction: row; height: calc(100vh - 48px); height: calc(100dvh - 48px); }
+  .char-portrait-large { height: 100%; min-width: 0; }
+  .char-modal-footer { width: 40%; max-height: 100%; overflow-y: auto; padding: 10px; }
 }
 </style>

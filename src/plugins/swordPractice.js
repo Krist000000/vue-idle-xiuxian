@@ -1,5 +1,6 @@
 import { CombatEntity, CombatManager, CombatState } from './combat.js'
-import { battleImpact, recordBattleEvent } from './battlePresentation.js'
+import { battleImpact, recordBattleEvent, makeBattleBeats } from './battlePresentation.js'
+import { planCasts } from './skillCasts.js'
 import { snapshotBattleResources } from './battleResources.js'
 import { getHeroArt } from './heroArt.js'
 import { createHeroCombat } from './heroCombat.js'
@@ -48,6 +49,7 @@ export function createSwordPractice() {
       `${hit.attacker}施展「${hit.skillName}」，造成 ${Math.round(hit.hpLost)} 点伤害。`)
     encounter.presentation = {
       round: turn.round, startHp, hp: snapshotHp(), events,
+      casts: planCasts(makeBattleBeats(events),players),
       startResources, resources: snapshotBattleResources(actors),
       finished: !encounter.inProgress, createdAt: performance.now()
     }

@@ -15,7 +15,7 @@
 //   await __injectPerfectSave({ slot: null }) // 只写主档，不占槽位
 
 import { usePlayerStore } from '../stores/player'
-import { createHeroRoster, syncHeroStats, syncHeroSkills, getHeroLevelExperience, HERO_REALMS } from '../plugins/heroProgression'
+import { createHeroRoster, starterTeam, syncHeroStats, syncHeroSkills, getHeroLevelExperience, HERO_REALMS } from '../plugins/heroProgression'
 import { SKILL_SLOT_COUNT } from '../plugins/skillSlots'
 import { heroGear } from '../plugins/heroGear'
 import { getRealmName, getRealmLength } from '../plugins/realm'
@@ -212,7 +212,7 @@ export async function injectPerfectSave({ slot = 4, name = '完美测试档' } =
   store.sectMembers = createHeroRoster()
   store.sectMembers.forEach((m, i) => maxHero(m, i))
   store.heroRosterVersion = 1
-  store.teamMembers = [store.sectMembers[0].id, store.sectMembers[2].id, store.sectMembers[3].id]
+  store.teamMembers = starterTeam(store.sectMembers)
   store.characterStatsVersion = Math.max(1, store.characterStatsVersion || 0)
 
   // ===== 账号自身装备（无队伍时的主角战力口径）=====

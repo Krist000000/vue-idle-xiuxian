@@ -95,6 +95,7 @@ export const ENCOUNTERS = [
     { label: '吸收', risk: true, out: { exp: 3000, mods: { enemyAtkMult: 1.15 }, duration: 3 } },
     { label: '布阵抵御', req: R('tactician', 2), out: { exp: 1500 } }] }
 ]
+for (const e of ENCOUNTERS) tuneNumbers('events',e.id,e.options,{p:{max:1}},'options.')
 export const ENCOUNTER_MAP = Object.fromEntries(ENCOUNTERS.map(e => [e.id, e]))
 
 // 职业检定：队伍中对应 branch 主角境界≥realm（req 可含第二职业）
@@ -160,3 +161,4 @@ export function normalizeEncounterState(raw = {}) {
     sinceLast: Math.max(0, Math.floor(Number(raw.sinceLast) || 0))
   }
 }
+import { tuneNumbers } from './balance.js'

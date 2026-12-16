@@ -54,8 +54,14 @@ function draw(time) {
   lastTime = time
   const atlas = props.action ? actionAtlas : idleAtlas
   const profile = props.idleProfile
-  const index = props.action ? swordFrameAt(swordProgress(props.action, time))
-    : Math.floor((idleElapsed + props.phaseOffset * 1000) / profile.frameMs) % profile.frames
+  let index
+  if (props.action) index = swordFrameAt(swordProgress(props.action, time))
+  else {
+    const period = profile.mirrorLoop ? 2 * (profile.frames - 1) : profile.frames
+    const tick = Math.floor((idleElapsed + props.phaseOffset * 1000) / profile.frameMs)
+    const phase = ((tick % period) + period) % period
+    index = phase < profile.frames ? phase : period - phase
+  }
   if (atlas !== lastImage || index !== lastIndex) {
     drawHeroSprite(context, atlas, index, props.action ? 6 : profile.columns, props.action ? 3 : profile.rows, props.bottom)
     lastImage = atlas
@@ -90,7 +96,7 @@ function retryLater() {
 
 function measure() {
   const node = canvas.value
-  const dpr = Math.min(window.devicePixelRatio || 1, 1.5)
+  const dpr = Math.min(window.devicePixelRatio || 1, 1)
   const { clientWidth: width, clientHeight: height } = node
   const pixelWidth = Math.max(1, Math.round(width * dpr))
   const pixelHeight = Math.max(1, Math.round(height * dpr))
@@ -114,6 +120,7 @@ function loadAtlas(src, onDone) {
 
 watch(() => props.idleProfile?.src, (src, _, cleanup) => {
   idleAtlas = undefined
+  if (!props.action) setReady(false)
   cleanup(loadAtlas(src, image => {
     idleAtlas = image
     lastImage = null

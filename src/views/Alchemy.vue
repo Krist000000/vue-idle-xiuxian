@@ -83,7 +83,7 @@
                   @click="selectRecipe(recipe)"
                 >
                   <div class="recipe-header">
-                    <h4 class="recipe-name">{{ recipe.name }}</h4>
+                    <h4 class="recipe-name"><WorkshopIcon :slot-key="`pill/${recipe.id}`" />{{ recipe.name }}</h4>
                     <div class="recipe-tags">
                       <n-tag type="info" size="small">{{ pillGrades[recipe.grade].name }}</n-tag>
                       <n-tag type="warning" size="small">{{ pillTypes[recipe.type].name }}</n-tag>
@@ -106,7 +106,7 @@
                       <div class="materials-list">
                         <div class="material-item" v-for="material in recipe.materials" :key="material.id || material.herb">
                           <div class="material-info">
-                            <span class="material-name">{{ getMaterialName(material) }}</span>
+                            <span class="material-name"><WorkshopIcon :slot-key="`material/${material.id || material.herb}`" />{{ getMaterialName(material) }}</span>
                             <span class="material-source">{{ getMaterialSource(material) }}</span>
                             <span class="material-need">需要: {{ material.count }}</span>
                           </div>
@@ -508,10 +508,11 @@
                     :key="equip.id"
                     class="equipment-card glass-card"
                     :class="{ selected: selectedDisassembleIds.includes(equip.id) }"
-                    @click="toggleDisassembleSelect(equip.id)"
+                    @click="canBatch(equip) && toggleDisassembleSelect(equip.id)"
                   >
                     <div class="equip-checkbox">
-                      <span v-if="selectedDisassembleIds.includes(equip.id)">✓</span>
+                      <span v-if="!canBatch(equip)" title="锁定、首获或流派引用">🔒</span>
+                      <span v-else-if="selectedDisassembleIds.includes(equip.id)">✓</span>
                     </div>
                     <div class="equip-header">
                       <span class="equip-name">{{ equip.name }}<span v-if="equip.enhanceLevel && equip.enhanceLevel > 0" class="equip-enhance">+{{ equip.enhanceLevel }}</span></span>
@@ -1307,6 +1308,7 @@
 </template>
 
 <script setup>
+  import WorkshopIcon from '../components/WorkshopIcon.vue'
   import DaoIcon from '../components/DaoIcon.vue'
 // 显式组件名，供 App.vue 的 keep-alive include 精确匹配
 defineOptions({ name: 'Alchemy' })
@@ -2101,6 +2103,9 @@ defineOptions({ name: 'Alchemy' })
     return playerStore.items.filter(i => isForgeEquipItem(i) && !equippedItemIds.value.has(i.id))
   })
 
+  import { presetGearIds } from '../plugins/gearCollection'
+  const presetIds = computed(()=>presetGearIds(playerStore.sectMembers))
+  const canBatch = item=>!item.locked && !item.firstGear && !presetIds.value.has(item.id)
   const inventoryEquipments = computed(() => allEquipments.value)
 
   // 化器成灵：可选装备（背包中未装备、强化 +8 及以上的仙品/神品装备）
@@ -2340,7 +2345,7 @@ defineOptions({ name: 'Alchemy' })
   }
 
   const selectAllCurrentPage = () => {
-    const pageIds = forgePagedInventory.value.map(e => e.id)
+    const pageIds = forgePagedInventory.value.filter(canBatch).map(e => e.id)
     const allSelected = pageIds.every(id => selectedDisassembleIds.value.includes(id))
     if (allSelected) {
       selectedDisassembleIds.value = selectedDisassembleIds.value.filter(id => !pageIds.includes(id))
@@ -2354,6 +2359,7 @@ defineOptions({ name: 'Alchemy' })
   const selectEpicAndBelow = () => {
     const RARITY_ORDER = ['common', 'uncommon', 'rare', 'epic']
     const targetIds = inventoryEquipments.value
+      .filter(canBatch)
       .filter(e => RARITY_ORDER.includes((e.rarity || e.quality || 'common')))
       .map(e => e.id)
     const set = new Set([...selectedDisassembleIds.value, ...targetIds])

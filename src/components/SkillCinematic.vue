@@ -1239,8 +1239,8 @@ onUnmounted(() => {
   .skill-cinematic, .skill-cinematic :deep(*) { animation: none !important; transition: none !important; }
   .skill-banner, .banner-portrait, .banner-body { opacity: 1; transform: none; }
 }
-:global(html.fx-low) .skill-cinematic > :not(.skill-banner) { display: none; }
-:global(html.fx-low) .skill-banner { opacity: 1; animation: none; }
+html.fx-low .skill-cinematic > :not(.skill-banner) { display: none; }
+html.fx-low .skill-banner { opacity: 1; animation: none; }
 .in-battle .skill-banner {
   inset: 47px auto auto 12px;
   width: clamp(145px, 32%, 278px);
