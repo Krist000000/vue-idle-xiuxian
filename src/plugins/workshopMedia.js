@@ -19,9 +19,16 @@ export function portraitUrl(hero, skin, kind) {
   // A shared image may have different idle clips in different costumes.
   return bindings[slot] ? `${mediaUrl(slot)}?heroArt=${hero}/${skin}-${kind}` : `${import.meta.env.BASE_URL}heroes/s1/${hero}/${skin}-${kind}.webp`
 }
+export const setIconSlot = (setId, slot) => `gear-set/${setId}/${slot}`
+export function equipmentArtSources(item, slot = item?.slot || item?.type) {
+  if (!item) return []
+  return [...new Set([
+    item.legendaryEffect && mediaUrl(`legend/${item.legendaryEffect}`),
+    item.setId && mediaUrl(setIconSlot(item.setId, slot)),
+    slot && mediaUrl(`gear/${slot}`)
+  ].filter(Boolean))]
+}
 export function equipmentIcon(item, fallback = '') {
-  if (!item) return fallback
-  const slot = item.slot || item.type
-  return mediaUrl(`legend/${item.legendaryEffect}`, mediaUrl(`gear/${slot}`, fallback))
+  return equipmentArtSources(item)[0] || fallback
 }
 export const preludeUrl = hero => mediaUrl(`prelude/${hero}`, `${import.meta.env.BASE_URL}fx/preludes/${hero}.mp4?v=2`)

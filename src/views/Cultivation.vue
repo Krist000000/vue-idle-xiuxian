@@ -182,37 +182,8 @@
             <button class="btn btn-primary" @click="autoEquip(selectedMember)">{{selectedMember.heroProgression?'保套换装':'一键装备'}}</button>
         <button class="btn btn-warning" @click="autoUnequip">一键卸下</button>
       </div>
-      <div class="equip-grid">
-        <div
-          v-for="slot in slots"
-          :key="slot"
-          class="equip-slot"
-          :class="{ 
-            empty: !selectedMember.equippedArtifacts?.[slot],
-            [`equip-border-${selectedMember.equippedArtifacts?.[slot]?.quality || 'common'}`]: selectedMember.equippedArtifacts?.[slot],
-            [`equip-bg-${selectedMember.equippedArtifacts?.[slot]?.quality || 'common'}`]: selectedMember.equippedArtifacts?.[slot]
-          }"
-          :style="{ backgroundImage: `url(${equipmentIcon(selectedMember.equippedArtifacts?.[slot] || {slot}, slotBgImages[slot])})` }"
-          @click="openEquipSelect(slot, selectedMember)"
-        >
-          <div class="equip-slot-label">{{ slotNames[slot] }}</div>
-          <div
-            v-if="selectedMember.equippedArtifacts?.[slot]"
-            class="equip-slot-name"
-            :style="{ color: getItemColor(selectedMember.equippedArtifacts[slot]) }"
-            :class="'text-glow-' + (selectedMember.equippedArtifacts[slot].quality || 'common')"
-          >
-            {{ selectedMember.equippedArtifacts[slot].name }}
-          </div>
-          <div
-            v-if="selectedMember.equippedArtifacts?.[slot]"
-            class="equip-slot-score"
-          >
-            评分 {{ formatScore(selectedMember.equippedArtifacts[slot]) }}
-          </div>
-          <div v-else class="equip-slot-empty">空</div>
-        </div>
-      </div>
+      <GearSilhouette :member="selectedMember" @select="openEquipSelect($event, selectedMember)"
+        @detail="openEquipDetail($event, selectedMember)" />
     </div>
 
     <!-- 5. 灵宠区域（仅出战成员渲染） -->
@@ -511,36 +482,8 @@
         <div class="attr-block">
           <h4 class="sub-title">装备 · 点击部位换装</h4>
             <button class="btn btn-small btn-primary" @click="autoEquip(detailMember)">{{detailMember.heroProgression?'保套换装':'一键装备最强装备'}}</button>
-          <div class="detail-equip-grid">
-            <div
-              v-for="slot in slots"
-              :key="'detail_'+slot"
-              class="detail-equip-slot"
-              :class="{
-                empty: !detailMember.equippedArtifacts?.[slot],
-                [`equip-border-${detailMember.equippedArtifacts?.[slot]?.quality || 'common'}`]: detailMember.equippedArtifacts?.[slot]
-              }"
-              @click="openEquipSelect(slot, detailMember)"
-            >
-              <div class="detail-equip-label">{{ slotNames[slot] }}</div>
-              <div v-if="detailMember.equippedArtifacts?.[slot]" class="detail-equip-content">
-                <div
-                  class="detail-equip-name"
-                  :style="{ color: getItemColor(detailMember.equippedArtifacts[slot]) }"
-                >
-                  {{ detailMember.equippedArtifacts[slot].name }}
-                  <span v-if="detailMember.equippedArtifacts[slot].enhanceLevel > 0" class="enhance-lv">+{{ detailMember.equippedArtifacts[slot].enhanceLevel }}</span>
-                </div>
-                <button
-                  class="btn btn-small btn-primary detail-enhance-btn"
-                  @click.stop="openEquipDetail(slot)"
-                >
-                  详情
-                </button>
-              </div>
-              <div v-else class="detail-equip-empty">空</div>
-            </div>
-          </div>
+          <GearSilhouette :member="detailMember" @select="openEquipSelect($event, detailMember)"
+            @detail="openEquipDetail($event, detailMember)" />
         </div>
 
         <!-- 三段式小传 -->
@@ -582,7 +525,7 @@
       v-if="showEquipDetail"
       :equipment="equipDetailItem"
       mode="sect"
-      :member-id="detailMember?.id"
+      :member-id="equipDetailOwner?.id"
       :slot="equipDetailSlot"
       @close="closeEquipDetail"
       @enhanced="onEquipDetailEnhanced"
@@ -602,7 +545,9 @@
       <div class="modal-content glass-card">
         <h3 class="section-title">{{ equipTarget.name }} · {{ slotNames[selectSlot] }}</h3>
         <div v-if="currentGear" class="equip-select-item">
-          <span>已穿戴 · {{ currentGear.name }}<br>评分 {{ formatScore(currentGear) }}</span>
+          <span>已穿戴 · {{ currentGear.name }}<br>评分 {{ formatScore(currentGear) }}
+            <button class="btn btn-small" @click="inspectCurrentGear">详情</button>
+          </span>
           <button v-if="equipTarget.heroProgression" class="btn btn-small" @click="currentGear.locked=!currentGear.locked;playerStore.queueSave()">{{currentGear.locked?'解锁':'锁定'}}</button>
           <button class="btn btn-small btn-warning" @click="unequipSlot">卸下</button>
         </div>
@@ -722,8 +667,8 @@ import PetDetailModal from '../components/PetDetailModal.vue'
 import EquipmentDetailModal from '../components/EquipmentDetailModal.vue'
 import GearPreview from '../components/GearPreview.vue'
 import { formatNumber } from '../utils/formatNumber.js'
-import { getIconUrl } from '../plugins/icons'
-import { equipmentIcon } from '../plugins/workshopMedia.js'
+import GearSilhouette from '../components/GearSilhouette.vue'
+import { gearSlotNames as slotNames } from '../plugins/gearCollection.js'
 import { getPetThumbnail } from '../plugins/pets'
 
 const playerStore = usePlayerStore()
@@ -895,24 +840,6 @@ const resonanceDesc = computed(() => {
   if (team.length === 0) return []
   return getResonanceDesc(team)
 })
-
-// 槽位中文映射
-const slotNames = { head:'头部', body:'衣服', legs:'裤子', feet:'鞋子', shoulder:'肩甲', hands:'手套', wrist:'护腕', necklace:'项链', ring1:'戒指1', ring2:'戒指2', belt:'腰带', artifact:'法宝' }
-const slots = Object.keys(slotNames)
-const slotBgImages = {
-  head: getIconUrl('reward_eq_head.png'),
-  body: getIconUrl('reward_eq_body.png'),
-  legs: getIconUrl('reward_eq_legs.png'),
-  feet: getIconUrl('reward_eq_feet.png'),
-  shoulder: getIconUrl('reward_eq_shoulder.png'),
-  hands: getIconUrl('reward_eq_wrist.png'),
-  wrist: getIconUrl('reward_eq_wrist.png'),
-  necklace: getIconUrl('reward_eq_necklace.png'),
-  ring1: getIconUrl('reward_eq_ring.png'),
-  ring2: getIconUrl('reward_eq_ring.png'),
-  belt: getIconUrl('reward_eq_belt.png'),
-  artifact: getIconUrl('reward_eq_artifact.png')
-}
 
 const rarityColorMap = {
   mortal: '#32CD32',
@@ -1215,14 +1142,17 @@ const showEquipDetail = ref(false)
 const equipDetailItem = ref(null)
 const equipDetailSlot = ref(null)
 
-const openEquipDetail = (slot) => {
-  if (!detailMember.value?.equippedArtifacts?.[slot]) return
-  equipDetailItem.value = detailMember.value.equippedArtifacts[slot]
+const equipDetailOwner = ref(null)
+const openEquipDetail = (slot, member) => {
+  if (!member?.equippedArtifacts?.[slot]) return
+  equipDetailOwner.value = member
+  equipDetailItem.value = member.equippedArtifacts[slot]
   equipDetailSlot.value = slot
   showEquipDetail.value = true
 }
 const closeEquipDetail = () => {
   showEquipDetail.value = false
+  equipDetailOwner.value = null
   equipDetailItem.value = null
   equipDetailSlot.value = null
 }
@@ -1589,6 +1519,10 @@ const autoUnequip = () => {
 }
 const openEquipSelect = (slot, member) => { equipTarget.value = member; selectSlot.value = slot; showEquipSelect.value = true }
 const closeEquipSelect = () => { showEquipSelect.value = false; selectSlot.value = ''; equipTarget.value = null }
+function inspectCurrentGear() {
+  openEquipDetail(selectSlot.value, equipTarget.value)
+  closeEquipSelect()
+}
 const equipItem = (item) => {
   if (!equipTarget.value || !selectSlot.value) return
   const result = playerStore.equipCharacterArtifact(equipTarget.value.id, item, selectSlot.value)

@@ -73,10 +73,13 @@ describe('工坊草稿游戏预览',()=>{
     history.replaceState(null,'','/?studioPreview=1')
     sessionStorage.setItem('studio:preview',JSON.stringify({$media:{
       [`hero/${hero}/1/card`]:binding,[`hero/${hero}/1/avatar`]:custom,[`hero/${hero}/2/card`]:binding,
-      'gear/artifact':binding,'legend/frost_clasp':custom
+      'gear/artifact':binding,'legend/frost_clasp':custom,
+      'gear/head':binding,'gear-set/hero_frost/head':custom
     }}))
     vi.resetModules()
-    const {portraitUrl,equipmentIcon}=await import('../../plugins/workshopMedia.js')
+    const {portraitUrl,equipmentIcon,equipmentArtSources}=await import('../../plugins/workshopMedia.js')
+    expect(slotMap.get('gear-set/hero_frost/head')).toMatchObject({role:'icon',width:256,height:256})
+    expect(equipmentArtSources({slot:'head',setId:'hero_frost'})).toEqual([expect.stringContaining(custom.file),expect.stringContaining(file)])
     expect(portraitUrl(hero,1,'avatar')).toContain(custom.file)
     expect(portraitUrl(hero,1,'card')).toContain(file)
     expect(portraitUrl(hero,2,'avatar')).toContain(file)

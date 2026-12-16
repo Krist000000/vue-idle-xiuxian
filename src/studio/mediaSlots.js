@@ -4,7 +4,8 @@ import { castArt, defaultCastIds, frameCount } from '../plugins/skillCasts.js'
 import { equipmentTypeNames } from '../plugins/gacha.js'
 import { pillRecipes } from '../plugins/pills.js'
 import { allMaterials } from '../plugins/materials.js'
-import { heroSlot } from '../plugins/workshopMedia.js'
+import { heroSlot, setIconSlot } from '../plugins/workshopMedia.js'
+import { setBonuses } from '../plugins/buildSystem.js'
 
 export const slots = []
 const add = (key, group, label, role, width, height, frames = 1, extra = {}) => {
@@ -29,6 +30,9 @@ for (const { id, name } of HEROES) {
   }
 }
 for (const [slot,name] of Object.entries(equipmentTypeNames)) add(`gear/${slot}`,'装备图标',`${name} · ${slot}`,'icon',256,256)
+for (const set of setBonuses) {
+  for (const slot of set.pieces) add(setIconSlot(set.id,slot),'装备图标',`${set.name} · ${equipmentTypeNames[slot]} · ${slot}`,'icon',256,256)
+}
 for (const {legendary} of heroGear) add(`legend/${legendary.id}`,'装备图标',`传奇 · ${legendary.name}`,'icon',256,256)
 for (const {id,name} of pillRecipes) add(`pill/${id}`,'丹药图标',name,'icon',256,256)
 for (const {id,name,kind} of allMaterials) add(`material/${id}`,kind === 'herb' ? '灵草图标' : '材料图标',name,'icon',256,256)
