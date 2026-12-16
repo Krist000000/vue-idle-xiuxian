@@ -8,6 +8,12 @@ export function isHero(member) {
   return heroIds.has(member?.templateId || member?.id)
 }
 
+// 套装贴图按角色性别选版：女式为默认图位，男式走 @m 图位。
+export function getMemberGender(member) {
+  const hero = HEROES.find(item => item.id === (member?.templateId || member?.id))
+  return (hero?.gender || member?.gender) === 'male' ? 'm' : 'f'
+}
+
 export function getHeroSkinCount(member) {
   return isHero(member) ? lastDeliveredSkin : 0
 }

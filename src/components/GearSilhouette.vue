@@ -54,7 +54,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { gearSlotNames } from '../plugins/gearCollection.js'
 import { getCharacterAvatar } from '../plugins/characters.js'
-import { getHeroDisplaySkin, isHero } from '../plugins/heroArt.js'
+import { getHeroDisplaySkin, isHero, getMemberGender } from '../plugins/heroArt.js'
 import { portraitAnchors } from '../plugins/gearPose.js'
 import { equipmentArtSources } from '../plugins/workshopMedia.js'
 import { getIconUrl } from '../plugins/icons.js'
@@ -66,6 +66,7 @@ const colors = {common:'#d6dce2',uncommon:'#85dca6',rare:'#72bfff',epic:'#d69dff
 const icons = {ring1:'ring',ring2:'ring',hands:'wrist'}
 const failed = reactive(new Set())
 const skin = computed(()=>getHeroDisplaySkin(props.member))
+const gender = computed(()=>getMemberGender(props.member))
 const portrait = computed(()=>{
   const member=props.member
   const sources=[getCharacterAvatar(member)]
@@ -83,7 +84,7 @@ const nodes = computed(()=>anchors.value.map(([slot,x,y],index)=>{
   const startY = (row-.5)*90
   const item = props.member.equippedArtifacts?.[slot]
   const label = gearSlotNames[slot]
-  const sources = [...equipmentArtSources(item, slot), getIconUrl(`reward_eq_${icons[slot]||slot}.png`)]
+  const sources = [...equipmentArtSources(item, slot, gender.value), getIconUrl(`reward_eq_${icons[slot]||slot}.png`)]
     .filter(src=>src && !failed.has(src))
   return {slot,x,y,row,column:right?3:1,item,label,sources,
     line:`M${right?335:65} ${startY} H${right?316:84} L${x} ${y}`,

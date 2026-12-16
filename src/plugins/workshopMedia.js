@@ -19,16 +19,21 @@ export function portraitUrl(hero, skin, kind) {
   // A shared image may have different idle clips in different costumes.
   return bindings[slot] ? `${mediaUrl(slot)}?heroArt=${hero}/${skin}-${kind}` : `${import.meta.env.BASE_URL}heroes/s1/${hero}/${skin}-${kind}.webp`
 }
-export const setIconSlot = (setId, slot) => `gear-set/${setId}/${slot}`
-export function equipmentArtSources(item, slot = item?.slot || item?.type) {
+// 装备图标分男女两版：无后缀为女式，@m 为男式；未出男式图的槽位回退到女式。
+export const setIconSlot = (setId, slot, gender = 'f') => `gear-set/${setId}/${slot}${gender === 'm' ? '@m' : ''}`
+export const gearSlot = (slot, gender = 'f') => `gear/${slot}${gender === 'm' ? '@m' : ''}`
+export const legendSlot = (id, gender = 'f') => `legend/${id}${gender === 'm' ? '@m' : ''}`
+export function equipmentArtSources(item, slot = item?.slot || item?.type, gender = 'f') {
   if (!item) return []
+  const male = gender === 'm'
+  const pick = (m, f) => (male && mediaUrl(m)) || mediaUrl(f)
   return [...new Set([
-    item.legendaryEffect && mediaUrl(`legend/${item.legendaryEffect}`),
-    item.setId && mediaUrl(setIconSlot(item.setId, slot)),
-    slot && mediaUrl(`gear/${slot}`)
+    item.legendaryEffect && pick(legendSlot(item.legendaryEffect, 'm'), legendSlot(item.legendaryEffect)),
+    item.setId && pick(setIconSlot(item.setId, slot, 'm'), setIconSlot(item.setId, slot)),
+    slot && pick(gearSlot(slot, 'm'), gearSlot(slot))
   ].filter(Boolean))]
 }
-export function equipmentIcon(item, fallback = '') {
-  return equipmentArtSources(item)[0] || fallback
+export function equipmentIcon(item, fallback = '', gender = 'f') {
+  return equipmentArtSources(item, undefined, gender)[0] || fallback
 }
 export const preludeUrl = hero => mediaUrl(`prelude/${hero}`, `${import.meta.env.BASE_URL}fx/preludes/${hero}.mp4?v=2`)

@@ -69,22 +69,34 @@ describe('工坊草稿游戏预览',()=>{
     expect(getHeroMotionProfile(portraitUrl(hero,3,'portrait')).src).toContain('3-portrait-video-v1.webp')
   })
   it('独立头像和专属装备优先，缺省时回退到卡面和部位图',async()=>{
-    const hero='shen-zhaoxue', custom={file:'e'.repeat(64)+'.webp'}
+    const hero='shen-zhaoxue', custom={file:'e'.repeat(64)+'.webp'}, male={file:'d'.repeat(64)+'.webp'}
     history.replaceState(null,'','/?studioPreview=1')
     sessionStorage.setItem('studio:preview',JSON.stringify({$media:{
       [`hero/${hero}/1/card`]:binding,[`hero/${hero}/1/avatar`]:custom,[`hero/${hero}/2/card`]:binding,
-      'gear/artifact':binding,'legend/frost_clasp':custom,
-      'gear/head':binding,'gear-set/hero_frost/head':custom
+      'gear/artifact':binding,'legend/frost_clasp':custom,'legend/frost_clasp@m':male,
+      'gear/head':binding,'gear/head@m':male,'gear-set/hero_frost/head':custom,'gear-set/hero_frost/head@m':male,
+      'gear-set/flame_blade/artifact':binding,'gear-set/flame_blade/artifact@m':custom
     }}))
     vi.resetModules()
     const {portraitUrl,equipmentIcon,equipmentArtSources}=await import('../../plugins/workshopMedia.js')
     expect(slotMap.get('gear-set/hero_frost/head')).toMatchObject({role:'icon',width:256,height:256})
     expect(equipmentArtSources({slot:'head',setId:'hero_frost'})).toEqual([expect.stringContaining(custom.file),expect.stringContaining(file)])
+    expect(slotMap.get('gear-set/flame_blade/artifact@m')).toMatchObject({role:'icon',width:256,height:256})
+    expect(slotMap.get('gear-set/hero_frost/head@m')).toMatchObject({role:'icon',width:256,height:256})
+    expect(slotMap.get('gear/head@m')).toMatchObject({role:'icon',width:256,height:256})
+    expect(slotMap.get('legend/frost_clasp@m')).toMatchObject({role:'icon',width:256,height:256})
+    expect(equipmentArtSources({slot:'head',setId:'hero_frost'},'head','m')).toEqual([expect.stringContaining(male.file)])
+    expect(equipmentArtSources({slot:'artifact',legendaryEffect:'frost_clasp'},'artifact','m')).toEqual([expect.stringContaining(male.file),expect.stringContaining(file)])
+    expect(equipmentArtSources({slot:'wrist'},'wrist','m')).toEqual([])
+    expect(equipmentArtSources({slot:'artifact',setId:'flame_blade'},'artifact','m')).toEqual([expect.stringContaining(custom.file),expect.stringContaining(file)])
+    expect(equipmentArtSources({slot:'artifact',setId:'flame_blade'},'artifact','f')).toEqual([expect.stringContaining(file)])
     expect(portraitUrl(hero,1,'avatar')).toContain(custom.file)
     expect(portraitUrl(hero,1,'card')).toContain(file)
     expect(portraitUrl(hero,2,'avatar')).toContain(file)
     expect(equipmentIcon({slot:'artifact',legendaryEffect:'frost_clasp'})).toContain(custom.file)
+    expect(equipmentIcon({slot:'artifact',legendaryEffect:'frost_clasp'},'', 'm')).toContain(male.file)
     expect(equipmentIcon({slot:'artifact'})).toContain(file)
     expect(equipmentIcon({slot:'belt'},'default')).toBe('default')
+    expect(equipmentIcon({slot:'belt'},'default','m')).toBe('default')
   })
 })

@@ -4,7 +4,7 @@ import { castArt, defaultCastIds, frameCount } from '../plugins/skillCasts.js'
 import { equipmentTypeNames } from '../plugins/gacha.js'
 import { pillRecipes } from '../plugins/pills.js'
 import { allMaterials } from '../plugins/materials.js'
-import { heroSlot, setIconSlot } from '../plugins/workshopMedia.js'
+import { heroSlot, setIconSlot, gearSlot, legendSlot } from '../plugins/workshopMedia.js'
 import { setBonuses } from '../plugins/buildSystem.js'
 
 export const slots = []
@@ -29,11 +29,20 @@ for (const { id, name } of HEROES) {
     add(`sound/${art}`, '技能音效', `${name} · ${profile.name} · 音效`, 'sound',0,0,1,meta)
   }
 }
-for (const [slot,name] of Object.entries(equipmentTypeNames)) add(`gear/${slot}`,'装备图标',`${name} · ${slot}`,'icon',256,256)
-for (const set of setBonuses) {
-  for (const slot of set.pieces) add(setIconSlot(set.id,slot),'装备图标',`${set.name} · ${equipmentTypeNames[slot]} · ${slot}`,'icon',256,256)
+for (const [slot,name] of Object.entries(equipmentTypeNames)) {
+  add(gearSlot(slot),'装备图标',`${name} · ${slot}`,'icon',256,256)
+  add(gearSlot(slot,'m'),'装备图标',`${name} · 男式 · ${slot}`,'icon',256,256)
 }
-for (const {legendary} of heroGear) add(`legend/${legendary.id}`,'装备图标',`传奇 · ${legendary.name}`,'icon',256,256)
+for (const set of setBonuses) {
+  for (const slot of set.pieces) {
+    add(setIconSlot(set.id,slot),'装备图标',`${set.name} · ${equipmentTypeNames[slot]} · ${slot}`,'icon',256,256)
+    add(setIconSlot(set.id,slot,'m'),'装备图标',`${set.name} · ${equipmentTypeNames[slot]} · 男式 · ${slot}`,'icon',256,256)
+  }
+}
+for (const {legendary} of heroGear) {
+  add(legendSlot(legendary.id),'装备图标',`传奇 · ${legendary.name}`,'icon',256,256)
+  add(legendSlot(legendary.id,'m'),'装备图标',`传奇 · ${legendary.name} · 男式`,'icon',256,256)
+}
 for (const {id,name} of pillRecipes) add(`pill/${id}`,'丹药图标',name,'icon',256,256)
 for (const {id,name,kind} of allMaterials) add(`material/${id}`,kind === 'herb' ? '灵草图标' : '材料图标',name,'icon',256,256)
 export const slotMap = new Map(slots.map(s => [s.key,s]))

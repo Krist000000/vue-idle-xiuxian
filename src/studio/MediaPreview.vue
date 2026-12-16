@@ -19,7 +19,7 @@ const url=computed(()=>{
     return card?mediaFile(card.file):`/heroes/s1/${s.hero}/${s.skin}-card.webp`
   }
   if(s.hero)return `/heroes/s1/${s.hero}/${s.skin}-${s.role.replace('-idle','')}.webp`
-  return s.key.startsWith('gear/')?REWARD_ICON_MAP[s.key.slice(5)]:''
+  return s.key.startsWith('gear/')?REWARD_ICON_MAP[s.key.slice(5).replace(/@m$/,'')]:''
 })
 const idle=computed(()=>props.binding?workshopIdle(props.binding,props.slot.role==='portrait-idle'):builtInIdle(url.value))
 const cast=computed(()=>{
